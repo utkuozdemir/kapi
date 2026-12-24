@@ -11,8 +11,10 @@ interface RhythmHeatmapProps {
 
 export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProps) {
   const [days, setDays] = useState<DayCount[] | null>(null)
+  const [loadedFor, setLoadedFor] = useState('')
   const [streak, setStreak] = useState(0)
   const [activeDays, setActiveDays] = useState(0)
+  const loadKey = `${previewMode ? 'preview' : 'portal'}:${userId ?? ''}`
 
   useEffect(() => {
     // Preview without a user would fall back to /me/usage and show the
@@ -33,6 +35,7 @@ export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProp
       .then((rep) => {
         if (ctrl.signal.aborted) return
         setDays(buildDayCounts(rep.timeseries, new Date(), 30, tzOffsetMinutes, previewMode ? userId : undefined))
+        setLoadedFor(loadKey)
         setStreak(rep.records?.current_streak_days ?? 0)
         setActiveDays(rep.records?.active_days ?? 0)
       })
@@ -42,7 +45,7 @@ export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProp
     return () => ctrl.abort()
   }, [previewMode, userId])
 
-  if (!days || days.length === 0) return null
+  if (!days || days.length === 0 || loadedFor !== loadKey || (previewMode && !userId)) return null
 
   const max = Math.max(1, ...days.map((d) => d.count))
   const [y, m, d] = days[0].key.split('-').map(Number)
