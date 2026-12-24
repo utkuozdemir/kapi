@@ -14,6 +14,7 @@ import { useResolvedThemeVersion } from '../theme'
 import { InfoTip } from '../components/InfoTip'
 import { KindPill } from '../components/KindPill'
 import { UsageInsightsPanels } from '../components/UsageInsightsPanels'
+import { RhythmHeatmap } from '../components/RhythmHeatmap'
 import { exportJSON } from '../exportData'
 import {
   denialReasonLabel,
@@ -1788,6 +1789,8 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
               </div>
             </section>
           </div>
+
+          {isPortal && !previewMode && <RhythmHeatmap />}
 
           <UsageInsightsPanels
             report={adminReport}

@@ -3608,6 +3608,34 @@ table.data.compact td {
   flex-shrink: 0;
 }
 
+.rhythm-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, minmax(11px, 1fr));
+  gap: 3px;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.rhythm-grid .heatmap-cell {
+  width: 13px;
+  height: 13px;
+  min-height: 13px;
+}
+
+.rhythm-pad {
+  visibility: hidden;
+}
+
+.rhythm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 11px;
+}
+
 .panel-sub-block {
   padding: 10px 16px 14px;
   border-top: 1px solid var(--line-subtle);
