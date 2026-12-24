@@ -173,8 +173,8 @@ export function PortalOverviewView({
   }
 
   const queue = status.queue ?? []
-  const runningIds = status.requests.map((r) => r.id)
-  const queuedIds = queue.map((q) => q.id)
+  const runningIds = useMemo(() => status.requests.map((r) => r.id), [status.requests])
+  const queuedIds = useMemo(() => queue.map((q) => q.id), [queue])
   const modelById = useMemo(() => {
     const map = new Map<number, string>()
     for (const r of status.requests) map.set(r.id, r.model)
@@ -215,6 +215,9 @@ export function PortalOverviewView({
       notifyWatch('Request started', modelById.get(id) ?? `Request ${id}`)
     }
     for (const id of [...transition.finished, ...transition.dropped]) {
+      // Only notify from a confirmed activity response, never from
+      // disappearance alone: a failed lookup may mean the retention
+      // window passed, not that the request ended.
       void getMyActivity(id)
         .then((ev) => {
           if (transition.finished.includes(id)) {
@@ -223,9 +226,7 @@ export function PortalOverviewView({
             notifyWatch('Request left the queue', `${ev.model}: ${ev.reason ?? 'no longer waiting'}`)
           }
         })
-        .catch(() => {
-          notifyWatch(transition.finished.includes(id) ? 'Request finished' : 'Request left the queue', `Request ${id}`)
-        })
+        .catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watched, queuedIds, runningIds])
