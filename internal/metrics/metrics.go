@@ -1,13 +1,13 @@
 package metrics
 
 import (
-	"slices"
 	"strconv"
 	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/utkuozdemir/kapi/internal/activity"
+	"github.com/utkuozdemir/kapi/internal/config"
 	"github.com/utkuozdemir/kapi/internal/policy"
 )
 
@@ -31,25 +31,23 @@ type Collector struct {
 	authRejectedTotal   *prometheus.CounterVec
 	storageErrorsTotal  *prometheus.CounterVec
 
-	userInfoDesc              *prometheus.Desc
-	userAccessStateDesc       *prometheus.Desc
-	userAvailableAtDesc       *prometheus.Desc
-	modelMemberEnabledDesc    *prometheus.Desc
-	activeRequestsDesc        *prometheus.Desc
-	activeSecondsTotalDesc    *prometheus.Desc
-	maxConcurrentRequestsDesc *prometheus.Desc
-	userBudgetUsedDesc        *prometheus.Desc
-	userBudgetLimitDesc       *prometheus.Desc
-	userBudgetAvailDesc       *prometheus.Desc
-	upstreamMemoryUsedDesc    *prometheus.Desc
-	upstreamMemoryLimitDesc   *prometheus.Desc
-	modelLoadedDesc           *prometheus.Desc
-	groupAccessLevelDesc      *prometheus.Desc
-	groupAccessLevelEndDesc   *prometheus.Desc
-	groupMaxConcurrentDesc    *prometheus.Desc
-	groupActiveRequestsDesc   *prometheus.Desc
-	groupQueuedRequestsDesc   *prometheus.Desc
-	groupUserAccessStateDesc  *prometheus.Desc
+	userInfoDesc            *prometheus.Desc
+	poolUserAvailableAtDesc *prometheus.Desc
+	modelMemberEnabledDesc  *prometheus.Desc
+	activeRequestsDesc      *prometheus.Desc
+	activeSecondsTotalDesc  *prometheus.Desc
+	userBudgetUsedDesc      *prometheus.Desc
+	userBudgetLimitDesc     *prometheus.Desc
+	userBudgetAvailDesc     *prometheus.Desc
+	upstreamMemoryUsedDesc  *prometheus.Desc
+	upstreamMemoryLimitDesc *prometheus.Desc
+	modelLoadedDesc         *prometheus.Desc
+	poolAccessLevelDesc     *prometheus.Desc
+	poolAccessLevelEndDesc  *prometheus.Desc
+	poolMaxConcurrentDesc   *prometheus.Desc
+	poolActiveRequestsDesc  *prometheus.Desc
+	poolQueuedRequestsDesc  *prometheus.Desc
+	poolUserAccessStateDesc *prometheus.Desc
 }
 
 // New constructs a Collector and registers it with reg.
@@ -109,17 +107,6 @@ func New(engine *policy.Engine, reg prometheus.Registerer) *Collector {
 			[]string{"user", "name"},
 			nil,
 		),
-		userAccessStateDesc: prometheus.NewDesc(
-			"kapi_user_access_state",
-			"Per-user access state: 0=normal, 5=denied_blocked, 6=denied_blocked_indef, 7=low, 8=high, 9=top, 10=exclusive, 11=denied_exclusive.",
-			[]string{"user"},
-			nil,
-		),
-		userAvailableAtDesc: prometheus.NewDesc(
-			"kapi_user_available_at_timestamp_seconds",
-			"Earliest Unix timestamp when the user can run inference (0=now, -1=indefinite).",
-			[]string{"user"}, nil,
-		),
 		modelMemberEnabledDesc: prometheus.NewDesc(
 			"kapi_model_member_enabled",
 			"Whether a model is enabled for member users (1=enabled, 0=disabled).",
@@ -134,11 +121,6 @@ func New(engine *policy.Engine, reg prometheus.Registerer) *Collector {
 			"kapi_request_active_seconds_total",
 			"Cumulative active inference seconds (completed plus elapsed in-flight).",
 			[]string{"user", "client", "model"}, nil,
-		),
-		maxConcurrentRequestsDesc: prometheus.NewDesc(
-			"kapi_max_concurrent_requests",
-			"Configured upstream concurrency limit (0=unlimited).",
-			nil, nil,
 		),
 		userBudgetUsedDesc: prometheus.NewDesc(
 			"kapi_user_budget_used_seconds",
@@ -162,45 +144,50 @@ func New(engine *policy.Engine, reg prometheus.Registerer) *Collector {
 		),
 		upstreamMemoryLimitDesc: prometheus.NewDesc(
 			"kapi_upstream_memory_limit_bytes",
-			"Configured model memory ceiling reported by the upstream backend, in bytes.",
+			"Model memory limit reported by the upstream backend, in bytes.",
 			[]string{"upstream"}, nil,
 		),
 		modelLoadedDesc: prometheus.NewDesc(
 			"kapi_model_loaded",
-			"Whether a model is currently loaded on a candidate upstream (1=loaded, 0=loading or unloaded).",
+			"Whether a model is currently loaded (1=loaded, 0=loading or unloaded).",
 			[]string{"upstream", "model"}, nil,
 		),
-		groupAccessLevelDesc: prometheus.NewDesc(
-			"kapi_group_access_level",
-			"The highest access level which a user has in a group: 0=normal, 1=high, 2=top, 3=exclusive.",
-			[]string{"group"},
+		poolAccessLevelDesc: prometheus.NewDesc(
+			"kapi_pool_access_level",
+			"The highest access level which a user has in a pool: 0=normal, 1=high, 2=top, 3=exclusive.",
+			[]string{"pool"},
 			nil,
 		),
-		groupAccessLevelEndDesc: prometheus.NewDesc(
-			"kapi_group_access_level_end_timestamp_seconds",
-			"Unix timestamp when the highest access level in a group ends at the latest (0=normal, or no end).",
-			[]string{"group"},
+		poolAccessLevelEndDesc: prometheus.NewDesc(
+			"kapi_pool_access_level_end_timestamp_seconds",
+			"Unix timestamp when the highest access level in a pool ends at the latest (0=normal, or no end).",
+			[]string{"pool"},
 			nil,
 		),
-		groupMaxConcurrentDesc: prometheus.NewDesc(
-			"kapi_group_max_concurrent_requests",
-			"Configured concurrency limit for a group (0=unlimited).",
-			[]string{"group"}, nil,
+		poolMaxConcurrentDesc: prometheus.NewDesc(
+			"kapi_pool_max_concurrent_requests",
+			"Configured concurrency limit for a pool (0=unlimited).",
+			[]string{"pool"}, nil,
 		),
-		groupActiveRequestsDesc: prometheus.NewDesc(
-			"kapi_group_active_requests",
-			"Counted in-flight inference requests in a group.",
-			[]string{"group"}, nil,
+		poolActiveRequestsDesc: prometheus.NewDesc(
+			"kapi_pool_active_requests",
+			"Counted in-flight inference requests in a pool.",
+			[]string{"pool"}, nil,
 		),
-		groupQueuedRequestsDesc: prometheus.NewDesc(
-			"kapi_group_queued_requests",
-			"Number of inference requests currently waiting in the queue of a group.",
-			[]string{"group"}, nil,
+		poolQueuedRequestsDesc: prometheus.NewDesc(
+			"kapi_pool_queued_requests",
+			"Number of inference requests currently waiting in the queue of a pool.",
+			[]string{"pool"}, nil,
 		),
-		groupUserAccessStateDesc: prometheus.NewDesc(
-			"kapi_group_user_access_state",
-			"Per-group per-user access state: 0=normal, 5=denied_blocked, 6=denied_blocked_indef, 7=low, 8=high, 9=top, 10=exclusive, 11=denied_exclusive.",
-			[]string{"group", "user"},
+		poolUserAvailableAtDesc: prometheus.NewDesc(
+			"kapi_pool_user_available_at_timestamp_seconds",
+			"Earliest Unix timestamp when a user can run inference in a pool (0=now, -1=indefinite).",
+			[]string{"pool", "user"}, nil,
+		),
+		poolUserAccessStateDesc: prometheus.NewDesc(
+			"kapi_pool_user_access_state",
+			"Per-pool per-user access state: 0=normal, 5=denied_blocked, 6=denied_blocked_indef, 7=low, 8=high, 9=top, 10=exclusive, 11=denied_exclusive.",
+			[]string{"pool", "user"},
 			nil,
 		),
 	}
@@ -228,43 +215,31 @@ func New(engine *policy.Engine, reg prometheus.Registerer) *Collector {
 // Describe implements prometheus.Collector.
 func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.userInfoDesc
-	ch <- c.userAccessStateDesc
-	ch <- c.userAvailableAtDesc
+	ch <- c.poolUserAvailableAtDesc
 	ch <- c.modelMemberEnabledDesc
 	ch <- c.activeRequestsDesc
 	ch <- c.activeSecondsTotalDesc
-	ch <- c.maxConcurrentRequestsDesc
 	ch <- c.userBudgetUsedDesc
 	ch <- c.userBudgetLimitDesc
 	ch <- c.userBudgetAvailDesc
 	ch <- c.upstreamMemoryUsedDesc
 	ch <- c.upstreamMemoryLimitDesc
 	ch <- c.modelLoadedDesc
-	ch <- c.groupAccessLevelDesc
-	ch <- c.groupAccessLevelEndDesc
-	ch <- c.groupMaxConcurrentDesc
-	ch <- c.groupActiveRequestsDesc
-	ch <- c.groupQueuedRequestsDesc
-	ch <- c.groupUserAccessStateDesc
+	ch <- c.poolAccessLevelDesc
+	ch <- c.poolAccessLevelEndDesc
+	ch <- c.poolMaxConcurrentDesc
+	ch <- c.poolActiveRequestsDesc
+	ch <- c.poolQueuedRequestsDesc
+	ch <- c.poolUserAccessStateDesc
 }
 
 // Collect emits fresh policy and active-request metrics on every Prometheus scrape.
 func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	snap := c.engine.Snapshot()
 
-	ch <- prometheus.MustNewConstMetric(
-		c.maxConcurrentRequestsDesc, prometheus.GaugeValue, float64(snap.MaxConcurrentRequests),
-	)
-
 	for _, u := range snap.Users {
 		ch <- prometheus.MustNewConstMetric(
 			c.userInfoDesc, prometheus.GaugeValue, 1, u.ID, u.Name,
-		)
-		ch <- prometheus.MustNewConstMetric(
-			c.userAccessStateDesc, prometheus.GaugeValue, float64(u.AccessState), u.ID,
-		)
-		ch <- prometheus.MustNewConstMetric(
-			c.userAvailableAtDesc, prometheus.GaugeValue, float64(u.AvailableAt), u.ID,
 		)
 		for _, bs := range u.Budgets {
 			ch <- prometheus.MustNewConstMetric(
@@ -279,7 +254,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		}
 	}
 
-	c.collectGroups(ch, snap)
+	c.collectPools(ch, snap)
 
 	for _, m := range snap.DiscoveredModels {
 		v := 0.0
@@ -324,7 +299,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// accessLevelGauges returns the highest level above normal in a group, and when the last one of that level ends.
+// accessLevelGauges returns the highest level above normal in a pool, and when the last one of that level ends.
 // The levels are sorted, the highest one comes first.
 func accessLevelGauges(levels []policy.AccessLevelStatus) (level, end float64) {
 	if len(levels) == 0 {
@@ -353,63 +328,44 @@ func accessLevelGauges(levels []policy.AccessLevelStatus) (level, end float64) {
 	return level, end
 }
 
-func (c *Collector) collectGroups(ch chan<- prometheus.Metric, snap policy.Snapshot) {
-	for _, g := range snap.Groups {
+func (c *Collector) collectPools(ch chan<- prometheus.Metric, snap policy.Snapshot) {
+	for _, g := range snap.Pools {
 		level, end := accessLevelGauges(g.AccessLevels)
-		ch <- prometheus.MustNewConstMetric(c.groupAccessLevelDesc, prometheus.GaugeValue, level, g.ID)
-		ch <- prometheus.MustNewConstMetric(c.groupAccessLevelEndDesc, prometheus.GaugeValue, end, g.ID)
+		ch <- prometheus.MustNewConstMetric(c.poolAccessLevelDesc, prometheus.GaugeValue, level, g.ID)
+		ch <- prometheus.MustNewConstMetric(c.poolAccessLevelEndDesc, prometheus.GaugeValue, end, g.ID)
 		ch <- prometheus.MustNewConstMetric(
-			c.groupMaxConcurrentDesc, prometheus.GaugeValue, float64(g.MaxConcurrentRequests), g.ID,
+			c.poolMaxConcurrentDesc, prometheus.GaugeValue, float64(g.MaxConcurrentRequests), g.ID,
 		)
 		ch <- prometheus.MustNewConstMetric(
-			c.groupActiveRequestsDesc, prometheus.GaugeValue, float64(g.CountedActiveInFlight), g.ID,
+			c.poolActiveRequestsDesc, prometheus.GaugeValue, float64(g.CountedActiveInFlight), g.ID,
 		)
 		ch <- prometheus.MustNewConstMetric(
-			c.groupQueuedRequestsDesc, prometheus.GaugeValue, float64(g.QueuedRequests), g.ID,
+			c.poolQueuedRequestsDesc, prometheus.GaugeValue, float64(g.QueuedRequests), g.ID,
 		)
-		groupAccess := snap.GroupUserAccess[g.ID]
-		if len(groupAccess) == 0 {
-			continue
-		}
 		for _, u := range snap.Users {
-			st, ok := groupAccess[u.ID]
-			if !ok {
-				continue
-			}
+			access := snap.PoolUserAccess[g.ID][u.ID]
 			ch <- prometheus.MustNewConstMetric(
-				c.groupUserAccessStateDesc, prometheus.GaugeValue, float64(st), g.ID, u.ID,
+				c.poolUserAccessStateDesc, prometheus.GaugeValue, float64(access.State), g.ID, u.ID,
+			)
+			ch <- prometheus.MustNewConstMetric(
+				c.poolUserAvailableAtDesc, prometheus.GaugeValue, float64(access.AvailableAt), g.ID, u.ID,
 			)
 		}
 	}
 }
 
 func (c *Collector) collectModelLoaded(ch chan<- prometheus.Metric, snap policy.Snapshot) {
-	if len(snap.UpstreamModelRuntime) == 0 {
-		return
-	}
-
-	upstreamIDs := make([]string, 0, len(snap.UpstreamModelRuntime))
-	for uid := range snap.UpstreamModelRuntime {
-		upstreamIDs = append(upstreamIDs, uid)
-	}
-	slices.Sort(upstreamIDs)
-
-	for _, uid := range upstreamIDs {
-		modelsMap := snap.UpstreamModelRuntime[uid]
-		modelIDs := make([]string, 0, len(modelsMap))
-		for m := range modelsMap {
-			modelIDs = append(modelIDs, m)
+	for _, m := range snap.DiscoveredModels {
+		rt, ok := snap.ModelRuntime[m]
+		if !ok {
+			continue
 		}
-		slices.Sort(modelIDs)
-		for _, m := range modelIDs {
-			lv := 0.0
-			if modelsMap[m].State == policy.ModelStateLoaded {
-				lv = 1.0
-			}
-			ch <- prometheus.MustNewConstMetric(
-				c.modelLoadedDesc, prometheus.GaugeValue, lv, uid, m,
-			)
+		loaded := 0.0
+		if rt.State == policy.ModelStateLoaded {
+			loaded = 1.0
 		}
+		upstreamID, _ := config.SplitModelID(m)
+		ch <- prometheus.MustNewConstMetric(c.modelLoadedDesc, prometheus.GaugeValue, loaded, upstreamID, m)
 	}
 }
 
@@ -442,40 +398,39 @@ func (c *Collector) RecordStorageError(op string) {
 
 // Record records one completed or denied inference request from a single normalized Record.
 func (c *Collector) Record(rec activity.Record) {
-	normModel := c.engine.NormalizeModel(rec.Model)
 	if rec.Denied {
-		c.deniedRequestsTotal.WithLabelValues(rec.UserID, rec.ClientID, normModel, rec.Reason).Inc()
+		c.deniedRequestsTotal.WithLabelValues(rec.UserID, rec.ClientID, rec.Model, rec.Reason).Inc()
 
 		return
 	}
 
-	c.requestsTotal.WithLabelValues(rec.UserID, rec.ClientID, normModel, rec.Endpoint, strconv.Itoa(rec.Status)).Inc()
-	c.requestDurationSecs.WithLabelValues(rec.UserID, rec.ClientID, normModel).Observe(rec.Duration.Seconds())
+	c.requestsTotal.WithLabelValues(rec.UserID, rec.ClientID, rec.Model, rec.Endpoint, strconv.Itoa(rec.Status)).Inc()
+	c.requestDurationSecs.WithLabelValues(rec.UserID, rec.ClientID, rec.Model).Observe(rec.Duration.Seconds())
 
 	if rec.HasUsage {
-		c.ensureTokenSeries(rec.UserID, rec.ClientID, normModel)
+		c.ensureTokenSeries(rec.UserID, rec.ClientID, rec.Model)
 
 		if rec.InputTokens > 0 {
-			c.inputTokensTotal.WithLabelValues(rec.UserID, rec.ClientID, normModel).Add(float64(rec.InputTokens))
+			c.inputTokensTotal.WithLabelValues(rec.UserID, rec.ClientID, rec.Model).Add(float64(rec.InputTokens))
 		}
 
 		if rec.CacheReadTokens > 0 {
-			c.cacheReadTokens.WithLabelValues(rec.UserID, rec.ClientID, normModel).Add(float64(rec.CacheReadTokens))
+			c.cacheReadTokens.WithLabelValues(rec.UserID, rec.ClientID, rec.Model).Add(float64(rec.CacheReadTokens))
 		}
 
 		if rec.OutputTokens > 0 {
-			c.outputTokensTotal.WithLabelValues(rec.UserID, rec.ClientID, normModel).Add(float64(rec.OutputTokens))
+			c.outputTokensTotal.WithLabelValues(rec.UserID, rec.ClientID, rec.Model).Add(float64(rec.OutputTokens))
 		}
 	}
 
 	if rec.Stream {
 		if ttftSec := rec.TTFT.Seconds(); ttftSec > 0 {
-			c.ttftSeconds.WithLabelValues(rec.UserID, rec.ClientID, normModel).Observe(ttftSec)
+			c.ttftSeconds.WithLabelValues(rec.UserID, rec.ClientID, rec.Model).Observe(ttftSec)
 		}
 
 		if rec.DecodeSeconds > 0 && rec.OutputTokens > 0 {
-			c.decodeSecondsTotal.WithLabelValues(rec.UserID, rec.ClientID, normModel).Add(rec.DecodeSeconds)
-			c.streamOutputTokens.WithLabelValues(rec.UserID, rec.ClientID, normModel).Add(float64(rec.OutputTokens))
+			c.decodeSecondsTotal.WithLabelValues(rec.UserID, rec.ClientID, rec.Model).Add(rec.DecodeSeconds)
+			c.streamOutputTokens.WithLabelValues(rec.UserID, rec.ClientID, rec.Model).Add(float64(rec.OutputTokens))
 		}
 	}
 }

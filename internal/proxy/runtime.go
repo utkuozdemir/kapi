@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"net/http"
 	"strconv"
@@ -338,11 +337,11 @@ func parseLMStudioModels(body []byte) (policy.UpstreamRuntime, error) {
 
 func (s *Server) publishAndEnrichOllamaRuntime(ctx context.Context, target *upstreamTarget, rt policy.UpstreamRuntime) {
 	now := time.Now()
-	discoveredIDs := s.discoveredModelIDs(target.id)
-	missing := planOllamaShowFetch(target, discoveredIDs, now)
+	discovered := s.discoveredModelNames(target.id)
+	missing := planOllamaShowFetch(target, discovered, now)
 
 	// Publish live /api/ps residency merged with already-cached metadata immediately so slow /api/show calls never stall updates.
-	applyOllamaMeta(target, discoveredIDs, &rt)
+	applyOllamaMeta(target, discovered, &rt)
 	s.engine.RecordUpstreamRuntime(target.id, rt)
 
 	if len(missing) == 0 || ctx.Err() != nil {
@@ -350,20 +349,18 @@ func (s *Server) publishAndEnrichOllamaRuntime(ctx context.Context, target *upst
 	}
 
 	if s.fetchMissingOllamaShow(ctx, target, missing, now) && ctx.Err() == nil {
-		// The engine reads the published map from here on.
-		rt.Models = maps.Clone(rt.Models)
-		applyOllamaMeta(target, discoveredIDs, &rt)
+		applyOllamaMeta(target, discovered, &rt)
 		s.engine.RecordUpstreamRuntime(target.id, rt)
 	}
 }
 
-func planOllamaShowFetch(target *upstreamTarget, discoveredIDs []string, now time.Time) []string {
+func planOllamaShowFetch(target *upstreamTarget, discovered []string, now time.Time) []string {
 	if target.ollamaMeta == nil {
 		target.ollamaMeta = make(map[string]ollamaCacheEntry)
 	}
 
-	present := make(map[string]struct{}, len(discoveredIDs))
-	for _, id := range discoveredIDs {
+	present := make(map[string]struct{}, len(discovered))
+	for _, id := range discovered {
 		present[id] = struct{}{}
 	}
 	for id := range target.ollamaMeta {
@@ -372,7 +369,7 @@ func planOllamaShowFetch(target *upstreamTarget, discoveredIDs []string, now tim
 		}
 	}
 
-	n := len(discoveredIDs)
+	n := len(discovered)
 	if n == 0 {
 		target.ollamaShowCursor = 0
 
@@ -383,7 +380,7 @@ func planOllamaShowFetch(target *upstreamTarget, discoveredIDs []string, now tim
 	nextCursor := start
 	for offset := range n {
 		idx := (start + offset) % n
-		id := discoveredIDs[idx]
+		id := discovered[idx]
 		entry, ok := target.ollamaMeta[id]
 		if ok && now.Before(entry.expiresAt) {
 			continue
@@ -454,11 +451,11 @@ func (s *Server) fetchMissingOllamaShow(
 	return updated
 }
 
-func applyOllamaMeta(target *upstreamTarget, discoveredIDs []string, rt *policy.UpstreamRuntime) {
+func applyOllamaMeta(target *upstreamTarget, discovered []string, rt *policy.UpstreamRuntime) {
 	if rt.Models == nil {
-		rt.Models = make(map[string]policy.ModelRuntime, len(discoveredIDs))
+		rt.Models = make(map[string]policy.ModelRuntime, len(discovered))
 	}
-	for _, id := range discoveredIDs {
+	for _, id := range discovered {
 		entry, ok := target.ollamaMeta[id]
 		meta := entry.meta
 		if !ok || (meta.Kind == "" && meta.ContextWindow <= 0 && !meta.Capabilities.HasAny()) {

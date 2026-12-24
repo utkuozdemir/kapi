@@ -67,7 +67,7 @@ func (s *Server) buildPortalMux() http.Handler {
 	return mux
 }
 
-func (s *Server) handlePortalSPA(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePortalSPA(w http.ResponseWriter, _ *http.Request) {
 	if !web.HasBuild(s.uiFS) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -76,8 +76,6 @@ func (s *Server) handlePortalSPA(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-
-	s.maybeLazyRefresh(r.Context())
 
 	body, err := fs.ReadFile(s.uiFS, "index.html")
 	if err != nil {
@@ -162,8 +160,6 @@ func (s *Server) writePortalAPIErrorFor(w http.ResponseWriter, r *http.Request, 
 	switch {
 	case errors.As(err, &ae):
 		writeAPIError(w, ae.status, ae.code, ae.msg)
-	case errors.Is(err, policy.ErrGroupRequired):
-		writeAPIError(w, http.StatusBadRequest, "group_required", err.Error())
 	case errors.Is(err, policy.ErrCallerPaused),
 		errors.Is(err, policy.ErrAPIKeysDisabled):
 		writeAPIError(w, http.StatusForbidden, "forbidden", err.Error())
@@ -171,7 +167,7 @@ func (s *Server) writePortalAPIErrorFor(w http.ResponseWriter, r *http.Request, 
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, policy.ErrAPIKeyLimitReached):
 		writeAPIError(w, http.StatusConflict, "conflict", err.Error())
-	case errors.Is(err, policy.ErrGroupNotFound),
+	case errors.Is(err, policy.ErrPoolNotFound),
 		errors.Is(err, policy.ErrUnknownUser),
 		errors.Is(err, policy.ErrUnknownAPIKey):
 		writeAPIError(w, http.StatusNotFound, "not_found", err.Error())

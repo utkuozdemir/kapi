@@ -24,11 +24,9 @@ func testProvisionConfig(mode string) config.Config {
 	cfg.TrustedNameHeader = "Tailscale-User-Name"
 	cfg.TrustedAutoProvision = mode
 	cfg.Policy.MaxUserAPIKeys = 3
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
 	cfg.Users = map[string]config.UserConfig{
-		"alice": {Name: "Alice", Role: config.RoleAdmin},
-	}
-	cfg.Clients = map[string]config.ClientConfig{
-		"alice_ts": {User: "alice", Identity: "alice@example.com"},
+		"alice": {Name: "Alice", Role: config.RoleAdmin, Identity: "alice@example.com"},
 	}
 
 	return cfg
@@ -97,7 +95,7 @@ func TestResolveTrustedIdentityModesAndConcurrency(t *testing.T) {
 	carol, err := engPaused.ResolveTrustedIdentity("carol@example.com", "Carol")
 	require.NoError(t, err)
 	require.True(t, carol.Created)
-	dec, _ := engPaused.Admit(carol.UserID, carol.ClientID, "m1", nil)
+	dec, _ := engPaused.Admit(carol.UserID, carol.ClientID, "mac/m1", nil)
 	require.False(t, dec.Allowed)
 	require.Equal(t, "paused", dec.Reason)
 	// Verify pending-approval pause exposes Preset "indef" so admin UI shows Resume and Paused filter.
@@ -149,6 +147,7 @@ func TestReconcileRuntimeUsersPromotionAndCollisions(t *testing.T) {
 	collidedSecret := "kapi_collided_secret" //nolint:gosec // synthetic test fixture key
 	stateFile := filepath.Join(t.TempDir(), "state.yaml")
 	raw := `
+version: 1
 runtime_users:
   bob_111111:
     name: "Bob Runtime"
@@ -172,8 +171,7 @@ runtime_clients:
 	require.NoError(t, os.WriteFile(stateFile, []byte(raw), 0o600))
 
 	cfg := testProvisionConfig(config.TrustedAutoProvisionAllow)
-	cfg.Users["bob_111111"] = config.UserConfig{Name: "Bob Static", Role: config.RoleAdmin}
-	cfg.Clients["bob_ts"] = config.ClientConfig{User: "bob_111111", Identity: "bob@example.com"}
+	cfg.Users["bob_111111"] = config.UserConfig{Name: "Bob Static", Role: config.RoleAdmin, Identity: "bob@example.com"}
 
 	eng, err := policy.New(cfg, stateFile, time.Now)
 	require.NoError(t, err)
@@ -235,16 +233,16 @@ func TestDeleteProvisionedUserCleanupAndRollback(t *testing.T) {
 	require.NoError(t, err)
 	keySummary, secret, err := eng.CreateUserAPIKey(bob.UserID, "laptop")
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 	require.NoError(t, eng.SetUserModelAccessBatch([]policy.UserModelAccessRule{
-		{User: bob.UserID, Model: "m1", Access: policy.ModelAccessAllow},
+		{User: bob.UserID, Model: "mac/m1", Access: policy.ModelAccessAllow},
 	}))
 
-	require.NoError(t, eng.SetAccessLevel("", bob.UserID, policy.AccessLevelHigh, 0))
+	require.NoError(t, eng.SetAccessLevel("mac", bob.UserID, policy.AccessLevelHigh, 0))
 	require.False(t, eng.StatusForUser(bob.UserID, bob.ClientID).Budgets[0].Enforced)
 	require.NoError(t, eng.SetBudgetEnforced(bob.UserID, "session", true))
 	ctx, cancel := context.WithCancel(context.Background())
-	dec, lease := eng.Admit(bob.UserID, bob.ClientID, "m1", cancel)
+	dec, lease := eng.Admit(bob.UserID, bob.ClientID, "mac/m1", cancel)
 	require.True(t, dec.Allowed)
 
 	require.NoError(t, eng.DeleteProvisionedUser(bob.UserID))
@@ -256,7 +254,7 @@ func TestDeleteProvisionedUserCleanupAndRollback(t *testing.T) {
 	for k := range snap.ActiveSecondsTotal {
 		require.NotEmpty(t, k.User)
 	}
-	require.Empty(t, snap.AccessLevels)
+	require.Empty(t, snap.Pools[0].AccessLevels)
 	require.Empty(t, snap.UserModelAccess)
 
 	// Owned runtime API key is revoked.
@@ -270,7 +268,7 @@ func TestDeleteProvisionedUserCleanupAndRollback(t *testing.T) {
 	require.NotContains(t, string(raw), "budget_enforced")
 
 	// Session stats after deletion do not recreate zombie entries.
-	eng.RecordSessionStats(bob.UserID, "m1", time.Now(), false, 100)
+	eng.RecordSessionStats(bob.UserID, "mac/m1", time.Now(), false, 100)
 	for _, u := range eng.Snapshot().Users {
 		require.NotEqual(t, bob.UserID, u.ID)
 	}

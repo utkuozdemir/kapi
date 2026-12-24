@@ -16,8 +16,8 @@ import (
 
 func TestCollectorEmitsFreshMetricsWithoutStaleLabels(t *testing.T) {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
-	cfg.Upstream.MaxConcurrentRequests = 8
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.Pools = map[string]config.PoolConfig{"mac": {MaxConcurrentRequests: 8}}
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin},
 		"bob":   {Name: "Bob", Role: config.RoleMember},
@@ -30,19 +30,19 @@ func TestCollectorEmitsFreshMetricsWithoutStaleLabels(t *testing.T) {
 	now := time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC)
 	eng, err := policy.New(cfg, "", func() time.Time { return now })
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 
 	reg := prometheus.NewRegistry()
 	col := metrics.New(eng, reg)
 
-	dec, lease := eng.Admit("alice", "alice_cli", "m1", func() {})
+	dec, lease := eng.Admit("alice", "alice_cli", "mac/m1", func() {})
 	require.True(t, dec.Allowed)
 	lease.Release()
 	col.Record(activity.Record{
 		UserID:          "alice",
 		UserName:        "Alice",
 		ClientID:        "alice_cli",
-		Model:           "m1",
+		Model:           "mac/m1",
 		Endpoint:        "/v1/chat/completions",
 		Stream:          true,
 		Status:          200,
@@ -63,10 +63,10 @@ func TestCollectorEmitsFreshMetricsWithoutStaleLabels(t *testing.T) {
 		names[mf.GetName()] = len(mf.GetMetric())
 	}
 
-	require.Equal(t, 1, names["kapi_group_access_level"])
-	require.Equal(t, 1, names["kapi_max_concurrent_requests"])
+	require.Equal(t, 1, names["kapi_pool_access_level"])
+	require.Equal(t, 1, names["kapi_pool_max_concurrent_requests"])
 	require.Equal(t, 2, names["kapi_user_info"])
-	require.Equal(t, 2, names["kapi_user_access_state"])
+	require.Equal(t, 2, names["kapi_pool_user_access_state"])
 	require.Equal(t, 1, names["kapi_input_tokens_total"])
 	require.Equal(t, 1, names["kapi_stream_output_tokens_total"])
 	require.Equal(t, 1, names["kapi_decode_seconds_total"])
@@ -87,17 +87,17 @@ func TestCollectorEmitsFreshMetricsWithoutStaleLabels(t *testing.T) {
 	require.True(t, foundStorageErr)
 
 	for _, mf := range mfs {
-		if mf.GetName() == "kapi_max_concurrent_requests" {
+		if mf.GetName() == "kapi_pool_max_concurrent_requests" {
 			require.InDelta(t, 8.0, mf.GetMetric()[0].GetGauge().GetValue(), 0.001)
 		}
 	}
 
 	// Runtime telemetry gauges appear on success and vanish on poll error.
-	eng.RecordNamedUpstreamHealth("default", "omlx-main", "omlx", "http://127.0.0.1:8000", true, 1, "")
-	eng.UpdateDiscoveredModelsWithMeta([]policy.DiscoveredModel{{ID: "m1", Upstream: "default"}})
+	eng.RecordUpstreamHealth("mac", true, 1, "")
+	eng.UpdateDiscoveredModelsWithMeta([]policy.DiscoveredModel{{ID: "mac/m1"}})
 	used := int64(40 << 30)
 	limit := int64(100 << 30)
-	eng.RecordUpstreamRuntime("default", policy.UpstreamRuntime{
+	eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{
 		MemoryUsedBytes:  &used,
 		MemoryLimitBytes: &limit,
 		Models:           map[string]policy.ModelRuntime{"m1": {State: policy.ModelStateLoaded}},
@@ -115,7 +115,7 @@ func TestCollectorEmitsFreshMetricsWithoutStaleLabels(t *testing.T) {
 	require.InDelta(t, float64(limit), gaugeVals["kapi_upstream_memory_limit_bytes"], 0.001)
 	require.InDelta(t, 1.0, gaugeVals["kapi_model_loaded"], 0.001)
 
-	eng.RecordUpstreamRuntimeError("default", "status 503")
+	eng.RecordUpstreamRuntimeError("mac", "status 503")
 	mfs, err = reg.Gather()
 	require.NoError(t, err)
 	for _, mf := range mfs {
@@ -147,7 +147,7 @@ func assertUserInfoAndIDLabels(t *testing.T, mfs []*dto.MetricFamily) {
 				seen[metricLabel(m, "user")] = metricLabel(m, "name")
 			}
 			require.Equal(t, map[string]string{"alice": "Alice", "bob": "Bob"}, seen)
-		case "kapi_user_access_state", "kapi_input_tokens_total":
+		case "kapi_pool_user_access_state", "kapi_input_tokens_total":
 			for _, m := range mf.GetMetric() {
 				require.Contains(t, []string{"alice", "bob"}, metricLabel(m, "user"))
 			}

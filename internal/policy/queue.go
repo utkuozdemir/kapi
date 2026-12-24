@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	maxQueuedBodyBytes    int64 = 64 << 20 // 64 MiB, for all groups together
-	maxQueuedRequests           = 32       // Per group. The queue timeout keeps the queue short, this only bounds bursts.
+	maxQueuedBodyBytes    int64 = 64 << 20 // 64 MiB, for all pools together
+	maxQueuedRequests           = 32       // Per pool. The queue timeout keeps the queue short, this only bounds bursts.
 	ewmaAlpha                   = 0.2
 	ewmaMinSamples              = 5
 	ewmaMinSampleSecs           = 2.0
@@ -37,7 +37,6 @@ type queueWaiter struct {
 	userName  string
 	clientID  string
 	model     string
-	memory    modelRef
 	queuedAt  time.Time
 	timeoutAt time.Time
 	cancel    context.CancelFunc
@@ -48,27 +47,27 @@ type queueWaiter struct {
 	ch        chan admitResult
 }
 
-func (e *Engine) recordGroupDurationLocked(groupID string, elapsed float64) {
+func (e *Engine) recordPoolDurationLocked(poolID string, elapsed float64) {
 	if elapsed <= 0 {
 		return
 	}
 	sample := min(max(elapsed, ewmaMinSampleSecs), ewmaMaxSampleSecs)
-	ew := e.groupEWMA[groupID]
+	ew := e.poolEWMA[poolID]
 	if ew == nil {
-		e.groupEWMA[groupID] = &ewmaDuration{value: sample, samples: 1}
+		e.poolEWMA[poolID] = &ewmaDuration{value: sample, samples: 1}
 		return
 	}
 	ew.value = ewmaAlpha*sample + (1-ewmaAlpha)*ew.value
 	ew.samples++
 }
 
-func (e *Engine) busyDecisionLocked(groupID string, waitedFor WaitReason, now time.Time) Decision {
+func (e *Engine) busyDecisionLocked(poolID string, waitedFor WaitReason, now time.Time) Decision {
 	secs := nextCapacityRetryAfterSecs()
-	if ew := e.groupEWMA[groupID]; ew != nil && ew.samples >= ewmaMinSamples {
+	if ew := e.poolEWMA[poolID]; ew != nil && ew.samples >= ewmaMinSamples {
 		bestRemaining := 0.0
 		found := false
 		for _, req := range e.active {
-			if req.exemptConcurrency || req.groupID != groupID {
+			if req.exemptConcurrency || req.poolID != poolID {
 				continue
 			}
 			rem := ew.value - now.Sub(req.startedAt).Seconds()
@@ -95,9 +94,9 @@ func (e *Engine) busyDecisionLocked(groupID string, waitedFor WaitReason, now ti
 	return Decision{
 		HTTPStatus:        http.StatusServiceUnavailable,
 		Reason:            "server_busy",
-		Message:           fmt.Sprintf("%s %s, retry in %ds", e.groupTargetLabelLocked(groupID), cause, secs),
+		Message:           fmt.Sprintf("%s %s, retry in %ds", e.poolTargetLabelLocked(poolID), cause, secs),
 		RetryAfterSeconds: secs,
-		ConcurrencyLimit:  e.groupMaxConcurrentLocked(groupID),
+		ConcurrencyLimit:  e.poolMaxConcurrentLocked(poolID),
 	}
 }
 
@@ -118,19 +117,19 @@ func (e *Engine) AdmitWithOptions(
 // CheckTokenCount reports whether the user can count tokens now. It has the same access checks as a request, but
 // counting is not part of the schedule. It is denied while the model is not loaded, because loading it can take
 // the memory which the requests of other users need.
-func (e *Engine) CheckTokenCount(userID, clientID, model, upstream string) Decision {
+func (e *Engine) CheckTokenCount(userID, clientID, model string) Decision {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	now := e.now()
 	e.expireLocked(now)
-	groupID := e.resolveAdmitGroupLocked(model, AdmitOptions{Upstream: upstream})
+	poolID := e.poolOf(model)
 	w := &queueWaiter{userID: userID, clientID: clientID, model: model}
-	if dec, denied := e.checkPolicyLocked(groupID, w, now); denied {
+	if dec, denied := e.checkPolicyLocked(poolID, w, now); denied {
 		return dec
 	}
 
-	if state := e.modelStateLocked(upstream, model); state != "" && state != ModelStateLoaded {
+	if state := e.modelStateLocked(model); state != "" && state != ModelStateLoaded {
 		return Decision{
 			HTTPStatus: http.StatusServiceUnavailable,
 			Reason:     "server_busy",
@@ -143,7 +142,7 @@ func (e *Engine) CheckTokenCount(userID, clientID, model, upstream string) Decis
 }
 
 // AdmitWait starts a request when the policy allows it, or denies it. When the model does not fit into memory or
-// all slots are taken, it waits in the queue of the group until the request can start, the queue timeout
+// all slots are taken, it waits in the queue of the pool until the request can start, the queue timeout
 // expires, or ctx is canceled.
 func (e *Engine) AdmitWait(
 	ctx context.Context,
@@ -163,16 +162,12 @@ func (e *Engine) admit(
 ) (Decision, *Lease) {
 	e.mu.Lock()
 	now := e.now()
-	groupID := e.resolveAdmitGroupLocked(model, opts)
-	g, _ := e.effectiveGroupLocked(groupID)
+	poolID := e.poolOf(model)
+	g, _ := e.effectivePoolLocked(poolID)
 	queueOn := g.QueueTimeout > 0
 
-	upstream := opts.Upstream
-	if upstream == "" {
-		upstream = e.modelUpstreams[model]
-	}
 	e.expireLocked(now)
-	e.updateTurnsLocked(groupID, now) // before the new request makes its user active
+	e.updateTurnsLocked(poolID, now) // before the new request makes its user active
 	e.nextReqID++
 	w := &queueWaiter{
 		id:        e.nextReqID,
@@ -180,7 +175,6 @@ func (e *Engine) admit(
 		userName:  e.cfg.Users[userID].Name,
 		clientID:  clientID,
 		model:     model,
-		memory:    modelRef{upstream: upstream, model: model},
 		queuedAt:  now,
 		timeoutAt: now.Add(g.QueueTimeout),
 		cancel:    cancel,
@@ -191,25 +185,25 @@ func (e *Engine) admit(
 
 	if !queueOn {
 		defer e.mu.Unlock()
-		if dec, denied := e.checkPolicyLocked(groupID, w, now); denied {
+		if dec, denied := e.checkPolicyLocked(poolID, w, now); denied {
 			return dec, nil
 		}
 		// Without a queue only the cap applies, and the upstream decides about memory.
 		if g.MaxConcurrentRequests > 0 && !opts.ExemptConcurrency &&
-			e.countedActiveInGroupLocked(groupID) >= g.MaxConcurrentRequests {
-			return e.busyDecisionLocked(groupID, WaitForSlot, now), nil
+			e.countedActiveInPoolLocked(poolID) >= g.MaxConcurrentRequests {
+			return e.busyDecisionLocked(poolID, WaitForSlot, now), nil
 		}
 
-		return e.startLocked(groupID, w, now)
+		return e.startLocked(poolID, w, now)
 	}
 
-	return e.enqueueAndWait(ctx, groupID, w, now)
+	return e.enqueueAndWait(ctx, poolID, w, now)
 }
 
 // enqueueAndWait must be called with e.mu held, and releases it.
-func (e *Engine) enqueueAndWait(ctx context.Context, groupID string, w *queueWaiter, now time.Time) (Decision, *Lease) {
-	e.insertWaiterLocked(groupID, w)
-	e.dispatchLocked(groupID, now)
+func (e *Engine) enqueueAndWait(ctx context.Context, poolID string, w *queueWaiter, now time.Time) (Decision, *Lease) {
+	e.insertWaiterLocked(poolID, w)
+	e.dispatchLocked(poolID, now)
 
 	select {
 	case res := <-w.ch:
@@ -219,10 +213,10 @@ func (e *Engine) enqueueAndWait(ctx context.Context, groupID string, w *queueWai
 	default:
 	}
 
-	if !w.canWait || len(e.waiters[groupID]) > maxQueuedRequests || e.queuedBodyBytes > maxQueuedBodyBytes {
-		e.removeWaiterLocked(groupID, w)
-		e.dispatchLocked(groupID, now)
-		dec := e.busyDecisionLocked(groupID, w.reason, now)
+	if !w.canWait || len(e.waiters[poolID]) > maxQueuedRequests || e.queuedBodyBytes > maxQueuedBodyBytes {
+		e.removeWaiterLocked(poolID, w)
+		e.dispatchLocked(poolID, now)
+		dec := e.busyDecisionLocked(poolID, w.reason, now)
 		e.mu.Unlock()
 
 		return dec, nil
@@ -240,7 +234,7 @@ func (e *Engine) enqueueAndWait(ctx context.Context, groupID string, w *queueWai
 	}
 
 	e.mu.Lock()
-	if !e.removeWaiterLocked(groupID, w) {
+	if !e.removeWaiterLocked(poolID, w) {
 		e.mu.Unlock()
 		res := <-w.ch
 		if ctx.Err() == nil {
@@ -253,12 +247,12 @@ func (e *Engine) enqueueAndWait(ctx context.Context, groupID string, w *queueWai
 	defer e.mu.Unlock()
 
 	now = e.now()
-	e.dispatchLocked(groupID, now) // other requests may have waited behind this one
+	e.dispatchLocked(poolID, now) // other requests may have waited behind this one
 	if ctx.Err() != nil {
 		return ClientCanceled(), nil
 	}
 
-	return e.busyDecisionLocked(groupID, w.reason, now), nil
+	return e.busyDecisionLocked(poolID, w.reason, now), nil
 }
 
 // ClientCanceled is the denial of a request whose client disconnected before the request started.
@@ -280,12 +274,12 @@ func (l *Lease) CanRequeue() bool {
 	defer e.mu.Unlock()
 
 	return e.now().Before(l.waiter.timeoutAt) &&
-		len(e.waiters[l.req.groupID]) < maxQueuedRequests &&
+		len(e.waiters[l.req.poolID]) < maxQueuedRequests &&
 		e.queuedBodyBytes+int64(l.waiter.opts.BodyBytes) <= maxQueuedBodyBytes
 }
 
 // Requeue releases the lease and puts the request back into the queue with its original position and deadline.
-// It then starts only when nothing else runs in the group.
+// It then starts only when nothing else runs in the pool.
 func (l *Lease) Requeue(ctx context.Context) (Decision, *Lease) {
 	if !l.markReleased() {
 		return ClientCanceled(), nil
@@ -300,31 +294,31 @@ func (l *Lease) Requeue(ctx context.Context) (Decision, *Lease) {
 	w.runAlone = true
 	w.ch = make(chan admitResult, 1)
 
-	return e.enqueueAndWait(ctx, l.req.groupID, &w, now)
+	return e.enqueueAndWait(ctx, l.req.poolID, &w, now)
 }
 
-func (e *Engine) insertWaiterLocked(groupID string, w *queueWaiter) {
-	list := e.waiters[groupID]
+func (e *Engine) insertWaiterLocked(poolID string, w *queueWaiter) {
+	list := e.waiters[poolID]
 	i, _ := slices.BinarySearchFunc(
 		list,
 		w.id,
 		func(other *queueWaiter, id uint64) int { return cmp.Compare(other.id, id) },
 	)
-	e.waiters[groupID] = slices.Insert(list, i, w)
+	e.waiters[poolID] = slices.Insert(list, i, w)
 	e.queuedBodyBytes += int64(w.opts.BodyBytes)
 }
 
-func (e *Engine) removeWaiterLocked(groupID string, target *queueWaiter) bool {
-	i := slices.Index(e.waiters[groupID], target)
+func (e *Engine) removeWaiterLocked(poolID string, target *queueWaiter) bool {
+	i := slices.Index(e.waiters[poolID], target)
 	if i < 0 {
 		return false
 	}
-	e.waiters[groupID] = slices.Delete(e.waiters[groupID], i, i+1)
-	if len(e.waiters[groupID]) == 0 {
-		delete(e.waiters, groupID)
+	e.waiters[poolID] = slices.Delete(e.waiters[poolID], i, i+1)
+	if len(e.waiters[poolID]) == 0 {
+		delete(e.waiters, poolID)
 	}
 	e.queuedBodyBytes -= int64(target.opts.BodyBytes)
-	e.lastRequestAt[groupUserKey{group: groupID, user: target.userID}] = e.now()
+	e.lastRequestAt[poolUserKey{pool: poolID, user: target.userID}] = e.now()
 
 	return true
 }

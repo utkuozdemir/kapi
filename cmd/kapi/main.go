@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -141,6 +143,10 @@ func loadDemoConfig(flags *pflag.FlagSet, servers *demo.Servers) config.Config {
 			trustedHeader = "X-Demo-User"
 		}
 		cfg.TrustedHeader = trustedHeader
+		for id, user := range cfg.Users {
+			user.Identity = id + "@example.com"
+			cfg.Users[id] = user
+		}
 	}
 
 	return cfg
@@ -192,7 +198,7 @@ func run() error {
 	reg := prometheus.NewRegistry()
 	col := metrics.New(engine, reg)
 
-	actCap := cfg.Policy.ActivityBufferSize
+	actCap := cfg.Storage.ActivityBufferSize
 	if demoMode {
 		actCap = demo.ActivityCapacity
 	} else if cfg.Storage.Path != "" && cfg.Storage.Path != ":memory:" {
@@ -206,6 +212,8 @@ func run() error {
 		Now:       time.Now,
 		Logger:    logger,
 		OnError:   col.RecordStorageError,
+
+		OldUpstreamID: oldUpstreamID(cfg),
 	})
 	if openErr != nil {
 		logger.Error(
@@ -216,7 +224,7 @@ func run() error {
 		col.RecordStorageError("open")
 		actStore, openErr = activity.Open(activity.Options{
 			Path:      ":memory:",
-			Capacity:  cfg.Policy.ActivityBufferSize,
+			Capacity:  cfg.Storage.ActivityBufferSize,
 			Retention: cfg.Storage.Retention,
 			Now:       time.Now,
 			Logger:    logger,
@@ -245,15 +253,12 @@ func run() error {
 	}
 
 	ver := buildVersion()
-	adminSrv, err := admin.New(engine, proxySrv, reg, actStore, logger)
+	adminSrv, err := admin.New(engine, reg, actStore, logger)
 	if err != nil {
 		return err
 	}
 	adminSrv.SetMeta(admin.Meta{
 		Version:          ver,
-		UpstreamName:     cfg.Upstream.Name,
-		UpstreamType:     cfg.Upstream.Type,
-		UpstreamURL:      cfg.Upstream.URL,
 		DashboardURL:     cfg.UI.DashboardURL,
 		ProxyURL:         cfg.UI.ProxyURL,
 		ModelURLTemplate: cfg.UI.ModelURLTemplate,
@@ -277,17 +282,16 @@ func run() error {
 
 	// Best-effort initial model discovery on startup (also runs against mock upstreams in demo mode).
 	initCtx, initCancel := context.WithTimeout(ctx, startupRefreshTimeout)
-	if ids, refreshErr := proxySrv.RefreshModels(initCtx); refreshErr != nil {
+	if refreshErr := proxySrv.RefreshModels(initCtx); refreshErr != nil {
 		logger.Warn("initial model discovery failed", "error", refreshErr)
-	} else {
-		logger.Info("discovered upstream models", "count", len(ids))
 	}
+	logger.Info("discovered upstream models", "count", len(engine.Snapshot().DiscoveredModels))
 	initCancel()
 	proxySrv.StartRuntimePolling(ctx)
 	if demoMode {
 		demo.StartTraffic(ctx, proxySrv.Handler())
 	} else {
-		startModelRefreshLoop(ctx, proxySrv, logger)
+		startModelRefreshLoop(ctx, proxySrv)
 	}
 
 	servers := buildHTTPServers(cfg, ver, proxySrv, adminSrv)
@@ -297,7 +301,23 @@ func run() error {
 	return serveAndShutdown(ctx, logger, servers)
 }
 
-func startModelRefreshLoop(ctx context.Context, proxySrv *proxy.Server, logger *slog.Logger) {
+// oldUpstreamID returns the upstream which gets the history of the upstream "default". Before pools, the ID of the
+// first upstream was always "default".
+func oldUpstreamID(cfg config.Config) string {
+	if _, ok := cfg.Upstreams["default"]; ok {
+		return ""
+	}
+	if len(cfg.DefaultUpstreams) > 0 {
+		return cfg.DefaultUpstreams[0]
+	}
+	if len(cfg.Upstreams) == 1 {
+		return slices.Collect(maps.Keys(cfg.Upstreams))[0]
+	}
+
+	return ""
+}
+
+func startModelRefreshLoop(ctx context.Context, proxySrv *proxy.Server) {
 	go func() {
 		for {
 			interval := modelRefreshInterval
@@ -310,11 +330,8 @@ func startModelRefreshLoop(ctx context.Context, proxySrv *proxy.Server, logger *
 				return
 			case <-time.After(interval):
 				refreshCtx, cancel := context.WithTimeout(ctx, modelRefreshTimeout)
-				_, err := proxySrv.RefreshModels(refreshCtx)
+				_ = proxySrv.RefreshModels(refreshCtx) // it logs when an upstream goes off or comes back
 				cancel()
-				if err != nil && ctx.Err() == nil {
-					logger.Warn("periodic model refresh failed", "error", err)
-				}
 			}
 		}
 	}()
@@ -335,7 +352,7 @@ func buildHTTPServers(
 				ReadHeaderTimeout: readHeaderTimeout,
 				IdleTimeout:       idleTimeout,
 			},
-			logArgs: []any{"version", ver, "addr", cfg.ProxyListen, "upstream", config.RedactURL(cfg.Upstream.URL)},
+			logArgs: []any{"version", ver, "addr", cfg.ProxyListen, "upstreams", len(cfg.Upstreams)},
 		},
 		{
 			name: "admin",

@@ -26,6 +26,11 @@ func TestPublicModelItem(t *testing.T) {
 			want: `{"id":"m","owned_by":"x"}`,
 		},
 		{
+			name: "the name of the upstream is replaced",
+			raw:  `{"id":"org/m:latest"}`,
+			want: `{"id":"m"}`,
+		},
+		{
 			name: "everything known",
 			raw:  `{"id":"m"}`,
 			meta: policy.ModelMetadata{
@@ -97,7 +102,7 @@ func TestPublicModelItem(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			require.JSONEq(t, tt.want, string(publicModelItem(json.RawMessage(tt.raw), tt.meta, tt.kindIsSet)))
+			require.JSONEq(t, tt.want, string(publicModelItem(json.RawMessage(tt.raw), "m", tt.meta, tt.kindIsSet)))
 		})
 	}
 }
@@ -119,7 +124,7 @@ func FuzzPublicModelItem(f *testing.F) {
 			Kind: kind, ContextWindow: limit, MaxOutputTokens: limit,
 			Capabilities: config.ModelCapabilities{Tools: &flag, Reasoning: &flag, Vision: &flag},
 		}
-		out := publicModelItem(raw, meta, flag)
+		out := publicModelItem(raw, "m", meta, flag)
 		require.True(t, json.Valid(out))
 
 		var item map[string]json.RawMessage
@@ -139,6 +144,6 @@ func FuzzPublicModelItem(f *testing.F) {
 			Parameters []string `json:"supported_parameters"`
 		}
 		require.NoError(t, json.Unmarshal(out, &typed))
-		require.Equal(t, string(out), string(publicModelItem(out, meta, flag)))
+		require.Equal(t, string(out), string(publicModelItem(out, "m", meta, flag)))
 	})
 }

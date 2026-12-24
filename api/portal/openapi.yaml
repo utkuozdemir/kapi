@@ -344,8 +344,8 @@ components:
         - now
         - me
         - maintenance
-        - upstream
-        - concurrency
+        - upstreams
+        - pools
         - max_api_keys
         - models
         - requests
@@ -360,21 +360,16 @@ components:
           $ref: "#/components/schemas/MemberCaller"
         maintenance:
           $ref: "#/components/schemas/Maintenance"
-        upstream:
-          $ref: "#/components/schemas/MemberUpstream"
         upstreams:
           type: array
           items:
             $ref: "#/components/schemas/MemberUpstream"
-        groups:
+        pools:
           type: array
-          description: Per-group availability and access level when multiple groups are configured.
+          description: |
+            The pools in which the caller can use a model, each with the caller's access. Admins get all pools.
           items:
-            $ref: "#/components/schemas/MemberGroupStatus"
-        concurrency:
-          $ref: "#/components/schemas/Concurrency"
-        access_level:
-          $ref: "#/components/schemas/MemberAccessLevel"
+            $ref: "#/components/schemas/MemberPoolStatus"
         max_api_keys:
           type: integer
           minimum: 0
@@ -401,7 +396,7 @@ components:
             type: string
     MemberQueuedRequest:
       type: object
-      required: [id, client, model, group, queued_at, timeout_at, reason]
+      required: [id, client, model, pool, queued_at, timeout_at, reason]
       properties:
         id:
           type: integer
@@ -410,7 +405,7 @@ components:
           type: string
         model:
           type: string
-        group:
+        pool:
           $ref: "#/components/schemas/ID"
         queued_at:
           type: string
@@ -427,7 +422,7 @@ components:
             parallel requests are taken, `exclusive` that another user has exclusive access.
     MemberCaller:
       type: object
-      required: [id, name, role, client, access, clients, session_requests, session_tokens]
+      required: [id, name, role, client, clients, session_requests, session_tokens]
       properties:
         id:
           $ref: "#/components/schemas/ID"
@@ -438,14 +433,6 @@ components:
           enum: [admin, member]
         client:
           type: string
-        access:
-          type: string
-          enum: [allowed, low, high, top, exclusive, waiting, paused]
-        available_at:
-          type: string
-          format: date-time
-        indefinite:
-          type: boolean
         pause:
           $ref: "#/components/schemas/Pause"
         clients:
@@ -514,7 +501,7 @@ components:
           type: number
           format: double
           description: Active compute seconds freed at this timestamp.
-    MemberGroupStatus:
+    MemberPoolStatus:
       type: object
       required: [id, name, access, available, concurrency]
       properties:
@@ -542,12 +529,12 @@ components:
           $ref: "#/components/schemas/Concurrency"
         queued_requests:
           type: integer
-          description: Number of requests which wait in the queue of this group.
+          description: Number of requests which wait in the queue of this pool.
         access_level:
           $ref: "#/components/schemas/MemberAccessLevel"
     MemberUpstream:
       type: object
-      required: [healthy]
+      required: [id, name, type, pool, healthy, model_count]
       properties:
         id:
           type: string
@@ -555,7 +542,7 @@ components:
           type: string
         type:
           type: string
-        group:
+        pool:
           type: string
         healthy:
           type: boolean
@@ -580,10 +567,14 @@ components:
             Omitted for a level which stays until an admin changes it.
     MemberModel:
       type: object
-      required: [id, enabled]
+      required: [id, enabled, upstream, pool]
       properties:
         id:
           type: string
+          description: The full name, `<upstream>/<model>`.
+        short_name:
+          type: string
+          description: The name without the upstream. Present only when this name leads to this model.
         enabled:
           type: boolean
           description: Whether the authenticated caller is currently allowed to call this model. False when disabled by admin.
@@ -598,11 +589,7 @@ components:
           $ref: "#/components/schemas/ModelKind"
         upstream:
           type: string
-        upstreams:
-          type: array
-          items:
-            type: string
-        group:
+        pool:
           type: string
         url:
           type: string

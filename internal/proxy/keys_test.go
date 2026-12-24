@@ -29,15 +29,12 @@ func TestPortalAPIKeyAuthMetricsAndRevocation(t *testing.T) {
 	defer backend.Close()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = backend.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: backend.URL})
 	cfg.TrustedHeader = "X-User"
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Policy.MaxUserAPIKeys = 2
 	cfg.Users = map[string]config.UserConfig{
-		"alice": {Name: "Alice", Role: config.RoleMember},
-	}
-	cfg.Clients = map[string]config.ClientConfig{
-		"alice_web": {User: "alice", Identity: "alice@example.com"},
+		"alice": {Name: "Alice", Role: config.RoleMember, Identity: "alice@example.com"},
 	}
 
 	eng, err := policy.New(cfg, "", time.Now)
@@ -50,8 +47,7 @@ func TestPortalAPIKeyAuthMetricsAndRevocation(t *testing.T) {
 
 	srv, err := proxy.New(cfg, eng, col, store, nil)
 	require.NoError(t, err)
-	_, err = srv.RefreshModels(context.Background())
-	require.NoError(t, err)
+	require.NoError(t, srv.RefreshModels(t.Context()))
 
 	keyClient, secret, err := eng.CreateUserAPIKey("alice", "cli")
 	require.NoError(t, err)

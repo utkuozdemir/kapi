@@ -1,6 +1,7 @@
 package activity_test
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
 	"os"
@@ -182,7 +183,7 @@ func TestStoreDiskPersistenceWALAndSchemaVersion(t *testing.T) {
 	require.Equal(t, 120, s1.Count())
 	require.NoError(t, s1.Close())
 
-	// Reopening preserves rows, continues IDs, and keeps WAL + user_version=1.
+	// Reopening preserves rows, continues IDs, and keeps WAL + the schema version.
 	s2, err := activity.Open(activity.Options{
 		Path: dbPath,
 		Now:  func() time.Time { return now },
@@ -191,12 +192,12 @@ func TestStoreDiskPersistenceWALAndSchemaVersion(t *testing.T) {
 	defer func() { _ = s2.Close() }()
 
 	require.Equal(t, 120, s2.Count())
-	rec := s2.Record(activity.Record{UserID: "bob", Model: "m2", Status: 200})
+	rec := s2.Record(activity.Record{Upstream: "mac", UserID: "bob", Model: "mac/m2", Status: 200})
 	require.Equal(t, uint64(121), rec.ID)
 	got, ok := s2.Get(121)
 	require.True(t, ok)
 	require.Equal(t, "bob", got.UserID)
-	require.Equal(t, "default", got.Upstream)
+	require.Equal(t, "mac", got.Upstream)
 	require.Equal(t, activity.KindChat, got.Kind)
 
 	// Verify WAL mode and schema version directly.
@@ -210,7 +211,7 @@ func TestStoreDiskPersistenceWALAndSchemaVersion(t *testing.T) {
 
 	var version int
 	require.NoError(t, rawDB.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
-	require.Equal(t, 4, version)
+	require.Equal(t, 5, version)
 }
 
 func TestStoreRetentionPruning(t *testing.T) {
@@ -439,6 +440,50 @@ func TestMigrationV2AndReasonDetail(t *testing.T) {
 	gotBad, ok := store.Get(badRec.ID)
 	require.True(t, ok)
 	require.Empty(t, gotBad.RuntimeState)
+}
+
+func TestMigrationV5ChangesModelsToFullNames(t *testing.T) {
+	for _, oldUpstreamID := range []string{"mac", ""} {
+		t.Run("old upstream "+oldUpstreamID, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "v4.db")
+			store, err := activity.Open(activity.Options{Path: dbPath})
+			require.NoError(t, err)
+			for _, rec := range []activity.Record{
+				{Upstream: "default", Model: "org/qwen"},
+				{Upstream: "images", Model: "flux"},
+				{Upstream: "default", Model: "unknown"},
+				{Upstream: "default"},
+			} {
+				store.Record(rec)
+			}
+			require.NoError(t, store.Close())
+
+			db, err := sql.Open("sqlite", dbPath)
+			require.NoError(t, err)
+			_, err = db.ExecContext(t.Context(), `PRAGMA user_version = 4`)
+			require.NoError(t, err)
+			require.NoError(t, db.Close())
+
+			want := []string{"mac/org/qwen", "images/flux", "unknown", ""}
+			if oldUpstreamID == "" {
+				want[0] = "default/org/qwen"
+			}
+
+			// The second start finds the new version and changes nothing.
+			for range 2 {
+				store, err = activity.Open(activity.Options{Path: dbPath, OldUpstreamID: oldUpstreamID})
+				require.NoError(t, err)
+				for i, model := range want {
+					rec, ok := store.Get(uint64(i + 1))
+					require.True(t, ok)
+					require.Equal(t, model, rec.Model)
+				}
+				rec, _ := store.Get(4)
+				require.Equal(t, cmp.Or(oldUpstreamID, "default"), rec.Upstream)
+				require.NoError(t, store.Close())
+			}
+		})
+	}
 }
 
 func TestStoreRichUsage(t *testing.T) {

@@ -218,11 +218,7 @@ func (a *usageAccumulator) recordEndpoint(r usageRow, isErr bool, totTok int64, 
 }
 
 func (a *usageAccumulator) recordUpstream(r usageRow, isErr bool, outTok, totTok int64, durSec float64) {
-	up := r.upstream
-	if up == "" {
-		up = "default"
-	}
-	ua := ensureUpstreamAccum(a.upstreams, up)
+	ua := ensureUpstreamAccum(a.upstreams, r.upstream)
 	ua.u.Requests++
 	if isErr {
 		ua.u.Errors++

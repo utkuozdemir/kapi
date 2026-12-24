@@ -42,8 +42,9 @@ func newTestStack(t *testing.T, upstreamURL, stateFile string) *testStack {
 
 	cfg := config.Default()
 	cfg.StateFile = stateFile
-	cfg.Upstream.URL = upstreamURL
-	cfg.Upstream.StripModelPrefixes = []string{"mac-studio/"}
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: upstreamURL}}
+	cfg.DefaultUpstreams = []string{"mac"}
+	cfg.StripModelPrefixes = []string{"mac-studio/"}
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Users = map[string]config.UserConfig{
 		"admin": {Name: "Admin", Role: config.RoleAdmin},
@@ -63,18 +64,18 @@ func newTestStack(t *testing.T, upstreamURL, stateFile string) *testStack {
 	col := metrics.New(engine, reg)
 	logger := slog.New(slog.DiscardHandler)
 
-	actStore := activity.NewStore(cfg.Policy.ActivityBufferSize, time.Now)
+	actStore := activity.NewStore(cfg.Storage.ActivityBufferSize, time.Now)
 	t.Cleanup(func() { _ = actStore.Close() })
 	proxySrv, err := proxy.New(cfg, engine, col, actStore, logger)
 	if err != nil {
 		t.Fatalf("proxy.New: %v", err)
 	}
 
-	adminSrv, err := admin.New(engine, proxySrv, reg, actStore, logger)
+	adminSrv, err := admin.New(engine, reg, actStore, logger)
 	if err != nil {
 		t.Fatalf("admin.New: %v", err)
 	}
-	adminSrv.SetMeta(admin.Meta{Version: "v0.2.0-test", UpstreamURL: upstreamURL})
+	adminSrv.SetMeta(admin.Meta{Version: "v0.2.0-test"})
 
 	proxyTS := httptest.NewServer(proxySrv.Handler())
 	adminTS := httptest.NewServer(adminSrv.Handler())
@@ -228,9 +229,8 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	stateFile := filepath.Join(t.TempDir(), "state.yaml")
 	stack := newTestStack(t, upstream.URL, stateFile)
 
-	ids, err := stack.proxySrv.RefreshModels(context.Background())
-	if err != nil || len(ids) != 2 {
-		t.Fatalf("RefreshModels = (%v, %v), want 2 models", ids, err)
+	if err := stack.proxySrv.RefreshModels(context.Background()); err != nil {
+		t.Fatalf("RefreshModels: %v", err)
 	}
 
 	verifyStreamingAndMetrics(t, stack, st)
@@ -269,19 +269,19 @@ func verifyStreamingAndMetrics(t *testing.T, stack *testStack, st *mockUpstreamS
 	metricsText := doGetText(t, stack.adminTS.URL+"/metrics")
 	if !strings.Contains(
 		metricsText,
-		`kapi_input_tokens_total{client="bob_web",model="m-alpha",user="bob"} 152`,
+		`kapi_input_tokens_total{client="bob_web",model="mac/m-alpha",user="bob"} 152`,
 	) {
 		t.Fatalf("missing expected input tokens metric in:\n%s", metricsText)
 	}
 	if !strings.Contains(
 		metricsText,
-		`kapi_cache_read_input_tokens_total{client="bob_web",model="m-alpha",user="bob"} 40`,
+		`kapi_cache_read_input_tokens_total{client="bob_web",model="mac/m-alpha",user="bob"} 40`,
 	) {
 		t.Fatalf("missing expected cache_read tokens metric in:\n%s", metricsText)
 	}
 	if !strings.Contains(
 		metricsText,
-		`kapi_output_tokens_total{client="bob_web",model="m-alpha",user="bob"} 33`,
+		`kapi_output_tokens_total{client="bob_web",model="mac/m-alpha",user="bob"} 33`,
 	) {
 		t.Fatalf("missing expected output tokens metric in:\n%s", metricsText)
 	}
@@ -304,7 +304,7 @@ func verifyRequeueAndCancel(t *testing.T, stack *testStack, st *mockUpstreamStat
 		t,
 		http.MethodPut,
 		stack.adminTS.URL+"/api/v1/users/admin/access-level",
-		`{"level":"high"}`,
+		`{"level":"high","pool":"mac"}`,
 	)
 
 	adminDone := make(chan int, 1)
@@ -356,29 +356,30 @@ func verifyModelsAndPersistence(t *testing.T, stack *testStack, st *mockUpstream
 	t.Helper()
 
 	doAdminAPI(t, http.MethodPatch, stack.adminTS.URL+"/api/v1/models", `{"all":true,"member_enabled":false}`)
-	if stack.engine.IsModelAllowedForUser("bob", "m-alpha") || stack.engine.IsModelAllowedForUser("bob", "m-beta") {
+	if stack.engine.IsModelAllowedForUser("bob", "mac/m-alpha") ||
+		stack.engine.IsModelAllowedForUser("bob", "mac/m-beta") {
 		t.Fatal("expected all models to be admin-only after bulk false")
 	}
 
 	st.mu.Lock()
 	st.modelsList = []string{"m-alpha"}
 	st.mu.Unlock()
-	if _, err := stack.proxySrv.RefreshModels(context.Background()); err != nil {
+	if err := stack.proxySrv.RefreshModels(context.Background()); err != nil {
 		t.Fatalf("second RefreshModels: %v", err)
 	}
 
 	snap := stack.engine.Snapshot()
-	if len(snap.StaleModels) != 1 || snap.StaleModels[0] != "m-beta" {
-		t.Fatalf("StaleModels = %v, want [m-beta]", snap.StaleModels)
+	if len(snap.StaleModels) != 1 || snap.StaleModels[0] != "mac/m-beta" {
+		t.Fatalf("StaleModels = %v, want [mac/m-beta]", snap.StaleModels)
 	}
-	doAdminAPI(t, http.MethodDelete, stack.adminTS.URL+"/api/v1/models?model=m-beta", "")
+	doAdminAPI(t, http.MethodDelete, stack.adminTS.URL+"/api/v1/models?model=mac/m-beta", "")
 
 	reloaded, err := policy.New(stack.cfg, stateFile, time.Now)
 	if err != nil {
 		t.Fatalf("reload policy.New: %v", err)
 	}
-	reloaded.UpdateDiscoveredModels([]string{"m-alpha"})
-	if reloaded.IsModelAllowedForUser("bob", "m-alpha") {
+	reloaded.UpdateDiscoveredModels([]string{"mac/m-alpha"})
+	if reloaded.IsModelAllowedForUser("bob", "mac/m-alpha") {
 		t.Fatal("expected m-alpha admin-only state to persist across restart")
 	}
 	if len(reloaded.Snapshot().StaleModels) != 0 {
@@ -471,14 +472,14 @@ func TestEndToEndTrustedHeaderListener(t *testing.T) {
 	cfg := config.Default()
 	cfg.TrustedProxyListen = "127.0.0.1:8081"
 	cfg.TrustedHeader = "Tailscale-User-Login"
-	cfg.Upstream.URL = up.URL
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: up.URL}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Users = map[string]config.UserConfig{
 		"admin": {Name: "Admin", Role: config.RoleAdmin},
-		"carol": {Name: "Carol", Role: config.RoleMember},
+		"carol": {Name: "Carol", Role: config.RoleMember, Identity: "carol@example.com"},
 	}
 	cfg.Clients = map[string]config.ClientConfig{
 		"admin_cli": {User: "admin", Key: "k-admin"},
-		"carol_ts":  {User: "carol", Identity: "carol@example.com"},
 	}
 
 	eng, err := policy.New(cfg, "", time.Now)
@@ -491,14 +492,14 @@ func TestEndToEndTrustedHeaderListener(t *testing.T) {
 	if err != nil {
 		t.Fatalf("proxy.New: %v", err)
 	}
-	adminSrv, err := admin.New(eng, proxySrv, reg, nil, slog.New(slog.DiscardHandler))
+	adminSrv, err := admin.New(eng, reg, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("admin.New: %v", err)
 	}
-	if _, err := proxySrv.RefreshModels(context.Background()); err != nil {
+	if err := proxySrv.RefreshModels(context.Background()); err != nil {
 		t.Fatalf("RefreshModels: %v", err)
 	}
-	if err := eng.SetModelMemberEnabled("m-alpha", true); err != nil {
+	if err := eng.SetModelMemberEnabled("mac/m-alpha", true); err != nil {
 		t.Fatalf("SetModelMemberEnabled: %v", err)
 	}
 
@@ -535,7 +536,7 @@ func TestEndToEndTrustedHeaderListener(t *testing.T) {
 		t,
 		http.MethodPut,
 		adminTS.URL+"/api/v1/users/admin/access-level",
-		`{"level":"exclusive"}`,
+		`{"level":"exclusive","pool":"mac"}`,
 	)
 
 	statusReq, err := http.NewRequestWithContext(
@@ -583,10 +584,10 @@ func TestEndToEndTrustedHeaderListener(t *testing.T) {
 	}
 
 	metricsText := doGetText(t, adminTS.URL+"/metrics")
-	if !strings.Contains(metricsText, `client="carol_ts"`) ||
+	if !strings.Contains(metricsText, `client="carol_trusted"`) ||
 		!strings.Contains(metricsText, `user="carol"`) ||
 		!strings.Contains(metricsText, `kapi_user_info{name="Carol",user="carol"} 1`) {
-		t.Fatalf("expected carol_ts / carol / kapi_user_info metrics in /metrics output")
+		t.Fatalf("expected carol_trusted / carol / kapi_user_info metrics in /metrics output")
 	}
 
 	// Enable maintenance mode: new inference returns 503 and /v1/kapi/status reports maintenance.
@@ -630,7 +631,8 @@ func TestEndToEndMaintenanceDrain(t *testing.T) {
 	t.Cleanup(up.Close)
 
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: up.URL}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Users = map[string]config.UserConfig{
 		"admin": {Name: "Admin", Role: config.RoleAdmin},
 	}
@@ -648,7 +650,7 @@ func TestEndToEndMaintenanceDrain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("proxy.New: %v", err)
 	}
-	adminSrv, err := admin.New(eng, proxySrv, reg, nil, slog.New(slog.DiscardHandler))
+	adminSrv, err := admin.New(eng, reg, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("admin.New: %v", err)
 	}

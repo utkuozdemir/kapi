@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -43,7 +44,8 @@ const demoControls = 19
 func demoClick(status api.Status, control, target int) (method, path, body string) {
 	user := "/api/v1/users/" + status.Users[target%len(status.Users)].Id
 	model := status.Models[target%len(status.Models)].Id
-	group := "/api/v1/groups/default"
+	poolID := status.Pools[target%len(status.Pools)].Id
+	pool := "/api/v1/pools/" + poolID
 
 	switch control % demoControls {
 	case 0:
@@ -71,7 +73,7 @@ func demoClick(status api.Status, control, target int) (method, path, body strin
 	case 8:
 		level := []string{"low", "normal", "high", "top", "exclusive"}[target%5]
 
-		return http.MethodPut, user + "/access-level", fmt.Sprintf(`{"level":%q,"group":"default"}`, level)
+		return http.MethodPut, user + "/access-level", fmt.Sprintf(`{"level":%q,"pool":%q}`, level, poolID)
 	case 9:
 		return http.MethodPost, user + "/budgets/reset", ""
 	case 10:
@@ -81,12 +83,12 @@ func demoClick(status api.Status, control, target int) (method, path, body strin
 	case 12:
 		return http.MethodPatch, "/api/v1/models", fmt.Sprintf(`{"all":true,"member_enabled":%t}`, target%2 == 0)
 	case 13:
-		return http.MethodPost, "/api/v1/models/refresh", ""
+		return http.MethodDelete, "/api/v1/models?model=" + url.QueryEscape(model), ""
 	case 14:
-		return http.MethodPut, group + "/capacity",
+		return http.MethodPut, pool + "/capacity",
 			fmt.Sprintf(`{"max_concurrent_requests":%d,"queue_timeout":"%ds"}`, target%9, target%3)
 	case 15:
-		return http.MethodDelete, group + "/capacity", ""
+		return http.MethodDelete, pool + "/capacity", ""
 	case 16:
 		return http.MethodGet, user + "/portal-preview", ""
 	case 17:

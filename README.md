@@ -31,7 +31,7 @@ Multi-user gateway for local LLMs, with a queue, access levels and usage limits.
 - **Usage limits.** For example, 30 minutes of computing time per 5 hours and 3 hours per week.
 - **A page for your users.** They see their own requests, limits and models, and get ready-made configs for tools such as OpenCode, Claude Code and Codex.
 - **Usage statistics.** Tokens, speed, cache hits and active time by user, model and tool. The data stays on your machine, and prompts and answers are never stored.
-- **Several servers.** Models of all your servers appear in one list. When two servers have the same model, one can take over for the other.
+- **Several servers.** Models of all your servers appear in one list, with names such as `mac/qwen3-30b`. Servers on the same machine can share one queue and one memory limit.
 - **Automation.** Everything in the UI is also available through an API, a command line tool and MCP. Prometheus metrics and Grafana dashboards are included.
 
 It is a single binary with no other services to run.
@@ -51,9 +51,12 @@ For your own server, write a `config.yaml`. This one is for Ollama on the same m
 ```yaml
 admin_listen: "127.0.0.1:9090" # the admin UI has no login
 
-upstream:
-  type: ollama
-  url: http://127.0.0.1:11434
+upstreams:
+  mac:
+    type: ollama
+    url: http://127.0.0.1:11434
+
+default_upstreams: [mac]
 
 policy:
   default_member_access: allow

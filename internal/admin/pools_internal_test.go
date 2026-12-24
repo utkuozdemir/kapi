@@ -15,94 +15,56 @@ import (
 	"github.com/utkuozdemir/kapi/internal/policy"
 )
 
-func newMultiGroupTestServers(t *testing.T) (*Server, *policy.Engine, config.Config) {
+func newMultiPoolTestServers(t *testing.T) (*Server, *policy.Engine, config.Config) {
 	t.Helper()
-	cfg := config.Config{
-		ProxyListen: ":8080",
-		AdminListen: ":9090",
-		StateFile:   "state.yaml",
-		Groups: map[string]config.GroupConfig{
-			"host_a": {Name: "Host A", MaxConcurrentRequests: new(2)},
-			"host_b": {Name: "Host B", MaxConcurrentRequests: new(4)},
-		},
-		Upstreams: map[string]config.NamedUpstreamConfig{
-			"a_llm": {
-				Name:               "A LLM",
-				URL:                "http://127.0.0.1:8001",
-				Group:              "host_a",
-				HeaderTimeout:      5 * time.Second,
-				StreamWriteTimeout: 5 * time.Second,
-			},
-			"b_llm": {
-				Name:               "B LLM",
-				URL:                "http://127.0.0.1:8002",
-				Group:              "host_b",
-				HeaderTimeout:      5 * time.Second,
-				StreamWriteTimeout: 5 * time.Second,
-			},
-		},
-		Upstream: config.UpstreamConfig{
-			HeaderTimeout:      5 * time.Second,
-			StreamWriteTimeout: 5 * time.Second,
-			MaxBodyBytes:       1 << 20,
-		},
-		Policy: config.PolicyConfig{
-			DefaultMemberAccess: config.MemberAccessAllow,
-		},
-		Users: map[string]config.UserConfig{
-			"alice": {Name: "Alice", Role: config.RoleAdmin},
-			"bob":   {Name: "Bob", Role: config.RoleMember},
-		},
-		Clients: map[string]config.ClientConfig{
-			"alice_cli": {User: "alice", Key: "k1"},
-			"bob_cli":   {User: "bob", Key: "k2"},
-		},
+	cfg := config.Default()
+	cfg.Pools = map[string]config.PoolConfig{
+		"host_a": {Name: "Host A", MaxConcurrentRequests: 2},
+		"host_b": {Name: "Host B", MaxConcurrentRequests: 4},
+	}
+	cfg.Upstreams = map[string]config.UpstreamConfig{
+		"a_llm": {Name: "A LLM", URL: "http://127.0.0.1:8001", Pool: "host_a"},
+		"b_llm": {Name: "B LLM", URL: "http://127.0.0.1:8002", Pool: "host_b"},
+	}
+	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
+	cfg.Users = map[string]config.UserConfig{
+		"alice": {Name: "Alice", Role: config.RoleAdmin},
+		"bob":   {Name: "Bob", Role: config.RoleMember},
+	}
+	cfg.Clients = map[string]config.ClientConfig{
+		"alice_cli": {User: "alice", Key: "k1"},
+		"bob_cli":   {User: "bob", Key: "k2"},
 	}
 	eng, err := policy.New(cfg, "", time.Now)
-	if err != nil {
-		t.Fatalf("policy.New: %v", err)
-	}
-	eng.UpdateDiscoveredModelsWithRoutes(
-		[]policy.DiscoveredModel{
-			{ID: "model-a", Kind: "chat", Upstream: "a_llm"},
-			{ID: "model-b", Kind: "chat", Upstream: "b_llm"},
-		},
-		map[string][]string{
-			"model-a": {"a_llm"},
-			"model-b": {"b_llm"},
-		},
-	)
-	if err = eng.SetModelMemberEnabled("model-b", false); err != nil {
-		t.Fatalf("disable model-b: %v", err)
-	}
-	srv, err := New(eng, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("admin.New: %v", err)
-	}
+	require.NoError(t, err)
+	eng.UpdateDiscoveredModels([]string{"a_llm/model-a", "b_llm/model-b"})
+	require.NoError(t, eng.SetModelMemberEnabled("b_llm/model-b", false))
+	srv, err := New(eng, nil, nil, nil)
+	require.NoError(t, err)
 	srv.SetMeta(Meta{Version: "test", Config: &cfg})
 
 	return srv, eng, cfg
 }
 
-func TestMultiGroupAdminAndPortalAPI(t *testing.T) {
-	srv, eng, cfg := newMultiGroupTestServers(t)
+func TestMultiPoolAdminAndPortalAPI(t *testing.T) {
+	srv, eng, cfg := newMultiPoolTestServers(t)
 	h := srv.Handler()
 
-	// Unknown group on DELETE /api/v1/requests -> 404.
+	// Unknown pool on DELETE /api/v1/requests -> 404.
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/v1/requests?group=ghost", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/v1/requests?pool=ghost", nil)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 unknown group on abort, got %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 404 unknown pool on abort, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// ConfigSummary includes groups with real caps.
+	// ConfigSummary includes pools with real caps.
 	cs := BuildConfigSummary(&cfg)
-	if cs.Groups == nil || len(*cs.Groups) != 2 {
-		t.Fatalf("expected 2 groups in ConfigSummary, got %+v", cs.Groups)
+	if len(cs.Pools) != 2 {
+		t.Fatalf("expected 2 pools in ConfigSummary, got %+v", cs.Pools)
 	}
 
-	// Admin status includes Groups.
+	// Admin status includes Pools.
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/status", nil)
 	h.ServeHTTP(rec, req)
@@ -113,13 +75,13 @@ func TestMultiGroupAdminAndPortalAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("unmarshal status: %v", err)
 	}
-	if st.Groups == nil || len(*st.Groups) != 2 {
-		t.Fatalf("expected 2 groups in status, got %+v", st.Groups)
+	if len(st.Pools) != 2 {
+		t.Fatalf("expected 2 pools in status, got %+v", st.Pools)
 	}
 
 	// Portal handler tests for Bob (member, only model-a enabled -> only host_a visible).
 	bobCaller := PortalCaller{UserID: "bob", UserName: "Bob", ClientID: "bob_cli", Role: config.RoleMember}
-	// Portal status filters Groups to visible host_a only.
+	// Portal status filters Pools to visible host_a only.
 	w := httptest.NewRecorder()
 	srv.ServePortal(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/me/status", nil), bobCaller)
 	if w.Code != http.StatusOK {
@@ -129,11 +91,11 @@ func TestMultiGroupAdminAndPortalAPI(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &ms); err != nil {
 		t.Fatalf("unmarshal member status: %v", err)
 	}
-	if ms.Groups == nil || len(*ms.Groups) != 1 || (*ms.Groups)[0].Id != "host_a" {
-		t.Fatalf("expected only host_a in member groups, got %+v", ms.Groups)
+	if len(ms.Pools) != 1 || ms.Pools[0].Id != "host_a" {
+		t.Fatalf("expected only host_a in member pools, got %+v", ms.Pools)
 	}
 
-	// The access level belongs to one group and hides the name of its user from bob.
+	// The access level belongs to one pool and hides the name of its user from bob.
 	if err := eng.SetAccessLevel("host_a", "alice", policy.AccessLevelExclusive, 0); err != nil {
 		t.Fatalf("SetAccessLevel: %v", err)
 	}
@@ -143,17 +105,17 @@ func TestMultiGroupAdminAndPortalAPI(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &ms); err != nil {
 		t.Fatalf("unmarshal member status: %v", err)
 	}
-	g := (*ms.Groups)[0]
-	if g.Available || g.Access != portalapi.MemberGroupStatusAccessWaiting || g.AccessLevel != nil ||
+	g := ms.Pools[0]
+	if g.Available || g.Access != portalapi.MemberPoolStatusAccessWaiting || g.AccessLevel != nil ||
 		g.Holder != nil || g.AvailableAt == nil {
-		t.Fatalf("unexpected group during exclusive access: %+v", g)
+		t.Fatalf("unexpected pool during exclusive access: %+v", g)
 	}
 }
 
 func TestAdminPortalPreviewEndpoint(t *testing.T) {
 	cfg := config.Config{
-		Upstream: config.UpstreamConfig{URL: "http://127.0.0.1:8000"},
-		Policy:   config.PolicyConfig{MaxUserAPIKeys: 2},
+		Upstreams: map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}},
+		Policy:    config.PolicyConfig{MaxUserAPIKeys: 2},
 		Users: map[string]config.UserConfig{
 			"alice": {Name: "Alice", Role: config.RoleAdmin},
 			"bob":   {Name: "Bob", Role: config.RoleMember},
@@ -167,7 +129,7 @@ func TestAdminPortalPreviewEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("policy.New: %v", err)
 	}
-	srv, err := New(eng, nil, nil, nil, nil)
+	srv, err := New(eng, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("admin.New: %v", err)
 	}
@@ -203,13 +165,13 @@ func TestAdminPortalPreviewEndpoint(t *testing.T) {
 func TestPortalPreviewUsesLatestExhaustedBudgetRecovery(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	cfg := config.Config{
-		Groups: map[string]config.GroupConfig{
+		Pools: map[string]config.PoolConfig{
 			"host_a": {Name: "Host A"},
 			"host_b": {Name: "Host B"},
 		},
-		Upstreams: map[string]config.NamedUpstreamConfig{
-			"a_llm": {Name: "A LLM", URL: "http://127.0.0.1:8001", Group: "host_a"},
-			"b_llm": {Name: "B LLM", URL: "http://127.0.0.1:8002", Group: "host_b"},
+		Upstreams: map[string]config.UpstreamConfig{
+			"a_llm": {Name: "A LLM", URL: "http://127.0.0.1:8001", Pool: "host_a"},
+			"b_llm": {Name: "B LLM", URL: "http://127.0.0.1:8002", Pool: "host_b"},
 		},
 		Policy: config.PolicyConfig{
 			Budgets: map[string]config.BudgetConfig{
@@ -228,16 +190,13 @@ func TestPortalPreviewUsesLatestExhaustedBudgetRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("policy.New: %v", err)
 	}
-	eng.UpdateDiscoveredModelsWithRoutes(
-		[]policy.DiscoveredModel{{ID: "m1", Kind: "chat", Upstream: "a_llm"}},
-		map[string][]string{"m1": {"a_llm"}},
-	)
-	if err := eng.SetModelMemberEnabled("m1", true); err != nil {
+	eng.UpdateDiscoveredModels([]string{"a_llm/m1"})
+	if err := eng.SetModelMemberEnabled("a_llm/m1", true); err != nil {
 		t.Fatalf("SetModelMemberEnabled: %v", err)
 	}
 	eng.RecordBudgetUsage("bob", now.Add(-1*time.Minute), 40*time.Second)
 
-	srv, err := New(eng, nil, nil, nil, nil)
+	srv, err := New(eng, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("admin.New: %v", err)
 	}
@@ -252,12 +211,12 @@ func TestPortalPreviewUsesLatestExhaustedBudgetRecovery(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &ms); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if ms.Groups == nil || len(*ms.Groups) != 1 {
-		t.Fatalf("expected 1 group, got %+v", ms.Groups)
+	if len(ms.Pools) != 1 {
+		t.Fatalf("expected 1 pool, got %+v", ms.Pools)
 	}
-	g := (*ms.Groups)[0]
+	g := ms.Pools[0]
 	if g.AvailableAt == nil {
-		t.Fatalf("expected group AvailableAt set for exhausted budgets")
+		t.Fatalf("expected pool AvailableAt set for exhausted budgets")
 	}
 	wantLater := now.Add(60 * time.Minute)
 	if !g.AvailableAt.Equal(wantLater) {
@@ -265,21 +224,14 @@ func TestPortalPreviewUsesLatestExhaustedBudgetRecovery(t *testing.T) {
 	}
 }
 
-func TestMemberStatusLeavesOutHiddenGroups(t *testing.T) {
-	srv, eng, _ := newMultiGroupTestServers(t)
+func TestMemberStatusLeavesOutHiddenPools(t *testing.T) {
+	srv, eng, _ := newMultiPoolTestServers(t)
 	// Alice (admin) runs a request on host_b, which bob cannot see.
-	dec, lease := eng.AdmitWithOptions(
-		"alice",
-		"alice_cli",
-		"model-b",
-		func() {},
-		policy.AdmitOptions{Upstream: "b_llm"},
-	)
+	dec, lease := eng.Admit("alice", "alice_cli", "b_llm/model-b", func() {})
 	require.True(t, dec.Allowed)
 	defer lease.Release()
 	st := srv.buildMemberStatus(PortalCaller{UserID: "bob", UserName: "Bob", ClientID: "bob_cli", Role: "member"})
-	require.Len(t, *st.Groups, 1)
-	require.Equal(t, "host_a", (*st.Groups)[0].Id)
-	t.Logf("active_users=%v concurrency=%+v group=%+v", st.ActiveUsers, st.Concurrency, (*st.Groups)[0].Concurrency)
-	require.Equal(t, (*st.Groups)[0].Concurrency.InFlight, st.Concurrency.InFlight)
+	require.Len(t, st.Pools, 1)
+	require.Equal(t, "host_a", st.Pools[0].Id)
+	require.Zero(t, st.Pools[0].Concurrency.InFlight)
 }

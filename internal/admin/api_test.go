@@ -35,15 +35,15 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	t.Helper()
 
 	cfg := config.Default()
-	cfg.Upstream.Name = "studio"
-	cfg.Upstream.Type = "omlx"
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
-	cfg.Upstream.APIKey = "super-secret-upstream-key"
+	cfg.Upstreams = map[string]config.UpstreamConfig{
+		"mac": {Name: "studio", Type: "omlx", URL: "http://127.0.0.1:8000", APIKey: "super-secret-upstream-key"},
+	}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.UI.DashboardURL = "https://grafana.example.com/d/kapi"
 	cfg.UI.ProxyURL = "https://proxy.example.com/v1"
 	overall := 88
 	cfg.Models = map[string]config.ModelConfig{
-		"m1": {
+		"mac/m1": {
 			URL:    "https://example.com/m1",
 			Tags:   []string{"fast"},
 			Scores: config.ModelScores{Overall: &overall, URL: "https://example.com/scores/m1"},
@@ -63,18 +63,15 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	eng, err := policy.New(cfg, "", func() time.Time { return f.now })
 	require.NoError(t, err)
 
-	eng.UpdateDiscoveredModels([]string{"m1", "org/m2"})
+	eng.UpdateDiscoveredModels([]string{"mac/m1", "mac/org/m2"})
 
 	actStore := activity.NewStore(100, func() time.Time { return f.now })
 	t.Cleanup(func() { _ = actStore.Close() })
-	srv, err := admin.New(eng, &fakeRefresher{eng: eng, models: []string{"m1", "org/m2"}}, nil, actStore,
+	srv, err := admin.New(eng, nil, actStore,
 		slog.New(slog.NewTextHandler(f.logs, nil)))
 	require.NoError(t, err)
 	srv.SetMeta(admin.Meta{
 		Version:      "v1.0.0-test",
-		UpstreamName: cfg.Upstream.Name,
-		UpstreamType: cfg.Upstream.Type,
-		UpstreamURL:  cfg.Upstream.URL,
 		DashboardURL: cfg.UI.DashboardURL,
 		ProxyURL:     cfg.UI.ProxyURL,
 		Models:       cfg.Models,
@@ -122,39 +119,52 @@ func TestAPIAccessLevel(t *testing.T) {
 	f := newAPIFixture(t)
 	const path = "/api/v1/users/bob/access-level"
 
-	f.do(t, http.MethodPut, "/api/v1/users/nobody/access-level", `{"level":"high"}`, http.StatusNotFound)
-	f.do(t, http.MethodPut, path, `{"level":"high","group":"ghost"}`, http.StatusNotFound)
-	f.do(t, http.MethodPut, path, `{"level":"highest"}`, http.StatusBadRequest)
+	f.do(t, http.MethodPut, "/api/v1/users/nobody/access-level", `{"level":"high","pool":"mac"}`, http.StatusNotFound)
+	f.do(t, http.MethodPut, path, `{"level":"high","pool":"ghost"}`, http.StatusNotFound)
+	f.do(t, http.MethodPut, path, `{"level":"highest","pool":"mac"}`, http.StatusBadRequest)
 	f.do(t, http.MethodPut, path, `{}`, http.StatusBadRequest)
-	f.do(t, http.MethodPut, path, `{"level":"high","duration":"-1h"}`, http.StatusBadRequest)
-	f.do(t, http.MethodPut, path, `{"level":"low","duration":"1h"}`, http.StatusBadRequest)
-	require.Nil(t, (*f.status(t).Groups)[0].AccessLevels)
+	f.do(t, http.MethodPut, path, `{"level":"high"}`, http.StatusBadRequest)
+	f.do(t, http.MethodPut, path, `{"level":"high","pool":"mac","duration":"-1h"}`, http.StatusBadRequest)
+	f.do(t, http.MethodPut, path, `{"level":"low","pool":"mac","duration":"1h"}`, http.StatusBadRequest)
+	require.Nil(t, f.status(t).Pools[0].AccessLevels)
 
-	f.do(t, http.MethodPut, path, `{"level":"high","group":"default","duration":"3h"}`, http.StatusNoContent)
+	f.do(t, http.MethodPut, path, `{"level":"high","pool":"mac","duration":"3h"}`, http.StatusNoContent)
 	st := f.status(t)
 	until := f.now.Add(3 * time.Hour)
 	require.Equal(t, []api.UserAccessLevel{
 		{User: "bob", UserName: "Bob", Level: api.AccessLevelHigh, Until: &until},
-	}, *(*st.Groups)[0].AccessLevels)
-	require.Equal(t, api.UserAccessHigh, findUser(t, st, "bob").Access)
-	require.Equal(t, api.UserAccessAllowed, findUser(t, st, "alice").Access)
+	}, *st.Pools[0].AccessLevels)
+	require.Equal(t, api.UserPoolAccessAccessHigh, findUser(t, st, "bob").Pools[0].Access)
+	require.Equal(t, api.UserPoolAccessAccessAllowed, findUser(t, st, "alice").Pools[0].Access)
 
-	f.do(t, http.MethodPut, path, `{"level":"top","duration":"1h","indefinite":true}`, http.StatusBadRequest)
-	f.do(t, http.MethodPut, path, `{"level":"exclusive","indefinite":true}`, http.StatusBadRequest)
-	f.do(t, http.MethodPut, path, `{"level":"high","indefinite":true}`, http.StatusNoContent)
+	f.do(
+		t,
+		http.MethodPut,
+		path,
+		`{"level":"top","pool":"mac","duration":"1h","indefinite":true}`,
+		http.StatusBadRequest,
+	)
+	f.do(t, http.MethodPut, path, `{"level":"exclusive","pool":"mac","indefinite":true}`, http.StatusBadRequest)
+	f.do(t, http.MethodPut, path, `{"level":"high","pool":"mac","indefinite":true}`, http.StatusNoContent)
 	require.Equal(t, []api.UserAccessLevel{
 		{User: "bob", UserName: "Bob", Level: api.AccessLevelHigh},
-	}, *(*f.status(t).Groups)[0].AccessLevels)
+	}, *f.status(t).Pools[0].AccessLevels)
 
-	f.do(t, http.MethodPut, "/api/v1/users/alice/access-level", `{"level":"exclusive"}`, http.StatusNoContent)
+	f.do(
+		t,
+		http.MethodPut,
+		"/api/v1/users/alice/access-level",
+		`{"level":"exclusive","pool":"mac"}`,
+		http.StatusNoContent,
+	)
 	st = f.status(t)
-	require.Len(t, *(*st.Groups)[0].AccessLevels, 2)
-	require.Equal(t, api.UserAccessExclusive, findUser(t, st, "alice").Access)
-	require.Equal(t, api.UserAccessWaiting, findUser(t, st, "bob").Access)
+	require.Len(t, *st.Pools[0].AccessLevels, 2)
+	require.Equal(t, api.UserPoolAccessAccessExclusive, findUser(t, st, "alice").Pools[0].Access)
+	require.Equal(t, api.UserPoolAccessAccessWaiting, findUser(t, st, "bob").Pools[0].Access)
 
-	f.do(t, http.MethodPut, "/api/v1/users/alice/access-level", `{"level":"normal"}`, http.StatusNoContent)
-	f.do(t, http.MethodPut, path, `{"level":"low"}`, http.StatusNoContent)
-	levels := *(*f.status(t).Groups)[0].AccessLevels
+	f.do(t, http.MethodPut, "/api/v1/users/alice/access-level", `{"level":"normal","pool":"mac"}`, http.StatusNoContent)
+	f.do(t, http.MethodPut, path, `{"level":"low","pool":"mac"}`, http.StatusNoContent)
+	levels := *f.status(t).Pools[0].AccessLevels
 	require.Len(t, levels, 1)
 	require.Nil(t, levels[0].Until)
 	require.Contains(t, f.logs.String(), "operation=SetAccessLevel")
@@ -172,20 +182,20 @@ func TestAPIPause(t *testing.T) {
 		http.StatusNoContent)
 
 	bob := findUser(t, f.status(t), "bob")
-	require.Equal(t, api.UserAccessPaused, bob.Access)
+	require.Equal(t, api.UserPoolAccessAccessPaused, bob.Pools[0].Access)
 	require.Equal(t, f.now.Add(2*time.Hour).Unix(), bob.Pause.Until.Unix())
 	require.Equal(t, "too many requests", *bob.Pause.Reason)
 
 	// A body-less pause is indefinite.
 	f.do(t, http.MethodPut, "/api/v1/users/bob/pause", "", http.StatusNoContent)
 	bob = findUser(t, f.status(t), "bob")
-	require.Equal(t, api.UserAccessPaused, bob.Access)
+	require.Equal(t, api.UserPoolAccessAccessPaused, bob.Pools[0].Access)
 	require.Nil(t, bob.Pause.Until)
 
 	f.do(t, http.MethodDelete, "/api/v1/users/bob/pause", "", http.StatusNoContent)
 	f.do(t, http.MethodDelete, "/api/v1/users/nobody/pause", "", http.StatusNotFound)
 	bob = findUser(t, f.status(t), "bob")
-	require.Equal(t, api.UserAccessAllowed, bob.Access)
+	require.Equal(t, api.UserPoolAccessAccessAllowed, bob.Pools[0].Access)
 	require.Nil(t, bob.Pause)
 }
 
@@ -196,20 +206,20 @@ func TestAPIModels(t *testing.T) {
 
 	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"nope","member_enabled":true}`, http.StatusNotFound)
 	f.do(t, http.MethodPatch, "/api/v1/models", `{"member_enabled":true}`, http.StatusBadRequest)
-	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"m1","all":true,"member_enabled":true}`,
+	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"mac/m1","all":true,"member_enabled":true}`,
 		http.StatusBadRequest)
-	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"m1","enabled":true}`, http.StatusBadRequest)
-	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"m1","member_enabled":"yes"}`, http.StatusBadRequest)
+	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"mac/m1","enabled":true}`, http.StatusBadRequest)
+	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"mac/m1","member_enabled":"yes"}`, http.StatusBadRequest)
 	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":" ","member_enabled":true}`, http.StatusBadRequest)
 
 	// A model ID with a slash goes in the body, never in the path.
-	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"org/m2","member_enabled":true}`, http.StatusNoContent)
+	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"mac/org/m2","member_enabled":true}`, http.StatusNoContent)
 
 	st := f.status(t)
 	require.Len(t, st.Models, 2)
-	require.Equal(t, "m1", st.Models[0].Id)
+	require.Equal(t, "mac/m1", st.Models[0].Id)
 	require.False(t, st.Models[0].MemberEnabled)
-	require.Equal(t, "org/m2", st.Models[1].Id)
+	require.Equal(t, "mac/org/m2", st.Models[1].Id)
 	require.True(t, st.Models[1].MemberEnabled)
 	require.Equal(t, "https://huggingface.co/org/m2", *st.Models[1].Url)
 
@@ -217,22 +227,16 @@ func TestAPIModels(t *testing.T) {
 	require.True(t, f.status(t).Models[0].MemberEnabled)
 
 	// Pruning only removes models the upstream no longer serves.
-	f.do(t, http.MethodDelete, "/api/v1/models?model=m1", "", http.StatusConflict)
+	f.do(t, http.MethodDelete, "/api/v1/models?model=mac/m1", "", http.StatusConflict)
 	f.do(t, http.MethodDelete, "/api/v1/models?model=never-seen", "", http.StatusNotFound)
 	f.do(t, http.MethodDelete, "/api/v1/models", "", http.StatusBadRequest)
 	f.do(t, http.MethodDelete, "/api/v1/models?model=%20", "", http.StatusBadRequest)
 
-	f.eng.UpdateDiscoveredModels([]string{"m1"})
-	require.Equal(t, []string{"org/m2"}, f.status(t).StaleModels)
-	f.do(t, http.MethodDelete, "/api/v1/models?model=org%2Fm2", "", http.StatusNoContent)
+	f.eng.UpdateDiscoveredModels([]string{"mac/m1"})
+	f.eng.RecordUpstreamHealth("mac", true, 1, "")
+	require.Equal(t, []string{"mac/org/m2"}, f.status(t).StaleModels)
+	f.do(t, http.MethodDelete, "/api/v1/models?model=mac%2Forg%2Fm2", "", http.StatusNoContent)
 	require.Empty(t, f.status(t).StaleModels)
-
-	var refreshed api.RefreshModelsResponse
-	require.NoError(
-		t,
-		json.Unmarshal(f.do(t, http.MethodPost, "/api/v1/models/refresh", "", http.StatusOK), &refreshed),
-	)
-	require.Equal(t, []string{"m1", "org/m2"}, refreshed.Models)
 }
 
 func TestAPIModelCapabilitiesMerge(t *testing.T) {
@@ -241,19 +245,19 @@ func TestAPIModelCapabilitiesMerge(t *testing.T) {
 	f := newAPIFixture(t)
 	f.srv.SetMeta(admin.Meta{
 		Models: map[string]config.ModelConfig{
-			"vision-override": {
+			"mac/vision-override": {
 				Capabilities: config.ModelCapabilities{Vision: new(false)},
 			},
 		},
 	})
 	f.eng.UpdateDiscoveredModelsWithMeta([]policy.DiscoveredModel{
 		{
-			ID:           "auto-model",
+			ID:           "mac/auto-model",
 			Kind:         "chat",
 			Capabilities: config.ModelCapabilities{Vision: new(true), Tools: new(true)},
 		},
 		{
-			ID:           "vision-override",
+			ID:           "mac/vision-override",
 			Kind:         "chat",
 			Capabilities: config.ModelCapabilities{Vision: new(true), Tools: new(true)},
 		},
@@ -265,7 +269,7 @@ func TestAPIModelCapabilitiesMerge(t *testing.T) {
 		byID[m.Id] = m
 	}
 
-	auto := byID["auto-model"]
+	auto := byID["mac/auto-model"]
 	require.NotNil(t, auto.Capabilities)
 	require.NotNil(t, auto.Capabilities.Vision)
 	require.True(t, *auto.Capabilities.Vision)
@@ -273,7 +277,7 @@ func TestAPIModelCapabilitiesMerge(t *testing.T) {
 	require.True(t, *auto.Capabilities.Tools)
 	require.Nil(t, auto.Capabilities.Reasoning)
 
-	override := byID["vision-override"]
+	override := byID["mac/vision-override"]
 	require.NotNil(t, override.Capabilities)
 	require.NotNil(t, override.Capabilities.Vision)
 	require.False(t, *override.Capabilities.Vision)
@@ -290,16 +294,16 @@ func TestAPIRequests(t *testing.T) {
 	f.do(t, http.MethodDelete, "/api/v1/requests/0", "", http.StatusBadRequest)
 	f.do(t, http.MethodDelete, "/api/v1/requests/abc", "", http.StatusBadRequest)
 
-	require.NoError(t, f.eng.SetModelMemberEnabled("m1", true))
+	require.NoError(t, f.eng.SetModelMemberEnabled("mac/m1", true))
 
 	var aliceCancelled, bobCancelled bool
 
-	dec, bobLease := f.eng.Admit("bob", "bob_cli", "m1", func() { bobCancelled = true })
+	dec, bobLease := f.eng.Admit("bob", "bob_cli", "mac/m1", func() { bobCancelled = true })
 	require.True(t, dec.Allowed)
 	defer bobLease.Release()
 
-	require.NoError(t, f.eng.SetAccessLevel("", "alice", policy.AccessLevelHigh, 0))
-	dec, aliceLease := f.eng.Admit("alice", "alice_cli", "m1", func() { aliceCancelled = true })
+	require.NoError(t, f.eng.SetAccessLevel("mac", "alice", policy.AccessLevelHigh, 0))
+	dec, aliceLease := f.eng.Admit("alice", "alice_cli", "mac/m1", func() { aliceCancelled = true })
 	require.True(t, dec.Allowed)
 	defer aliceLease.Release()
 
@@ -368,12 +372,12 @@ func TestAPIActivity(t *testing.T) {
 	f := newAPIFixture(t)
 
 	r1 := f.activity.Record(activity.Record{
-		Upstream:        "studio",
+		Upstream:        "mac",
 		Listener:        activity.ListenerProxy,
 		UserID:          "bob",
 		UserName:        "Bob",
 		ClientID:        "bob_cli",
-		Model:           "m1",
+		Model:           "mac/m1",
 		Endpoint:        "/v1/chat/completions",
 		Kind:            activity.KindChat,
 		Stream:          true,
@@ -387,12 +391,12 @@ func TestAPIActivity(t *testing.T) {
 		OutputTokens:    20,
 	})
 	f.activity.Record(activity.Record{
-		Upstream: "studio",
+		Upstream: "mac",
 		Listener: activity.ListenerTrustedProxy,
 		UserID:   "bob",
 		UserName: "Bob",
 		ClientID: "bob_cli",
-		Model:    "m1",
+		Model:    "mac/m1",
 		Endpoint: "/v1/chat/completions",
 		Kind:     activity.KindChat,
 		Status:   503,
@@ -400,12 +404,12 @@ func TestAPIActivity(t *testing.T) {
 		Reason:   "exclusive",
 	})
 	f.activity.Record(activity.Record{
-		Upstream: "studio",
+		Upstream: "mac",
 		Listener: activity.ListenerProxy,
 		UserID:   "alice",
 		UserName: "Alice",
 		ClientID: "alice_cli",
-		Model:    "m1",
+		Model:    "mac/m1",
 		Endpoint: "/v1/embeddings",
 		Kind:     activity.KindEmbedding,
 		Status:   200,
@@ -413,12 +417,12 @@ func TestAPIActivity(t *testing.T) {
 
 	// /status no longer carries activity, and now includes enriched upstream/model/ui fields.
 	st := f.status(t)
-	require.Equal(t, "studio", *st.Upstream.Name)
-	require.Equal(t, "omlx", *st.Upstream.Type)
-	require.Equal(t, "http://127.0.0.1:8000", *st.Upstream.Url)
+	require.Equal(t, "studio", st.Upstreams[0].Name)
+	require.Equal(t, "omlx", st.Upstreams[0].Type)
+	require.Equal(t, "http://127.0.0.1:8000", st.Upstreams[0].Url)
 	require.NotNil(t, st.Ui)
 	require.Equal(t, "https://grafana.example.com/d/kapi", *st.Ui.DashboardUrl)
-	require.Equal(t, "m1", st.Models[0].Id)
+	require.Equal(t, "mac/m1", st.Models[0].Id)
 	require.Equal(t, api.Chat, *st.Models[0].Kind)
 	require.Equal(t, "https://example.com/m1", *st.Models[0].Url)
 	require.Equal(t, 88, *st.Models[0].Scores.Overall)
@@ -476,11 +480,9 @@ func TestAPIConfigRedactsSecrets(t *testing.T) {
 
 	var cfg api.ConfigSummary
 	require.NoError(t, json.Unmarshal(raw, &cfg))
-	require.True(t, cfg.Upstream.HasApiKey)
+	require.True(t, cfg.Upstreams[0].HasApiKey)
 	require.Len(t, cfg.Users, 2)
 	require.Len(t, cfg.Clients, 2)
-	require.True(t, cfg.Clients[0].HasKey)
-	require.True(t, cfg.Clients[1].HasKey)
 	require.NotNil(t, cfg.Mcp)
 	require.NotNil(t, cfg.TrustedAutoProvision)
 	require.Equal(t, api.ConfigSummaryTrustedAutoProvisionDisabled, *cfg.TrustedAutoProvision)
@@ -501,7 +503,10 @@ func TestAPIDeleteProvisionedUser(t *testing.T) {
 	cfg.TrustedProxyListen = "127.0.0.1:8081"
 	cfg.TrustedHeader = "Tailscale-User-Login"
 	cfg.TrustedAutoProvision = config.TrustedAutoProvisionAllow
-	cfg.Upstream.URL = "http://user:secretpass@127.0.0.1:8000/v1?tok=qsecret"
+	cfg.Upstreams = map[string]config.UpstreamConfig{
+		"mac": {URL: "http://user:secretpass@127.0.0.1:8000/v1?tok=qsecret"}, //nolint:gosec // test fixture
+	}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "sk-alice"}}
 
@@ -510,9 +515,9 @@ func TestAPIDeleteProvisionedUser(t *testing.T) {
 	bob, err := eng.ResolveTrustedIdentity("bob@example.com", "Bob")
 	require.NoError(t, err)
 
-	srv, err := admin.New(eng, nil, nil, nil, nil)
+	srv, err := admin.New(eng, nil, nil, nil)
 	require.NoError(t, err)
-	srv.SetMeta(admin.Meta{UpstreamURL: cfg.Upstream.URL, Config: &cfg})
+	srv.SetMeta(admin.Meta{Config: &cfg})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -525,9 +530,8 @@ func TestAPIDeleteProvisionedUser(t *testing.T) {
 	require.Equal(t, http.StatusOK, stResp.StatusCode)
 	var st api.Status
 	require.NoError(t, json.NewDecoder(stResp.Body).Decode(&st))
-	require.NotNil(t, st.Upstream.Url)
-	require.NotContains(t, *st.Upstream.Url, "secretpass")
-	require.NotContains(t, *st.Upstream.Url, "qsecret")
+	require.NotContains(t, st.Upstreams[0].Url, "secretpass")
+	require.NotContains(t, st.Upstreams[0].Url, "qsecret")
 
 	// Provisioned user is flagged in status.
 	foundProv := false
@@ -600,7 +604,7 @@ func TestAPIUsageAndSharedUsageRedaction(t *testing.T) {
 		UserID:          "alice",
 		UserName:        "Alice",
 		ClientID:        "alice_canary_client",
-		Model:           "m1",
+		Model:           "mac/m1",
 		Kind:            activity.KindChat,
 		Stream:          true,
 		Status:          200,
@@ -616,7 +620,7 @@ func TestAPIUsageAndSharedUsageRedaction(t *testing.T) {
 		UserID:   "alice",
 		UserName: "Alice",
 		ClientID: "alice_canary_client",
-		Model:    "m1",
+		Model:    "mac/m1",
 		Kind:     activity.KindChat,
 		Status:   503,
 		Denied:   true,
@@ -627,7 +631,7 @@ func TestAPIUsageAndSharedUsageRedaction(t *testing.T) {
 		UserID:          "bob",
 		UserName:        "Bob",
 		ClientID:        "bob_canary_client",
-		Model:           "m1",
+		Model:           "mac/m1",
 		Kind:            activity.KindChat,
 		Status:          200,
 		Duration:        2 * time.Second,
@@ -640,7 +644,7 @@ func TestAPIUsageAndSharedUsageRedaction(t *testing.T) {
 		UserID:   "bob",
 		UserName: "Bob",
 		ClientID: "bob_canary_client",
-		Model:    "m1",
+		Model:    "mac/m1",
 		Kind:     activity.KindChat,
 		Status:   503,
 		Denied:   true,
@@ -651,7 +655,7 @@ func TestAPIUsageAndSharedUsageRedaction(t *testing.T) {
 		UserID:   "charlie_denied_only",
 		UserName: "CharlieDeniedOnly",
 		ClientID: "charlie_canary_client",
-		Model:    "m1",
+		Model:    "mac/m1",
 		Kind:     activity.KindChat,
 		Status:   503,
 		Denied:   true,
@@ -707,7 +711,7 @@ func TestAPIUsageAndSharedUsageRedaction(t *testing.T) {
 	require.NotContains(t, tsMap, "series")
 
 	// With ?user=bob, self contains only bob's own rejection code and never alice's name or client names.
-	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"m1","member_enabled":true}`, http.StatusNoContent)
+	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"mac/m1","member_enabled":true}`, http.StatusNoContent)
 	var selfRep api.SharedUsageReport
 	selfRaw := f.do(t, http.MethodGet, "/api/v1/shared/usage?range=24h&user=bob", "", http.StatusOK)
 	require.NotContains(t, string(selfRaw), "alice_canary_denial")
@@ -803,29 +807,29 @@ func TestControlAPIBodyTooLarge(t *testing.T) {
 
 func TestControlAPIUserModelAccess(t *testing.T) {
 	f := newAPIFixture(t)
-	f.eng.UpdateDiscoveredModels([]string{"m1", "m2"})
+	f.eng.UpdateDiscoveredModels([]string{"mac/m1", "mac/m2"})
 
 	// Set explicit allow and deny rules.
 	f.do(
 		t,
 		http.MethodPatch,
 		"/api/v1/models/access",
-		`{"rules":[{"user":"bob","model":"m1","access":"allow"},{"user":"bob","model":"m2","access":"deny"}]}`,
+		`{"rules":[{"user":"bob","model":"mac/m1","access":"allow"},{"user":"bob","model":"mac/m2","access":"deny"}]}`,
 		http.StatusNoContent,
 	)
 
 	var st api.Status
 	require.NoError(t, json.Unmarshal(f.do(t, http.MethodGet, "/api/v1/status", "", http.StatusOK), &st))
 	require.Len(t, st.UserModelAccess, 2)
-	require.True(t, f.eng.IsModelAllowedForUser("bob", "m1"))
-	require.False(t, f.eng.IsModelAllowedForUser("bob", "m2"))
+	require.True(t, f.eng.IsModelAllowedForUser("bob", "mac/m1"))
+	require.False(t, f.eng.IsModelAllowedForUser("bob", "mac/m2"))
 
 	// Unknown user returns 404.
 	f.do(
 		t,
 		http.MethodPatch,
 		"/api/v1/models/access",
-		`{"rules":[{"user":"nobody","model":"m1","access":"allow"}]}`,
+		`{"rules":[{"user":"nobody","model":"mac/m1","access":"allow"}]}`,
 		http.StatusNotFound,
 	)
 
@@ -834,35 +838,35 @@ func TestControlAPIUserModelAccess(t *testing.T) {
 		t,
 		http.MethodPatch,
 		"/api/v1/models/access",
-		`{"rules":[{"user":"bob","model":"m1","access":"bogus"}]}`,
+		`{"rules":[{"user":"bob","model":"mac/m1","access":"bogus"}]}`,
 		http.StatusBadRequest,
 	)
 
 	// Global update without clear_overrides preserves bob's override.
-	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"m1","member_enabled":false}`, http.StatusNoContent)
-	require.True(t, f.eng.IsModelAllowedForUser("bob", "m1"))
+	f.do(t, http.MethodPatch, "/api/v1/models", `{"model":"mac/m1","member_enabled":false}`, http.StatusNoContent)
+	require.True(t, f.eng.IsModelAllowedForUser("bob", "mac/m1"))
 
 	// Global update with clear_overrides removes bob's override.
 	f.do(
 		t,
 		http.MethodPatch,
 		"/api/v1/models",
-		`{"model":"m1","member_enabled":false,"clear_overrides":true}`,
+		`{"model":"mac/m1","member_enabled":false,"clear_overrides":true}`,
 		http.StatusNoContent,
 	)
-	require.False(t, f.eng.IsModelAllowedForUser("bob", "m1"))
+	require.False(t, f.eng.IsModelAllowedForUser("bob", "mac/m1"))
 }
 
 func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 	f := newAPIFixture(t)
 
 	autoRes := f.activity.Record(activity.Record{
-		Upstream:     "studio",
+		Upstream:     "mac",
 		Listener:     activity.ListenerProxy,
 		UserID:       "bob",
 		UserName:     "Bob",
 		ClientID:     "bob_cli",
-		Model:        "m1",
+		Model:        "mac/m1",
 		Endpoint:     "/v1/chat/completions",
 		Kind:         activity.KindChat,
 		Status:       503,
@@ -871,12 +875,12 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 		ReasonDetail: "Server is used exclusively by Alice",
 	})
 	budgetDenied := f.activity.Record(activity.Record{
-		Upstream:     "studio",
+		Upstream:     "mac",
 		Listener:     activity.ListenerProxy,
 		UserID:       "bob",
 		UserName:     "Bob",
 		ClientID:     "bob_cli",
-		Model:        "m1",
+		Model:        "mac/m1",
 		Endpoint:     "/v1/chat/completions",
 		Kind:         activity.KindChat,
 		Status:       429,
@@ -885,12 +889,12 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 		ReasonDetail: "Rolling active-time budget reached",
 	})
 	adminRes := f.activity.Record(activity.Record{
-		Upstream:     "studio",
+		Upstream:     "mac",
 		Listener:     activity.ListenerProxy,
 		UserID:       "alice",
 		UserName:     "Alice",
 		ClientID:     "alice_cli",
-		Model:        "m1",
+		Model:        "mac/m1",
 		Endpoint:     "/v1/chat/completions",
 		Kind:         activity.KindChat,
 		Status:       503,

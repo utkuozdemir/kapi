@@ -21,6 +21,7 @@ import { Popover } from '../components/Popover'
 import { ReasonPill } from '../components/ReasonPill'
 import { budgetPercentLabel, budgetTone, exhaustedBudgetSummary } from '../budgets'
 import { formatAge, formatClockWithRemaining, formatElapsedMs, formatTokens } from '../format'
+import { overallAccess } from '../pools'
 import { rowKeys } from '../components/rowKeys'
 
 interface UsersViewProps {
@@ -47,14 +48,18 @@ function userBadgeInfo(user: User, maintenance: boolean): { tone: string; label:
   if (maintenance) {
     return { tone: 'fail', label: 'MAINTENANCE' }
   }
-  switch (user.access) {
+  const { access } = overallAccess(user)
+  switch (access) {
     case 'waiting':
       return { tone: 'warn', label: 'ON HOLD' }
     case 'paused':
-      return { tone: user.indefinite ? 'fail' : 'warn', label: 'PAUSED' }
+      return { tone: user.pause?.until ? 'warn' : 'fail', label: 'PAUSED' }
     default:
-      return exhaustedBudgetSummary(user.budgets)
-        ? { tone: 'warn', label: 'LIMIT REACHED' }
+      if (exhaustedBudgetSummary(user.budgets)) {
+        return { tone: 'warn', label: 'LIMIT REACHED' }
+      }
+      return user.pools.some((p) => p.access === 'waiting')
+        ? { tone: 'warn', label: 'PARTLY ON HOLD' }
         : { tone: 'ok', label: 'ALLOWED' }
   }
 }
@@ -88,6 +93,8 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
   const setSelectedUserId = (id: string | null, replace = false) => {
     onNavigate(patchURL('/users', routeSearch, { user: id }), replace)
   }
+
+  const poolNames = Object.fromEntries(status.pools.map((p) => [p.id, p.name]))
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -349,18 +356,22 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
                   const limitEnd = exhaustedBudgetSummary(u.budgets)?.available_at
                   const modelExceptions =
                     u.role === 'admin' ? 0 : status.user_model_access.filter((r) => r.user === u.id).length
+                  const { access, available_at: availableAt } = overallAccess(u)
+                  const heldIn = u.pools.filter((p) => p.access === 'waiting').map((p) => poolNames[p.pool] ?? p.pool)
                   const subText =
                     status.maintenance.enabled
                       ? ''
                       : u.pause?.reason
                         ? u.pause.reason
-                        : u.available_at
-                          ? `${u.access === 'waiting' ? 'Free by' : 'Available'} ${formatClockWithRemaining(u.available_at, nowMs)}`
-                          : u.indefinite
+                        : availableAt
+                          ? `${access === 'waiting' ? 'Free by' : 'Available'} ${formatClockWithRemaining(availableAt, nowMs)}`
+                          : access !== 'allowed'
                             ? 'Indefinite'
                             : limitEnd
                               ? `Available ${formatClockWithRemaining(limitEnd, nowMs)}`
-                              : ''
+                              : heldIn.length > 0
+                                ? `On hold in ${heldIn.join(', ')}`
+                                : ''
 
                   return (
                     <tr

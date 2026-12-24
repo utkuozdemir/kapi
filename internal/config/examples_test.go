@@ -11,75 +11,114 @@ import (
 	"github.com/utkuozdemir/kapi/internal/config"
 )
 
-// TestExamplesLoad keeps the example configs in examples/ loadable as the config schema evolves.
+// TestExamplesLoad loads every config in examples/ and checks the pools with their upstreams.
 func TestExamplesLoad(t *testing.T) {
 	dir := filepath.Join("..", "..", "examples")
 
-	t.Run("minimal", func(t *testing.T) {
-		t.Setenv("KAPI_CLIENTS__ALICE_LAPTOP__KEY", "k1")
-		t.Setenv("KAPI_CLIENTS__BOB_LAPTOP__KEY", "k2")
+	for _, tt := range []struct {
+		files    []string
+		env      map[string]string
+		pools    map[string][]string
+		defaults []string
+	}{
+		{
+			files:    []string{"minimal.yaml"},
+			env:      map[string]string{"KAPI_CLIENTS__ALICE_LAPTOP__KEY": "k1", "KAPI_CLIENTS__BOB_LAPTOP__KEY": "k2"},
+			pools:    map[string][]string{"mac": {"mac"}},
+			defaults: []string{"mac"},
+		},
+		{
+			files:    []string{"single-host.yaml", "secrets.yaml"},
+			pools:    map[string][]string{"workstation": {"workstation"}},
+			defaults: []string{"workstation"},
+		},
+		{
+			files: []string{"single-host.yaml"},
+			env: map[string]string{
+				"KAPI_CLIENTS__ALICE_CLI__KEY":   "k1",
+				"KAPI_CLIENTS__ALICE_WEBUI__KEY": "k2",
+				"KAPI_CLIENTS__BOB_DEFAULT__KEY": "k3",
+			},
+			pools:    map[string][]string{"workstation": {"workstation"}},
+			defaults: []string{"workstation"},
+		},
+		{
+			files:    []string{"trusted-header.yaml"},
+			pools:    map[string][]string{"mac": {"mac"}},
+			defaults: []string{"mac"},
+		},
+		{
+			files:    []string{"two-servers.yaml"},
+			pools:    map[string][]string{"mac": {"mac", "mac_images"}},
+			defaults: []string{"mac", "mac_images"},
+		},
+		{
+			files:    []string{"two-machines.yaml"},
+			pools:    map[string][]string{"desktop": {"desktop"}, "mac": {"mac"}},
+			defaults: []string{"mac", "desktop"},
+		},
+		{
+			files:    []string{"two-gpus.yaml"},
+			pools:    map[string][]string{"gpu0": {"gpu0"}, "gpu1": {"gpu1"}},
+			defaults: []string{"gpu0", "gpu1"},
+		},
+		{
+			files:    []string{"remote-api.yaml"},
+			env:      map[string]string{"KAPI_UPSTREAMS__REMOTE__API_KEY": "k-remote"},
+			pools:    map[string][]string{"home": {"home"}, "remote": {"remote"}},
+			defaults: []string{"home"},
+		},
+		{
+			files:    []string{"helm-values.yaml"},
+			env:      map[string]string{"KAPI_CLIENTS__ALICE_CLI__KEY": "k1", "KAPI_CLIENTS__BOB_DEFAULT__KEY": "k2"},
+			pools:    map[string][]string{"gpu_box": {"gpu_box"}},
+			defaults: []string{"gpu_box"},
+		},
+	} {
+		t.Run(tt.files[0], func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
 
-		_, err := config.Load([]string{filepath.Join(dir, "minimal.yaml")}, nil)
-		require.NoError(t, err)
-	})
+			paths := make([]string, 0, len(tt.files))
+			for _, file := range tt.files {
+				path := filepath.Join(dir, file)
+				if file == "helm-values.yaml" {
+					path = helmConfig(t, path)
+				}
+				paths = append(paths, path)
+			}
 
-	t.Run("single host with secrets file", func(t *testing.T) {
-		cfg, err := config.Load([]string{
-			filepath.Join(dir, "single-host.yaml"),
-			filepath.Join(dir, "secrets.yaml"),
-		}, nil)
-		require.NoError(t, err)
-		require.NotEmpty(t, cfg.Clients["bob_default"].Key)
-	})
+			cfg, err := config.Load(paths, nil)
+			require.NoError(t, err)
 
-	t.Run("single host with env keys", func(t *testing.T) {
-		t.Setenv("KAPI_CLIENTS__ALICE_CLI__KEY", "k1")
-		t.Setenv("KAPI_CLIENTS__ALICE_WEBUI__KEY", "k2")
-		t.Setenv("KAPI_CLIENTS__BOB_DEFAULT__KEY", "k3")
+			pools := make(map[string][]string)
+			for _, p := range cfg.ResolvedPools() {
+				pools[p.ID] = p.Upstreams
+			}
+			require.Equal(t, tt.pools, pools)
+			require.Equal(t, tt.defaults, cfg.DefaultUpstreams)
+		})
+	}
+}
 
-		_, err := config.Load([]string{filepath.Join(dir, "single-host.yaml")}, nil)
-		require.NoError(t, err)
-	})
+// helmConfig writes the config from the values of the Helm chart to a file.
+func helmConfig(t *testing.T, valuesPath string) string {
+	t.Helper()
 
-	t.Run("trusted header", func(t *testing.T) {
-		_, err := config.Load([]string{filepath.Join(dir, "trusted-header.yaml")}, nil)
-		require.NoError(t, err)
-	})
+	raw, err := os.ReadFile(valuesPath)
+	require.NoError(t, err)
 
-	t.Run("multi upstream", func(t *testing.T) {
-		t.Setenv("KAPI_UPSTREAM__API_KEY", "k-llm")
-		t.Setenv("KAPI_UPSTREAMS__IMAGE_FAST__API_KEY", "k-img")
+	var values struct {
+		Config map[string]any `yaml:"config"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &values))
 
-		cfg, err := config.Load([]string{filepath.Join(dir, "multi-upstream.yaml")}, nil)
-		require.NoError(t, err)
-		require.Len(t, cfg.ResolvedUpstreams(), 2)
-	})
+	cfgYAML, err := yaml.Marshal(values.Config)
+	require.NoError(t, err)
 
-	t.Run("multi host", func(t *testing.T) {
-		cfg, err := config.Load([]string{filepath.Join(dir, "multi-host.yaml")}, nil)
-		require.NoError(t, err)
-		require.Len(t, cfg.ResolvedGroups(), 2)
-	})
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, cfgYAML, 0o600))
 
-	t.Run("helm values", func(t *testing.T) {
-		raw, err := os.ReadFile(filepath.Join(dir, "helm-values.yaml"))
-		require.NoError(t, err)
-
-		var values struct {
-			Config map[string]any `yaml:"config"`
-		}
-		require.NoError(t, yaml.Unmarshal(raw, &values))
-
-		cfgYAML, err := yaml.Marshal(values.Config)
-		require.NoError(t, err)
-
-		path := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(path, cfgYAML, 0o600))
-
-		t.Setenv("KAPI_CLIENTS__ALICE_CLI__KEY", "k1")
-		t.Setenv("KAPI_CLIENTS__BOB_DEFAULT__KEY", "k2")
-
-		_, err = config.Load([]string{path}, nil)
-		require.NoError(t, err)
-	})
+	return path
 }

@@ -4,7 +4,7 @@
 
 ## Installing
 
-The chart needs a values file with at least `config.upstream.url` (or `config.upstreams`), one user in `config.users` and one client in `config.clients`. See [`examples/helm-values.yaml`](https://github.com/utkuozdemir/kapi/blob/main/examples/helm-values.yaml).
+The chart needs a values file with at least one AI server in `config.upstreams`, one user in `config.users` and one client in `config.clients`. See [`examples/helm-values.yaml`](https://github.com/utkuozdemir/kapi/blob/main/examples/helm-values.yaml).
 
 If the GHCR package is private, authenticate first with `helm registry login ghcr.io`.
 
@@ -26,7 +26,7 @@ When exposing `trusted_proxy_listen` in-cluster, enable `networkPolicy.enabled: 
 
 ## Secrets and configuration
 
-Pass API keys and upstream credentials via `envFrom` referencing a Kubernetes Secret (for example `KAPI_UPSTREAM__API_KEY` and `KAPI_CLIENTS__<id>__KEY`). See [configuration reference](https://github.com/utkuozdemir/kapi/blob/main/docs/CONFIGURE.md) for all config keys and environment variable mappings.
+Pass API keys and upstream credentials via `envFrom` referencing a Kubernetes Secret (for example `KAPI_UPSTREAMS__<id>__API_KEY` and `KAPI_CLIENTS__<id>__KEY`). See [configuration reference](https://github.com/utkuozdemir/kapi/blob/main/docs/CONFIGURE.md) for all config keys and environment variable mappings.
 
 ## Persistence
 

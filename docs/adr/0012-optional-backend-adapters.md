@@ -33,3 +33,7 @@ With [ADR 0016](0016-fair-turns-instead-of-auto-reserve.md) the reported **Model
 The portal shows the context window of a **Model** that is turned off for members when the **Upstream** reports it as `max_model_len`, because this limit is normally the same whether the model is loaded or not. It stays hidden when it comes from runtime polling, or from `context_window`, `context_length` or `meta.n_ctx` in the model list. In router mode, llama.cpp can report a different `context_length` after a model is loaded, and `meta.n_ctx` is known only for a loaded model.
 
 There is one known exception. When oMLX runs a model with its Splash engine and the full context does not fit into memory, it lowers `max_model_len` while the model is loaded. A member can then see the size of a turned off model change. oMLX does not mark such models while they are unloaded, so `kapi` cannot recognize them, and the exception is accepted.
+
+## Addendum (2026-12-24, ADR 0018)
+
+Since [ADR 0018](0018-pools-upstreams-models-and-names.md), a **Model** belongs to exactly one **Upstream**, so telemetry is joined by its full name. The memory limit which an **Upstream** reports applies to its own **Models**, also when `pools.<id>.memory` is set.

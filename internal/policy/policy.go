@@ -23,7 +23,7 @@ import (
 	"github.com/utkuozdemir/kapi/internal/config"
 )
 
-// AccessState is the fixed-label enum exported by kapi_user_access_state{user}.
+// AccessState is the fixed-label enum exported by kapi_pool_user_access_state{user,pool}.
 // The values are a public metric contract, so gaps are never reused.
 type AccessState int
 
@@ -66,27 +66,31 @@ type UserModelAccessRule struct {
 	Access ModelAccess `yaml:"access"`
 }
 
-// GroupCapacityOverride stores persisted runtime concurrency and queue overrides for one group.
+// PoolCapacityOverride stores persisted runtime concurrency and queue overrides for one pool.
 // Without a QueueTimeout the configured one applies, and "0s" turns the queue off.
-type GroupCapacityOverride struct {
+type PoolCapacityOverride struct {
 	MaxConcurrentRequests int    `yaml:"max_concurrent_requests"`
 	QueueTimeout          string `yaml:"queue_timeout,omitempty"`
 }
 
+// stateVersion is the version of the state file. A file with another version stops the startup.
+const stateVersion = 1
+
 // PersistedState is atomically written to state.yaml.
 type PersistedState struct {
-	Maintenance            bool                                  `yaml:"maintenance,omitempty"`
-	MaintenanceReason      string                                `yaml:"maintenance_reason,omitempty"`
-	GroupCapacityOverrides map[string]GroupCapacityOverride      `yaml:"group_capacity_overrides,omitempty"`
-	UserPauses             map[string]*UserPause                 `yaml:"user_pauses,omitempty"`
-	ModelMemberEnabled     map[string]bool                       `yaml:"model_member_enabled,omitempty"`
-	ModelMemberChangedAt   map[string]time.Time                  `yaml:"model_member_changed_at,omitempty"`
-	UserModelAccess        []UserModelAccessRule                 `yaml:"user_model_access,omitempty"`
-	AccessLevels           map[string]map[string]UserAccessLevel `yaml:"access_levels,omitempty"`
-	BudgetResetAt          map[string]time.Time                  `yaml:"budget_reset_at,omitempty"`
-	BudgetEnforced         map[string]map[string]bool            `yaml:"budget_enforced,omitempty"` // by user and budget
-	RuntimeUsers           map[string]RuntimeUser                `yaml:"runtime_users,omitempty"`
-	RuntimeClients         map[string]RuntimeClient              `yaml:"runtime_clients,omitempty"`
+	Version               int                                   `yaml:"version"`
+	Maintenance           bool                                  `yaml:"maintenance,omitempty"`
+	MaintenanceReason     string                                `yaml:"maintenance_reason,omitempty"`
+	PoolCapacityOverrides map[string]PoolCapacityOverride       `yaml:"pool_capacity_overrides,omitempty"`
+	UserPauses            map[string]*UserPause                 `yaml:"user_pauses,omitempty"`
+	ModelMemberEnabled    map[string]bool                       `yaml:"model_member_enabled,omitempty"`
+	ModelMemberChangedAt  map[string]time.Time                  `yaml:"model_member_changed_at,omitempty"`
+	UserModelAccess       []UserModelAccessRule                 `yaml:"user_model_access,omitempty"`
+	AccessLevels          map[string]map[string]UserAccessLevel `yaml:"access_levels,omitempty"`
+	BudgetResetAt         map[string]time.Time                  `yaml:"budget_reset_at,omitempty"`
+	BudgetEnforced        map[string]map[string]bool            `yaml:"budget_enforced,omitempty"` // by user and budget
+	RuntimeUsers          map[string]RuntimeUser                `yaml:"runtime_users,omitempty"`
+	RuntimeClients        map[string]RuntimeClient              `yaml:"runtime_clients,omitempty"`
 }
 
 type activeReq struct {
@@ -96,13 +100,11 @@ type activeReq struct {
 	clientID          string
 	metricsClientID   string
 	model             string
-	groupID           string
-	upstreamID        string
-	memory            modelRef
+	poolID            string
 	startedAt         time.Time
 	cancel            context.CancelFunc
 	exemptConcurrency bool
-	runAlone          bool // nothing else can start in the group while this request runs
+	runAlone          bool // nothing else can start in the pool while this request runs
 	firstTokenUnixNs  atomic.Int64
 	streamedTokens    atomic.Int64
 }
@@ -110,8 +112,6 @@ type activeReq struct {
 // AdmitOptions controls per-request admission behavior.
 type AdmitOptions struct {
 	ExemptConcurrency bool
-	Group             string
-	Upstream          string
 	BodyBytes         int
 }
 
@@ -184,7 +184,7 @@ func (l *Lease) release(served bool) {
 
 	now := l.engine.now()
 	l.engine.finishLocked(l.req, now, served)
-	l.engine.dispatchLocked(l.req.groupID, now)
+	l.engine.dispatchLocked(l.req.poolID, now)
 }
 
 func (l *Lease) markReleased() bool {
@@ -210,8 +210,7 @@ type ActiveRequestSnapshot struct {
 	UserName       string
 	ClientID       string
 	Model          string
-	Group          string
-	Upstream       string
+	Pool           string
 	StartedAt      time.Time
 	FirstTokenAt   time.Time
 	StreamedTokens int64
@@ -231,14 +230,21 @@ type UpstreamHealth struct {
 	ModelCount int
 }
 
-// NamedUpstreamHealth pairs an upstream's identity with its latest health check.
-type NamedUpstreamHealth struct {
+// UpstreamSnapshot is an upstream with its latest health check.
+type UpstreamSnapshot struct {
 	UpstreamHealth
 
 	ID   string
 	Name string
 	Type string
 	URL  string
+	Pool string
+}
+
+// PoolUserAccess is the access of a User to one Pool.
+type PoolUserAccess struct {
+	State       AccessState
+	AvailableAt int64 // 0 = now, -1 = indefinite, >0 = unix seconds
 }
 
 // UserSnapshot is the evaluated state of one User at snapshot time.
@@ -246,8 +252,6 @@ type UserSnapshot struct {
 	ID              string
 	Name            string
 	Role            config.Role
-	AccessState     AccessState
-	AvailableAt     int64 // 0 = now, -1 = indefinite, >0 = unix seconds
 	PausePreset     string
 	PauseUntil      *time.Time
 	PauseReason     string
@@ -267,8 +271,8 @@ type ModelInfo struct {
 	Scores *config.ModelScores `json:"scores,omitempty"`
 }
 
-// UserGroupStatus summarizes one contention group in GET /v1/kapi/status.
-type UserGroupStatus struct {
+// UserPoolStatus summarizes one pool in GET /v1/kapi/status.
+type UserPoolStatus struct {
 	ID                    string  `json:"id"`
 	Name                  string  `json:"name"`
 	Status                string  `json:"status"`
@@ -283,50 +287,40 @@ type UserGroupStatus struct {
 
 // UserStatus is the self-serve availability view returned by GET /v1/kapi/status.
 type UserStatus struct {
-	User                  string               `json:"user"`
-	Client                string               `json:"client"`
-	Role                  string               `json:"role"`
-	Status                string               `json:"status"`
-	Available             bool                 `json:"available"`
-	Holder                string               `json:"holder,omitempty"`
-	Reason                string               `json:"reason,omitempty"`
-	AvailableAt           *string              `json:"available_at,omitempty"`
-	Indefinite            bool                 `json:"indefinite,omitempty"`
-	Models                []string             `json:"models"`
-	ModelInfo             map[string]ModelInfo `json:"model_info,omitempty"`
-	MaxConcurrentRequests int                  `json:"max_concurrent_requests,omitempty"`
-	ActiveRequests        *int                 `json:"active_requests,omitempty"`
-	Budgets               []BudgetStatus       `json:"budgets,omitempty"`
-	Groups                []UserGroupStatus    `json:"groups,omitempty"`
+	User      string               `json:"user"`
+	Client    string               `json:"client"`
+	Role      string               `json:"role"`
+	Models    []string             `json:"models"`
+	ModelInfo map[string]ModelInfo `json:"model_info,omitempty"`
+	Budgets   []BudgetStatus       `json:"budgets,omitempty"`
+	Pools     []UserPoolStatus     `json:"pools"`
 }
 
 // DiscoveredModel describes a model returned by an upstream /v1/models endpoint.
 type DiscoveredModel struct {
-	ID            string
+	ID            string // the full name
 	Kind          string
-	Upstream      string
 	ContextWindow int
 	ContextFixed  bool // ContextWindow does not depend on whether the model is loaded
 	Capabilities  config.ModelCapabilities
 	LoadState     ModelLoadState
 }
 
-// QueuedRequestSnapshot captures one request waiting in the queue of a group.
+// QueuedRequestSnapshot captures one request waiting in the queue of a pool.
 type QueuedRequestSnapshot struct {
 	ID        uint64
 	UserID    string
 	UserName  string
 	ClientID  string
 	Model     string
-	Group     string
-	Upstream  string
+	Pool      string
 	QueuedAt  time.Time
 	TimeoutAt time.Time
 	Reason    WaitReason
 }
 
-// GroupSnapshot is the point-in-time state of one contention group.
-type GroupSnapshot struct {
+// PoolSnapshot is the point-in-time state of one pool.
+type PoolSnapshot struct {
 	ID                    string
 	Name                  string
 	MaxConcurrentRequests int
@@ -335,45 +329,38 @@ type GroupSnapshot struct {
 	CapacityOverridden    bool
 	CountedActiveInFlight int
 	TotalActiveInFlight   int
+	StreamingRequests     int
+	StreamedTokens        int64
 	QueuedRequests        int
 	AccessLevels          []AccessLevelStatus // users whose access is not normal, the highest level first
 }
 
 // Snapshot is a consistent point-in-time view used by both /metrics and the admin UI.
 type Snapshot struct {
-	Now                   time.Time
-	Maintenance           bool
-	MaintenanceReason     string
-	AccessLevels          []AccessLevelStatus // of the first group
-	Groups                []GroupSnapshot
-	GroupUserAccess       map[string]map[string]AccessState
-	Users                 []UserSnapshot
-	DiscoveredModels      []string
-	StaleModels           []string
-	ModelMemberEnabled    map[string]bool
-	ModelMemberChangedAt  map[string]time.Time
-	ModelKinds            map[string]string
-	ModelContextWindows   map[string]int
-	ModelFixedContexts    map[string]int // only those which do not depend on whether the model is loaded
-	ModelCapabilities     map[string]config.ModelCapabilities
-	ModelUpstreams        map[string]string
-	ModelUpstreamLists    map[string][]string
-	UserModelAccess       []UserModelAccessRule
-	ModelLastUsed         map[string]time.Time
-	ActiveRequests        map[ActiveKey]int
-	ActiveRequestList     []ActiveRequestSnapshot
-	QueuedRequests        []QueuedRequestSnapshot
-	ActiveSecondsTotal    map[ActiveKey]float64
-	TotalActiveInFlight   int
-	CountedActiveInFlight int
-	MaxConcurrentRequests int
-	LiveStreamingRequests int
-	LiveStreamedTokens    int64
-	Upstream              UpstreamHealth
-	Upstreams             []NamedUpstreamHealth
-	UpstreamRuntime       map[string]UpstreamRuntime
-	ModelRuntime          map[string]ModelRuntime
-	UpstreamModelRuntime  map[string]map[string]ModelRuntime
+	Now                  time.Time
+	Maintenance          bool
+	MaintenanceReason    string
+	Pools                []PoolSnapshot
+	PoolUserAccess       map[string]map[string]PoolUserAccess // by pool and user
+	Users                []UserSnapshot
+	DiscoveredModels     []string
+	ModelShortNames      map[string]string // by full name, only for models which a short name leads to
+	StaleModels          []string
+	ModelMemberEnabled   map[string]bool
+	ModelMemberChangedAt map[string]time.Time
+	ModelKinds           map[string]string
+	ModelContextWindows  map[string]int
+	ModelFixedContexts   map[string]int // only those which do not depend on whether the model is loaded
+	ModelCapabilities    map[string]config.ModelCapabilities
+	UserModelAccess      []UserModelAccessRule
+	ModelLastUsed        map[string]time.Time
+	ActiveRequests       map[ActiveKey]int
+	ActiveRequestList    []ActiveRequestSnapshot
+	QueuedRequests       []QueuedRequestSnapshot
+	ActiveSecondsTotal   map[ActiveKey]float64
+	Upstreams            []UpstreamSnapshot
+	UpstreamRuntime      map[string]UpstreamRuntime
+	ModelRuntime         map[string]ModelRuntime
 }
 
 // Engine enforces all kapi access policies, persists runtime state, and tracks in-flight requests.
@@ -383,35 +370,35 @@ type Engine struct {
 	stateFile string
 	now       func() time.Time
 
-	groups               []config.NamedGroup
-	groupMap             map[string]config.NamedGroup
-	upstreamGroups       map[string]string
+	pools                []config.NamedPool
+	upstreams            []config.NamedUpstream
+	poolMap              map[string]config.NamedPool
+	upstreamPools        map[string]string
 	state                PersistedState
-	lastRequestAt        map[groupUserKey]time.Time // when a user last had a request
-	turns                map[string]*groupTurns
-	modelSizes           map[modelRef]int64
+	lastRequestAt        map[poolUserKey]time.Time // when a user last had a request
+	turns                map[string]*poolTurns
+	modelSizes           map[string]int64
 	memoryLimits         map[string]int64
-	discoveredModels     []string
+	discoveredModels     []string          // sorted
+	shortNames           map[string]string // by full name, only for models which a short name leads to
 	modelKinds           map[string]string
 	modelContextWindows  map[string]int
 	modelFixedContexts   map[string]int
 	modelCapabilities    map[string]config.ModelCapabilities
-	modelUpstreams       map[string]string
-	modelUpstreamLists   map[string][]string
 	upstreamDefaultKinds map[string]string
 	nextReqID            uint64
 	active               map[uint64]*activeReq
 	completedSeconds     map[ActiveKey]float64
 	waiters              map[string][]*queueWaiter
 	queuedBodyBytes      int64
-	groupEWMA            map[string]*ewmaDuration
+	poolEWMA             map[string]*ewmaDuration
 
 	userLastActive      map[string]time.Time
 	userSessionReqs     map[string]int64
 	userSessionToks     map[string]int64
 	modelLastUsed       map[string]time.Time
-	upstream            UpstreamHealth
-	upstreamHealth      map[string]NamedUpstreamHealth
+	upstreamHealth      map[string]UpstreamHealth
+	upstreamAnswered    map[string]bool // since the start
 	upstreamRuntime     map[string]UpstreamRuntime
 	budgetDefs          []budgetDef
 	budgetBuckets       map[string][]budgetBucket
@@ -439,15 +426,22 @@ func New(cfg config.Config, stateFile string, now func() time.Time) (*Engine, er
 		cfg.Clients = make(map[string]config.ClientConfig)
 	}
 
-	groups := cfg.ResolvedGroups()
-	groupMap := make(map[string]config.NamedGroup, len(groups))
-	for _, g := range groups {
-		groupMap[g.ID] = g
+	for uid, u := range cfg.Users {
+		if u.Identity != "" {
+			cfg.Clients[config.TrustedClientID(uid)] = config.ClientConfig{User: uid}
+		}
 	}
-	upstreamGroups := make(map[string]string)
+
+	pools := cfg.ResolvedPools()
+	poolMap := make(map[string]config.NamedPool, len(pools))
+	for _, g := range pools {
+		poolMap[g.ID] = g
+	}
+	upstreamPools := make(map[string]string)
 	upstreamDefaultKinds := make(map[string]string)
-	for _, nu := range cfg.ResolvedUpstreams() {
-		upstreamGroups[nu.ID] = nu.Config.Group
+	upstreams := cfg.ResolvedUpstreams()
+	for _, nu := range upstreams {
+		upstreamPools[nu.ID] = nu.Config.Pool
 		if k := config.NormalizeModelKind(nu.Config.DefaultModelKind); k != "" {
 			upstreamDefaultKinds[nu.ID] = k
 		}
@@ -457,31 +451,32 @@ func New(cfg config.Config, stateFile string, now func() time.Time) (*Engine, er
 		cfg:                  cfg,
 		stateFile:            stateFile,
 		now:                  now,
-		groups:               groups,
-		groupMap:             groupMap,
-		upstreamGroups:       upstreamGroups,
-		lastRequestAt:        make(map[groupUserKey]time.Time),
-		turns:                make(map[string]*groupTurns),
-		modelSizes:           make(map[modelRef]int64),
+		pools:                pools,
+		upstreams:            upstreams,
+		poolMap:              poolMap,
+		upstreamPools:        upstreamPools,
+		lastRequestAt:        make(map[poolUserKey]time.Time),
+		turns:                make(map[string]*poolTurns),
+		modelSizes:           make(map[string]int64),
 		memoryLimits:         make(map[string]int64),
 		active:               make(map[uint64]*activeReq),
 		completedSeconds:     make(map[ActiveKey]float64),
 		waiters:              make(map[string][]*queueWaiter),
-		groupEWMA:            make(map[string]*ewmaDuration),
+		poolEWMA:             make(map[string]*ewmaDuration),
 		userLastActive:       make(map[string]time.Time),
 		userSessionReqs:      make(map[string]int64),
 		userSessionToks:      make(map[string]int64),
 		modelLastUsed:        make(map[string]time.Time),
 		modelKinds:           make(map[string]string),
 		modelContextWindows:  make(map[string]int),
-		modelUpstreams:       make(map[string]string),
-		modelUpstreamLists:   make(map[string][]string),
 		upstreamDefaultKinds: upstreamDefaultKinds,
-		upstreamHealth:       make(map[string]NamedUpstreamHealth),
+		upstreamHealth:       make(map[string]UpstreamHealth),
+		upstreamAnswered:     make(map[string]bool),
 		upstreamRuntime:      make(map[string]UpstreamRuntime),
 		budgetDefs:           buildBudgetDefs(cfg),
 		budgetBuckets:        make(map[string][]budgetBucket),
 		state: PersistedState{
+			Version:              stateVersion,
 			UserPauses:           make(map[string]*UserPause),
 			ModelMemberEnabled:   make(map[string]bool),
 			ModelMemberChangedAt: make(map[string]time.Time),
@@ -496,59 +491,28 @@ func New(cfg config.Config, stateFile string, now func() time.Time) (*Engine, er
 	}
 
 	userWarnings := e.reconcileRuntimeUsers()
-	groupWarnings := e.ensureDefaults()
+	poolWarnings := e.ensureDefaults()
 	clientWarnings := e.reconcileRuntimeClients()
 	levelWarnings := e.reconcileAccessLevels()
-	e.startupWarnings = slices.Concat(userWarnings, groupWarnings, clientWarnings, levelWarnings)
+	e.startupWarnings = slices.Concat(userWarnings, poolWarnings, clientWarnings, levelWarnings)
 
 	return e, nil
 }
 
-func (e *Engine) isMultiGroup() bool {
-	return len(e.groups) > 1
-}
-
-func (e *Engine) soleGroupID() string {
-	if len(e.groups) > 0 {
-		return e.groups[0].ID
-	}
-
-	return "default"
-}
-
-func (e *Engine) resolveGroupIDLocked(raw string) (string, error) {
-	gid := strings.ToLower(strings.TrimSpace(raw))
-	if gid == "" {
-		if e.isMultiGroup() {
-			return "", ErrGroupRequired
-		}
-
-		return e.soleGroupID(), nil
-	}
-	if len(e.groupMap) == 0 && gid == "default" {
-		return gid, nil
-	}
-	if _, ok := e.groupMap[gid]; !ok {
-		return "", fmt.Errorf("%w %q", ErrGroupNotFound, gid)
-	}
-
-	return gid, nil
-}
-
-func (e *Engine) groupNameLocked(gid string) string {
-	if g, ok := e.groupMap[gid]; ok && g.Name != "" {
+func (e *Engine) poolNameLocked(gid string) string {
+	if g, ok := e.poolMap[gid]; ok && g.Name != "" {
 		return g.Name
 	}
 
 	return gid
 }
 
-func (e *Engine) groupTargetLabelLocked(gid string) string {
-	if !e.isMultiGroup() {
+func (e *Engine) poolTargetLabelLocked(gid string) string {
+	if len(e.pools) == 1 {
 		return "Server"
 	}
 
-	return "Group " + e.groupNameLocked(gid)
+	return "Pool " + e.poolNameLocked(gid)
 }
 
 func (e *Engine) ensureDefaults() []string {
@@ -564,7 +528,7 @@ func (e *Engine) ensureDefaults() []string {
 		e.state.ModelMemberChangedAt = make(map[string]time.Time)
 	}
 
-	warnings := e.validateGroupCapacityOverridesLocked()
+	warnings := e.validatePoolCapacityOverridesLocked()
 
 	e.state.UserModelAccess = normalizeUserModelAccess(e.state.UserModelAccess)
 
@@ -661,6 +625,13 @@ func (e *Engine) loadState() error {
 	if err := yaml.Unmarshal(raw, &st); err != nil {
 		return fmt.Errorf("parse state file: %w", err)
 	}
+	if st.Version != stateVersion {
+		return fmt.Errorf(
+			"state file %s has version %d instead of %d: remove the keys group_capacity_overrides, access_levels, "+
+				"model_member_enabled, model_member_changed_at and user_model_access, and add \"version: %d\"",
+			e.stateFile, st.Version, stateVersion, stateVersion,
+		)
+	}
 
 	e.state = st
 
@@ -748,10 +719,10 @@ func (e *Engine) isUserBlockedLocked(userID string, now time.Time) (bool, *time.
 	return false, nil
 }
 
-func (e *Engine) totalActiveInGroupLocked(groupID string) int {
+func (e *Engine) totalActiveInPoolLocked(poolID string) int {
 	n := 0
 	for _, req := range e.active {
-		if groupID == "" || req.groupID == groupID {
+		if req.poolID == poolID {
 			n++
 		}
 	}
@@ -759,10 +730,10 @@ func (e *Engine) totalActiveInGroupLocked(groupID string) int {
 	return n
 }
 
-func (e *Engine) countedActiveInGroupLocked(groupID string) int {
+func (e *Engine) countedActiveInPoolLocked(poolID string) int {
 	n := 0
 	for _, req := range e.active {
-		if !req.exemptConcurrency && (groupID == "" || req.groupID == groupID) {
+		if !req.exemptConcurrency && req.poolID == poolID {
 			n++
 		}
 	}
@@ -770,32 +741,32 @@ func (e *Engine) countedActiveInGroupLocked(groupID string) int {
 	return n
 }
 
-func (e *Engine) validateGroupCapacityOverridesLocked() []string {
-	if e.state.GroupCapacityOverrides == nil {
-		e.state.GroupCapacityOverrides = make(map[string]GroupCapacityOverride)
+func (e *Engine) validatePoolCapacityOverridesLocked() []string {
+	if e.state.PoolCapacityOverrides == nil {
+		e.state.PoolCapacityOverrides = make(map[string]PoolCapacityOverride)
 
 		return nil
 	}
 
 	var warnings []string
-	for gid, ov := range e.state.GroupCapacityOverrides {
-		cfgGroup, ok := e.groupMap[gid]
+	for gid, ov := range e.state.PoolCapacityOverrides {
+		cfgPool, ok := e.poolMap[gid]
 		if !ok {
-			delete(e.state.GroupCapacityOverrides, gid)
-			warnings = append(warnings, fmt.Sprintf("ignoring state.yaml capacity override for unknown group %q", gid))
+			delete(e.state.PoolCapacityOverrides, gid)
+			warnings = append(warnings, fmt.Sprintf("ignoring state.yaml capacity override for unknown pool %q", gid))
 
 			continue
 		}
 
-		parsedTimeout := cfgGroup.QueueTimeout
+		parsedTimeout := cfgPool.QueueTimeout
 		if raw := strings.TrimSpace(ov.QueueTimeout); raw != "" {
 			d, err := time.ParseDuration(raw)
 			if err != nil {
-				delete(e.state.GroupCapacityOverrides, gid)
+				delete(e.state.PoolCapacityOverrides, gid)
 				warnings = append(
 					warnings,
 					fmt.Sprintf(
-						"ignoring state.yaml capacity override for group %q: invalid queue_timeout %q",
+						"ignoring state.yaml capacity override for pool %q: invalid queue_timeout %q",
 						gid,
 						ov.QueueTimeout,
 					),
@@ -806,21 +777,21 @@ func (e *Engine) validateGroupCapacityOverridesLocked() []string {
 			parsedTimeout = d
 		}
 
-		if err := validateGroupCapacity(ov.MaxConcurrentRequests, parsedTimeout); err != nil {
-			delete(e.state.GroupCapacityOverrides, gid)
-			warnings = append(warnings, fmt.Sprintf("ignoring state.yaml capacity override for group %q: %v", gid, err))
+		if err := validatePoolCapacity(ov.MaxConcurrentRequests, parsedTimeout); err != nil {
+			delete(e.state.PoolCapacityOverrides, gid)
+			warnings = append(warnings, fmt.Sprintf("ignoring state.yaml capacity override for pool %q: %v", gid, err))
 
 			continue
 		}
 
-		if ov.MaxConcurrentRequests == cfgGroup.MaxConcurrentRequests &&
-			parsedTimeout == cfgGroup.QueueTimeout {
-			delete(e.state.GroupCapacityOverrides, gid)
+		if ov.MaxConcurrentRequests == cfgPool.MaxConcurrentRequests &&
+			parsedTimeout == cfgPool.QueueTimeout {
+			delete(e.state.PoolCapacityOverrides, gid)
 
 			continue
 		}
 		warnings = append(warnings, fmt.Sprintf(
-			"state.yaml capacity override is active for group %q (max_concurrent=%d, queue_timeout=%s)",
+			"state.yaml capacity override is active for pool %q (max_concurrent=%d, queue_timeout=%s)",
 			gid,
 			ov.MaxConcurrentRequests,
 			parsedTimeout,
@@ -830,7 +801,7 @@ func (e *Engine) validateGroupCapacityOverridesLocked() []string {
 	return warnings
 }
 
-func validateGroupCapacity(maxConc int, queueTimeout time.Duration) error {
+func validatePoolCapacity(maxConc int, queueTimeout time.Duration) error {
 	if maxConc < 0 {
 		return fmt.Errorf("%w: max_concurrent_requests must be >= 0", ErrInvalidCapacity)
 	}
@@ -841,12 +812,12 @@ func validateGroupCapacity(maxConc int, queueTimeout time.Duration) error {
 	return nil
 }
 
-func (e *Engine) effectiveGroupLocked(groupID string) (config.NamedGroup, bool) {
-	g, ok := e.groupMap[groupID]
+func (e *Engine) effectivePoolLocked(poolID string) (config.NamedPool, bool) {
+	g, ok := e.poolMap[poolID]
 	if !ok {
-		return config.NamedGroup{}, false
+		return config.NamedPool{}, false
 	}
-	if ov, hasOv := e.state.GroupCapacityOverrides[groupID]; hasOv {
+	if ov, hasOv := e.state.PoolCapacityOverrides[poolID]; hasOv {
 		g.MaxConcurrentRequests = ov.MaxConcurrentRequests
 		if d, err := time.ParseDuration(strings.TrimSpace(ov.QueueTimeout)); err == nil && d >= 0 {
 			g.QueueTimeout = d
@@ -856,12 +827,12 @@ func (e *Engine) effectiveGroupLocked(groupID string) (config.NamedGroup, bool) 
 	return g, true
 }
 
-func (e *Engine) groupMaxConcurrentLocked(groupID string) int {
-	if g, ok := e.effectiveGroupLocked(groupID); ok {
+func (e *Engine) poolMaxConcurrentLocked(poolID string) int {
+	if g, ok := e.effectivePoolLocked(poolID); ok {
 		return g.MaxConcurrentRequests
 	}
 
-	return e.cfg.Upstream.MaxConcurrentRequests
+	return 0
 }
 
 // ModelMetadata is what is known about a model on one upstream. The config goes before what the upstream reports.
@@ -878,7 +849,8 @@ func (e *Engine) ModelMetadata(dm DiscoveredModel) ModelMetadata {
 	defer e.mu.Unlock()
 
 	var polled ModelRuntime
-	if rt, ok := e.upstreamRuntime[dm.Upstream]; ok && rt.Error == "" {
+	upstreamID, _ := config.SplitModelID(dm.ID)
+	if rt, ok := e.upstreamRuntime[upstreamID]; ok && rt.Error == "" {
 		polled = rt.Models[dm.ID]
 	}
 
@@ -888,7 +860,7 @@ func (e *Engine) ModelMetadata(dm DiscoveredModel) ModelMetadata {
 			strings.TrimSpace(mc.Kind),
 			config.NormalizeModelKind(dm.Kind),
 			polled.Kind,
-			e.upstreamDefaultKinds[dm.Upstream],
+			e.upstreamDefaultKinds[upstreamID],
 		),
 		ContextWindow: cmp.Or(dm.ContextWindow, polled.ContextWindow),
 		Capabilities:  mc.Capabilities.MergeDefaults(dm.Capabilities).MergeDefaults(polled.Capabilities),
@@ -908,23 +880,15 @@ func nextCapacityRetryAfterSecs() int {
 	return minRetryAfterSecs + rand.IntN(span) //nolint:gosec // Non-cryptographic retry jitter.
 }
 
-func (e *Engine) resolveAdmitGroupLocked(model string, opts AdmitOptions) string {
-	if groupID := strings.ToLower(strings.TrimSpace(opts.Group)); groupID != "" {
-		return groupID
-	}
-	if opts.Upstream != "" && e.upstreamGroups[opts.Upstream] != "" {
-		return e.upstreamGroups[opts.Upstream]
-	}
-	norm := e.normalizeModelLocked(model)
-	if uid := e.modelUpstreams[norm]; uid != "" && e.upstreamGroups[uid] != "" {
-		return e.upstreamGroups[uid]
-	}
+// poolOf returns the pool of a model.
+func (e *Engine) poolOf(model string) string {
+	upstreamID, _ := config.SplitModelID(model)
 
-	return e.soleGroupID()
+	return e.upstreamPools[upstreamID]
 }
 
 // checkPolicyLocked returns the denial of a request which must not start and must not wait either.
-func (e *Engine) checkPolicyLocked(groupID string, w *queueWaiter, now time.Time) (Decision, bool) {
+func (e *Engine) checkPolicyLocked(poolID string, w *queueWaiter, now time.Time) (Decision, bool) {
 	if _, ok := e.cfg.Users[w.userID]; !ok {
 		return Decision{
 			HTTPStatus: http.StatusUnauthorized,
@@ -947,10 +911,10 @@ func (e *Engine) checkPolicyLocked(groupID string, w *queueWaiter, now time.Time
 	}
 
 	// A request waits for the end of the exclusive access only when that is within its queue timeout.
-	if holder, endsAt, excluded := e.exclusiveOfOtherLocked(groupID, w.userID); excluded &&
+	if holder, endsAt, excluded := e.exclusiveOfOtherLocked(poolID, w.userID); excluded &&
 		(!w.canWait || endsAt.After(w.timeoutAt)) {
-		label := e.groupTargetLabelLocked(groupID)
-		until := e.state.AccessLevels[groupID][holder].Until.UTC().Format(time.RFC3339)
+		label := e.poolTargetLabelLocked(poolID)
+		until := e.state.AccessLevels[poolID][holder].Until.UTC().Format(time.RFC3339)
 
 		return Decision{
 			HTTPStatus: http.StatusServiceUnavailable,
@@ -962,7 +926,7 @@ func (e *Engine) checkPolicyLocked(groupID string, w *queueWaiter, now time.Time
 				e.cfg.Users[holder].Name,
 				until,
 			),
-			AvailableAt: e.earliestAvailableInGroupLocked(groupID, w.userID, now),
+			AvailableAt: e.earliestAvailableInPoolLocked(poolID, w.userID, now),
 			NoRetry:     true,
 		}, true
 	}
@@ -972,7 +936,7 @@ func (e *Engine) checkPolicyLocked(groupID string, w *queueWaiter, now time.Time
 			HTTPStatus:  http.StatusServiceUnavailable,
 			Reason:      "paused",
 			Message:     formatBlockedDenied(until, e.state.UserPauses[w.userID].Reason),
-			AvailableAt: e.earliestAvailableInGroupLocked(groupID, w.userID, now),
+			AvailableAt: e.earliestAvailableInPoolLocked(poolID, w.userID, now),
 		}, true
 	}
 
@@ -988,17 +952,15 @@ func (e *Engine) checkPolicyLocked(groupID string, w *queueWaiter, now time.Time
 	return e.budgetDenialLocked(w.userID, now)
 }
 
-func (e *Engine) startLocked(groupID string, w *queueWaiter, now time.Time) (Decision, *Lease) {
+func (e *Engine) startLocked(poolID string, w *queueWaiter, now time.Time) (Decision, *Lease) {
 	_, metricsClientID, _ := e.clientLocked(w.clientID)
 	req := &activeReq{
 		id:                w.id,
 		userID:            w.userID,
 		clientID:          w.clientID,
 		metricsClientID:   metricsClientID,
-		model:             e.normalizeModelLocked(w.model),
-		memory:            w.memory,
-		groupID:           groupID,
-		upstreamID:        w.opts.Upstream,
+		model:             w.model,
+		poolID:            poolID,
 		startedAt:         now,
 		userName:          w.userName,
 		cancel:            w.cancel,
@@ -1009,10 +971,10 @@ func (e *Engine) startLocked(groupID string, w *queueWaiter, now time.Time) (Dec
 
 	dec := Decision{Allowed: true}
 	if !w.opts.ExemptConcurrency {
-		e.groupTurnsLocked(groupID).recordStart(w.userID, now)
-		if maxConc := e.groupMaxConcurrentLocked(groupID); maxConc > 0 {
+		e.poolTurnsLocked(poolID).recordStart(w.userID, now)
+		if maxConc := e.poolMaxConcurrentLocked(poolID); maxConc > 0 {
 			dec.ConcurrencyLimit = maxConc
-			dec.ConcurrencyAvailable = max(maxConc-e.countedActiveInGroupLocked(groupID), 0)
+			dec.ConcurrencyAvailable = max(maxConc-e.countedActiveInPoolLocked(poolID), 0)
 		}
 	}
 
@@ -1058,48 +1020,29 @@ func (e *Engine) finishLocked(req *activeReq, now time.Time, served bool) {
 			e.recordBudgetUsageLocked(req.userID, now, elapsed)
 		}
 	}
-	e.lastRequestAt[groupUserKey{group: req.groupID, user: req.userID}] = now
+	e.lastRequestAt[poolUserKey{pool: req.poolID, user: req.userID}] = now
 
 	if !served {
 		return
 	}
-	t := e.groupTurnsLocked(req.groupID)
-	t.recentModels[userModel{user: req.userID, model: req.memory}] = now
+	t := e.poolTurnsLocked(req.poolID)
+	t.recentModels[userModel{user: req.userID, model: req.model}] = now
 	if !req.exemptConcurrency {
 		t.recentSlots[req.userID] = now
-		e.recordGroupDurationLocked(req.groupID, elapsed.Seconds())
+		e.recordPoolDurationLocked(req.poolID, elapsed.Seconds())
 	}
 }
 
-// normalizeModelLocked maps unrecognized model IDs to "unknown" to bound Prometheus cardinality.
-func (e *Engine) normalizeModelLocked(model string) string {
-	if model == "" {
-		return "unknown"
-	}
+func (e *Engine) isDiscoveredLocked(model string) bool {
+	_, found := slices.BinarySearch(e.discoveredModels, model)
 
-	if slices.Contains(e.discoveredModels, model) {
-		return model
-	}
-
-	if _, ok := e.state.ModelMemberEnabled[model]; ok {
-		return model
-	}
-
-	return "unknown"
+	return found
 }
 
-// NormalizeModel returns the canonical model label (or "unknown" if unrecognized).
-func (e *Engine) NormalizeModel(model string) string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	return e.normalizeModelLocked(model)
-}
-
-// ValidateGroup returns nil if groupID is empty or matches a configured contention group,
-// and ErrGroupNotFound otherwise.
-func (e *Engine) ValidateGroup(groupID string) error {
-	gid := strings.ToLower(strings.TrimSpace(groupID))
+// ValidatePool returns nil if poolID is empty or matches a configured pool,
+// and ErrPoolNotFound otherwise.
+func (e *Engine) ValidatePool(poolID string) error {
+	gid := strings.ToLower(strings.TrimSpace(poolID))
 	if gid == "" {
 		return nil
 	}
@@ -1107,36 +1050,33 @@ func (e *Engine) ValidateGroup(groupID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if len(e.groupMap) == 0 && gid == "default" {
-		return nil
-	}
-	if _, ok := e.groupMap[gid]; !ok {
-		return fmt.Errorf("%w %q", ErrGroupNotFound, gid)
+	if _, ok := e.poolMap[gid]; !ok {
+		return fmt.Errorf("%w %q", ErrPoolNotFound, gid)
 	}
 
 	return nil
 }
 
-// AbortRequests cancels running requests in all groups and returns how many were canceled.
+// AbortRequests cancels running requests in all pools and returns how many were canceled.
 func (e *Engine) AbortRequests() int {
-	return e.AbortRequestsInGroup("")
+	return e.AbortRequestsInPool("")
 }
 
-// AbortRequestsInGroup cancels the running requests in groupID (or in all groups when groupID is empty) and
+// AbortRequestsInPool cancels the running requests in poolID (or in all pools when poolID is empty) and
 // returns how many were canceled. Waiting requests stay in the queue. Except during maintenance, the requests of
 // users above normal access keep running, or only those of the User with exclusive access if there is one.
-func (e *Engine) AbortRequestsInGroup(groupID string) int {
+func (e *Engine) AbortRequestsInPool(poolID string) int {
 	e.mu.Lock()
 	e.expireLocked(e.now())
-	gid := strings.ToLower(strings.TrimSpace(groupID))
+	gid := strings.ToLower(strings.TrimSpace(poolID))
 
 	cancels := make([]context.CancelFunc, 0, len(e.active))
 	for _, req := range e.active {
-		if (gid != "" && req.groupID != gid) || req.cancel == nil {
+		if (gid != "" && req.poolID != gid) || req.cancel == nil {
 			continue
 		}
-		if !e.state.Maintenance && e.userLevelLocked(req.groupID, req.userID).aboveNormal() {
-			if _, _, excluded := e.exclusiveOfOtherLocked(req.groupID, req.userID); !excluded {
+		if !e.state.Maintenance && e.userLevelLocked(req.poolID, req.userID).aboveNormal() {
+			if _, _, excluded := e.exclusiveOfOtherLocked(req.poolID, req.userID); !excluded {
 				continue
 			}
 		}
@@ -1223,53 +1163,25 @@ func (e *Engine) RecordSessionStats(userID, model string, at time.Time, denied b
 	}
 }
 
-// RecordUpstreamHealth stores the result of the latest upstream /v1/models check.
-func (e *Engine) RecordUpstreamHealth(healthy bool, modelCount int, errMsg string) {
-	e.RecordNamedUpstreamHealth(
-		"default",
-		e.cfg.Upstream.Name,
-		e.cfg.Upstream.Type,
-		e.cfg.Upstream.URL,
-		healthy,
-		modelCount,
-		errMsg,
-	)
-}
-
-// RecordNamedUpstreamHealth stores the health result for one named upstream.
-func (e *Engine) RecordNamedUpstreamHealth(
-	id, name, upType, rawURL string,
-	healthy bool,
-	modelCount int,
-	errMsg string,
-) {
+// RecordUpstreamHealth stores the result of the latest /v1/models check of an upstream.
+func (e *Engine) RecordUpstreamHealth(upstreamID string, healthy bool, modelCount int, errMsg string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	h := UpstreamHealth{
+	e.upstreamHealth[upstreamID] = UpstreamHealth{
 		Healthy:    healthy,
 		LastCheck:  e.now(),
 		LastError:  errMsg,
 		ModelCount: modelCount,
 	}
-
-	if id == "" || id == "default" {
-		id = "default"
-		e.upstream = h
-	}
-
-	e.upstreamHealth[id] = NamedUpstreamHealth{
-		ID:             id,
-		Name:           name,
-		Type:           upType,
-		URL:            rawURL,
-		UpstreamHealth: h,
+	if healthy {
+		e.upstreamAnswered[upstreamID] = true
 	}
 }
 
 func (e *Engine) dispatchAllLocked() {
 	now := e.now()
-	for _, g := range e.groups {
+	for _, g := range e.pools {
 		e.dispatchLocked(g.ID, now)
 	}
 }
@@ -1315,49 +1227,49 @@ func (e *Engine) SetMaintenance(enabled bool, reason string) error {
 	return nil
 }
 
-// SetGroupCapacity persists runtime concurrency and queue overrides for groupID.
+// SetPoolCapacity persists runtime concurrency and queue overrides for poolID.
 // A zero queueTimeout turns the queue off, and nil keeps the current one.
 // When the requested values match the configured defaults, the override entry is removed.
-// After persistence succeeds, parked waiters in the group are immediately dispatched.
-func (e *Engine) SetGroupCapacity(groupID string, maxConc int, newTimeout *time.Duration) error {
+// After persistence succeeds, parked waiters in the pool are immediately dispatched.
+func (e *Engine) SetPoolCapacity(poolID string, maxConc int, newTimeout *time.Duration) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	gid := strings.ToLower(strings.TrimSpace(groupID))
-	cfgGroup, ok := e.groupMap[gid]
+	gid := strings.ToLower(strings.TrimSpace(poolID))
+	cfgPool, ok := e.poolMap[gid]
 	if !ok {
-		return fmt.Errorf("%w %q", ErrGroupNotFound, gid)
+		return fmt.Errorf("%w %q", ErrPoolNotFound, gid)
 	}
 
-	current, _ := e.effectiveGroupLocked(gid)
+	current, _ := e.effectivePoolLocked(gid)
 	queueTimeout := current.QueueTimeout
 	if newTimeout != nil {
 		queueTimeout = *newTimeout
 	}
-	if err := validateGroupCapacity(maxConc, queueTimeout); err != nil {
+	if err := validatePoolCapacity(maxConc, queueTimeout); err != nil {
 		return err
 	}
 
-	if e.state.GroupCapacityOverrides == nil {
-		e.state.GroupCapacityOverrides = make(map[string]GroupCapacityOverride)
+	if e.state.PoolCapacityOverrides == nil {
+		e.state.PoolCapacityOverrides = make(map[string]PoolCapacityOverride)
 	}
 
-	prevOv, hadPrev := e.state.GroupCapacityOverrides[gid]
-	if maxConc == cfgGroup.MaxConcurrentRequests && queueTimeout == cfgGroup.QueueTimeout {
-		delete(e.state.GroupCapacityOverrides, gid)
+	prevOv, hadPrev := e.state.PoolCapacityOverrides[gid]
+	if maxConc == cfgPool.MaxConcurrentRequests && queueTimeout == cfgPool.QueueTimeout {
+		delete(e.state.PoolCapacityOverrides, gid)
 	} else {
-		ov := GroupCapacityOverride{MaxConcurrentRequests: maxConc}
-		if queueTimeout != cfgGroup.QueueTimeout { // otherwise a later change in the config applies
+		ov := PoolCapacityOverride{MaxConcurrentRequests: maxConc}
+		if queueTimeout != cfgPool.QueueTimeout { // otherwise a later change in the config applies
 			ov.QueueTimeout = queueTimeout.String()
 		}
-		e.state.GroupCapacityOverrides[gid] = ov
+		e.state.PoolCapacityOverrides[gid] = ov
 	}
 
 	if err := e.saveStateLocked(); err != nil {
 		if hadPrev {
-			e.state.GroupCapacityOverrides[gid] = prevOv
+			e.state.PoolCapacityOverrides[gid] = prevOv
 		} else {
-			delete(e.state.GroupCapacityOverrides, gid)
+			delete(e.state.PoolCapacityOverrides, gid)
 		}
 
 		return err
@@ -1368,25 +1280,25 @@ func (e *Engine) SetGroupCapacity(groupID string, maxConc int, newTimeout *time.
 	return nil
 }
 
-// ResetGroupCapacity removes any runtime capacity override for groupID so configured limits apply again.
-// It is idempotent for known groups and returns ErrGroupNotFound for unknown groups.
-func (e *Engine) ResetGroupCapacity(groupID string) error {
+// ResetPoolCapacity removes any runtime capacity override for poolID so configured limits apply again.
+// It is idempotent for known pools and returns ErrPoolNotFound for unknown pools.
+func (e *Engine) ResetPoolCapacity(poolID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	gid := strings.ToLower(strings.TrimSpace(groupID))
-	if _, ok := e.groupMap[gid]; !ok {
-		return fmt.Errorf("%w %q", ErrGroupNotFound, gid)
+	gid := strings.ToLower(strings.TrimSpace(poolID))
+	if _, ok := e.poolMap[gid]; !ok {
+		return fmt.Errorf("%w %q", ErrPoolNotFound, gid)
 	}
 
-	prevOv, hadPrev := e.state.GroupCapacityOverrides[gid]
+	prevOv, hadPrev := e.state.PoolCapacityOverrides[gid]
 	if !hadPrev {
 		return nil
 	}
 
-	delete(e.state.GroupCapacityOverrides, gid)
+	delete(e.state.PoolCapacityOverrides, gid)
 	if err := e.saveStateLocked(); err != nil {
-		e.state.GroupCapacityOverrides[gid] = prevOv
+		e.state.PoolCapacityOverrides[gid] = prevOv
 
 		return err
 	}
@@ -1402,12 +1314,10 @@ var (
 	ErrUnknownUser = errors.New("unknown user")
 	// ErrUnknownBudget is returned when a budget ID is not configured.
 	ErrUnknownBudget = errors.New("unknown budget")
-	// ErrGroupRequired is returned when a multi-group mutation omits the target group.
-	ErrGroupRequired = errors.New("group is required when multiple groups are configured")
-	// ErrGroupNotFound is returned when a mutation targets an unknown group ID.
-	ErrGroupNotFound = errors.New("unknown group")
-	// ErrInvalidCapacity is returned when a group capacity or queue override is invalid.
-	ErrInvalidCapacity = errors.New("invalid group capacity")
+	// ErrPoolNotFound is returned when a mutation targets an unknown pool ID.
+	ErrPoolNotFound = errors.New("unknown pool")
+	// ErrInvalidCapacity is returned when a pool capacity or queue override is invalid.
+	ErrInvalidCapacity = errors.New("invalid pool capacity")
 	// ErrUnknownModel is returned when pruning a Model that is not stored.
 	ErrUnknownModel = errors.New("unknown model")
 	// ErrModelInUse is returned when pruning a Model that the Upstream still advertises.
@@ -1418,62 +1328,19 @@ var (
 	ErrUnknownClient = errors.New("unknown client")
 )
 
-func (e *Engine) userHasEnabledModelInGroupLocked(userID, groupID string) bool {
-	if e.cfg.Users[userID].Role == config.RoleAdmin {
-		return true
+// poolsForUserLocked returns the pools in which a User can use a model.
+func (e *Engine) poolsForUserLocked(uid string) []config.NamedPool {
+	if e.cfg.Users[uid].Role == config.RoleAdmin {
+		return e.pools
 	}
-	if len(e.discoveredModels) == 0 {
-		return !e.isMultiGroup()
-	}
-
+	used := make(map[string]bool, len(e.pools))
 	for _, m := range e.discoveredModels {
-		if !e.isModelAllowedForUserLocked(userID, m) {
-			continue
-		}
-		if e.modelInGroupLocked(m, groupID) {
-			return true
+		if e.isModelAllowedForUserLocked(uid, m) {
+			used[e.poolOf(m)] = true
 		}
 	}
 
-	return false
-}
-
-func (e *Engine) modelInGroupLocked(model, groupID string) bool {
-	if groupID == "" {
-		return true
-	}
-	if candidates := e.modelUpstreamLists[model]; len(candidates) > 0 {
-		for _, uid := range candidates {
-			if e.upstreamGroups[uid] == groupID {
-				return true
-			}
-		}
-
-		return false
-	}
-	if uid := e.modelUpstreams[model]; uid != "" {
-		return e.upstreamGroups[uid] == groupID
-	}
-
-	return !e.isMultiGroup() || groupID == e.soleGroupID()
-}
-
-func (e *Engine) eligibleGroupsForUserLocked(uid string) []config.NamedGroup {
-	if !e.isMultiGroup() || e.cfg.Users[uid].Role == config.RoleAdmin || len(e.discoveredModels) == 0 {
-		return e.groups
-	}
-
-	out := make([]config.NamedGroup, 0, len(e.groups))
-	for _, g := range e.groups {
-		if e.userHasEnabledModelInGroupLocked(uid, g.ID) {
-			out = append(out, g)
-		}
-	}
-	if len(out) == 0 {
-		return e.groups
-	}
-
-	return out
+	return slices.DeleteFunc(slices.Clone(e.pools), func(p config.NamedPool) bool { return !used[p.ID] })
 }
 
 // ModelAccessChecker returns a thread-safe snapshot predicate that evaluates whether userID
@@ -1601,7 +1468,7 @@ func (e *Engine) SetModelMemberEnabledWithOptions(model string, enabled, clearOv
 	defer e.mu.Unlock()
 
 	// Only discovered models can be toggled, so a typo is an error instead of a stored stale entry.
-	if !slices.Contains(e.discoveredModels, model) {
+	if !e.isDiscoveredLocked(model) {
 		return fmt.Errorf("%w %q", ErrUnknownModel, model)
 	}
 
@@ -1716,7 +1583,7 @@ func (e *Engine) SetUserModelAccessBatch(rules []UserModelAccessRule) error {
 			return errors.New("model must not be empty")
 		}
 
-		if _, known := e.state.ModelMemberEnabled[model]; !known && !slices.Contains(e.discoveredModels, model) {
+		if _, known := e.state.ModelMemberEnabled[model]; !known && !e.isDiscoveredLocked(model) {
 			return fmt.Errorf("%w %q", ErrUnknownModel, model)
 		}
 
@@ -1759,7 +1626,7 @@ func (e *Engine) PruneModel(model string) error {
 		return errors.New("model must not be empty")
 	}
 
-	if slices.Contains(e.discoveredModels, model) {
+	if e.isDiscoveredLocked(model) {
 		return fmt.Errorf("%w: %q", ErrModelInUse, model)
 	}
 
@@ -1804,21 +1671,14 @@ func (e *Engine) UpdateDiscoveredModels(models []string) {
 	e.UpdateDiscoveredModelsWithMeta(meta)
 }
 
-// UpdateDiscoveredModelsWithMeta replaces discovered models and stores their normalized kind and upstream metadata.
+// UpdateDiscoveredModelsWithMeta replaces the discovered models and what the upstreams report about them.
 func (e *Engine) UpdateDiscoveredModelsWithMeta(models []DiscoveredModel) {
-	e.UpdateDiscoveredModelsWithRoutes(models, nil)
-}
-
-// UpdateDiscoveredModelsWithRoutes replaces discovered models, metadata, and ordered upstream candidate lists.
-func (e *Engine) UpdateDiscoveredModelsWithRoutes(models []DiscoveredModel, routes map[string][]string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	seen := make(map[string]struct{}, len(models))
 	out := make([]string, 0, len(models))
 	kinds := make(map[string]string, len(models))
-	upstreams := make(map[string]string, len(models))
-	upstreamLists := make(map[string][]string, len(models))
 	contextWindows := make(map[string]int, len(models))
 	fixedContexts := make(map[string]int, len(models))
 	capabilities := make(map[string]config.ModelCapabilities)
@@ -1840,16 +1700,6 @@ func (e *Engine) UpdateDiscoveredModelsWithRoutes(models []DiscoveredModel, rout
 			kinds[id] = k
 		}
 
-		if u := strings.TrimSpace(dm.Upstream); u != "" {
-			upstreams[id] = u
-		}
-
-		if cands := routes[id]; len(cands) > 0 {
-			upstreamLists[id] = slices.Clone(cands)
-		} else if u := strings.TrimSpace(dm.Upstream); u != "" {
-			upstreamLists[id] = []string{u}
-		}
-
 		if dm.ContextWindow > 0 {
 			contextWindows[id] = dm.ContextWindow
 			if dm.ContextFixed {
@@ -1864,9 +1714,8 @@ func (e *Engine) UpdateDiscoveredModelsWithRoutes(models []DiscoveredModel, rout
 
 	slices.Sort(out)
 	e.discoveredModels = out
+	e.updateShortNamesLocked()
 	e.modelKinds = kinds
-	e.modelUpstreams = upstreams
-	e.modelUpstreamLists = upstreamLists
 	e.modelContextWindows = contextWindows
 	e.modelFixedContexts = fixedContexts
 	e.modelCapabilities = capabilities
@@ -1902,15 +1751,15 @@ func (e *Engine) IsModelAllowedForUser(userID, model string) bool {
 	return e.isModelAllowedForUserLocked(userID, model)
 }
 
-func (e *Engine) earliestAvailableInGroupLocked(groupID, userID string, now time.Time) int64 {
+func (e *Engine) earliestAvailableInPoolLocked(poolID, userID string, now time.Time) int64 {
 	if e.state.Maintenance {
 		return -1
 	}
 
 	var maxUntil int64
 
-	if holder, _, excluded := e.exclusiveOfOtherLocked(groupID, userID); excluded {
-		maxUntil = e.state.AccessLevels[groupID][holder].Until.Unix()
+	if holder, _, excluded := e.exclusiveOfOtherLocked(poolID, userID); excluded {
+		maxUntil = e.state.AccessLevels[poolID][holder].Until.Unix()
 	}
 
 	if blocked, until := e.isUserBlockedLocked(userID, now); blocked {
@@ -1924,36 +1773,6 @@ func (e *Engine) earliestAvailableInGroupLocked(groupID, userID string, now time
 	return maxUntil
 }
 
-func (e *Engine) earliestAvailableLocked(userID string, now time.Time) int64 {
-	if !e.isMultiGroup() {
-		return e.earliestAvailableInGroupLocked(e.soleGroupID(), userID, now)
-	}
-
-	if e.state.Maintenance {
-		return -1
-	}
-
-	// Return the earliest time any group becomes available for this user.
-	var earliest int64
-	hasFinite := false
-	for _, g := range e.eligibleGroupsForUserLocked(userID) {
-		avail := e.earliestAvailableInGroupLocked(g.ID, userID, now)
-		if avail == 0 {
-			return 0
-		}
-		if avail > 0 && (!hasFinite || avail < earliest) {
-			earliest = avail
-			hasFinite = true
-		}
-	}
-
-	if hasFinite {
-		return earliest
-	}
-
-	return -1
-}
-
 // Snapshot returns a consistent point-in-time view of all policy and activity state.
 func (e *Engine) Snapshot() Snapshot {
 	e.mu.Lock()
@@ -1962,27 +1781,21 @@ func (e *Engine) Snapshot() Snapshot {
 	now := e.now()
 	e.expireLocked(now)
 
-	primaryGroup := e.soleGroupID()
 	snap := Snapshot{
-		Now:                   now,
-		DiscoveredModels:      slices.Clone(e.discoveredModels),
-		StaleModels:           e.staleModelsLocked(),
-		ModelMemberEnabled:    make(map[string]bool, len(e.discoveredModels)),
-		ModelMemberChangedAt:  maps.Clone(e.state.ModelMemberChangedAt),
-		ModelKinds:            maps.Clone(e.modelKinds),
-		ModelContextWindows:   maps.Clone(e.modelContextWindows),
-		ModelFixedContexts:    maps.Clone(e.modelFixedContexts),
-		ModelCapabilities:     maps.Clone(e.modelCapabilities),
-		ModelUpstreams:        maps.Clone(e.modelUpstreams),
-		ModelUpstreamLists:    cloneStringSliceMap(e.modelUpstreamLists),
-		UserModelAccess:       slices.Clone(e.state.UserModelAccess),
-		ModelLastUsed:         maps.Clone(e.modelLastUsed),
-		ActiveRequests:        make(map[ActiveKey]int),
-		ActiveSecondsTotal:    make(map[ActiveKey]float64, len(e.completedSeconds)+len(e.active)),
-		TotalActiveInFlight:   len(e.active),
-		CountedActiveInFlight: e.countedActiveInGroupLocked(primaryGroup),
-		MaxConcurrentRequests: e.groupMaxConcurrentLocked(primaryGroup),
-		Upstream:              e.upstream,
+		Now:                  now,
+		DiscoveredModels:     slices.Clone(e.discoveredModels),
+		ModelShortNames:      maps.Clone(e.shortNames),
+		StaleModels:          e.staleModelsLocked(),
+		ModelMemberEnabled:   make(map[string]bool, len(e.discoveredModels)),
+		ModelMemberChangedAt: maps.Clone(e.state.ModelMemberChangedAt),
+		ModelKinds:           maps.Clone(e.modelKinds),
+		ModelContextWindows:  maps.Clone(e.modelContextWindows),
+		ModelFixedContexts:   maps.Clone(e.modelFixedContexts),
+		ModelCapabilities:    maps.Clone(e.modelCapabilities),
+		UserModelAccess:      slices.Clone(e.state.UserModelAccess),
+		ModelLastUsed:        maps.Clone(e.modelLastUsed),
+		ActiveRequests:       make(map[ActiveKey]int),
+		ActiveSecondsTotal:   make(map[ActiveKey]float64, len(e.completedSeconds)+len(e.active)),
 	}
 
 	for _, m := range e.discoveredModels {
@@ -1991,7 +1804,7 @@ func (e *Engine) Snapshot() Snapshot {
 
 	maps.Copy(snap.ActiveSecondsTotal, e.completedSeconds)
 	activeByUser := e.populateActiveLocked(&snap, now)
-	e.populateGroupsLocked(&snap)
+	e.populatePoolsLocked(&snap)
 	e.populateUsersLocked(&snap, activeByUser, now)
 	e.populateUpstreamsLocked(&snap)
 	e.populateRuntimeLocked(&snap)
@@ -2000,7 +1813,8 @@ func (e *Engine) Snapshot() Snapshot {
 			if snap.ModelKinds[m] != "" {
 				continue
 			}
-			if dk := e.upstreamDefaultKinds[snap.ModelUpstreams[m]]; dk != "" {
+			upstreamID, _ := config.SplitModelID(m)
+			if dk := e.upstreamDefaultKinds[upstreamID]; dk != "" {
 				if snap.ModelKinds == nil {
 					snap.ModelKinds = make(map[string]string)
 				}
@@ -2012,72 +1826,22 @@ func (e *Engine) Snapshot() Snapshot {
 	return snap
 }
 
-func cloneStringSliceMap(in map[string][]string) map[string][]string {
-	if len(in) == 0 {
-		return nil
-	}
-
-	out := make(map[string][]string, len(in))
-	for k, v := range in {
-		out[k] = slices.Clone(v)
-	}
-
-	return out
-}
-
 func (e *Engine) populateUpstreamsLocked(snap *Snapshot) {
-	if len(e.upstreamHealth) == 0 {
-		return
-	}
-
-	ids := make([]string, 0, len(e.upstreamHealth))
-	for id := range e.upstreamHealth {
-		ids = append(ids, id)
-	}
-	slices.SortFunc(ids, func(a, b string) int {
-		if a == "default" {
-			return -1
-		}
-		if b == "default" {
-			return 1
-		}
-
-		return strings.Compare(a, b)
-	})
-
-	snap.Upstreams = make([]NamedUpstreamHealth, 0, len(ids))
-	allHealthy := true
-	totalModels := 0
-	var latest time.Time
-	var errs []string
-
-	for _, id := range ids {
-		entry := e.upstreamHealth[id]
-		snap.Upstreams = append(snap.Upstreams, entry)
-		if !entry.Healthy {
-			allHealthy = false
-			if entry.LastError != "" {
-				label := entry.Name
-				if label == "" {
-					label = id
-				}
-				errs = append(errs, label+": "+entry.LastError)
-			}
-		}
-		totalModels += entry.ModelCount
-		if entry.LastCheck.After(latest) {
-			latest = entry.LastCheck
-		}
-	}
-
-	snap.Upstream = UpstreamHealth{
-		Healthy:    allHealthy,
-		LastCheck:  latest,
-		LastError:  strings.Join(errs, " | "),
-		ModelCount: totalModels,
+	snap.Upstreams = make([]UpstreamSnapshot, 0, len(e.upstreams))
+	for _, nu := range e.upstreams {
+		snap.Upstreams = append(snap.Upstreams, UpstreamSnapshot{
+			UpstreamHealth: e.upstreamHealth[nu.ID],
+			ID:             nu.ID,
+			Name:           nu.Config.Name,
+			Type:           nu.Config.Type,
+			URL:            nu.Config.URL,
+			Pool:           nu.Config.Pool,
+		})
 	}
 }
 
+// staleModelsLocked returns the saved models which no upstream offers anymore. A model of an upstream which has
+// not answered since the start is not one of them.
 func (e *Engine) staleModelsLocked() []string {
 	discovered := make(map[string]struct{}, len(e.discoveredModels))
 	for _, m := range e.discoveredModels {
@@ -2086,6 +1850,10 @@ func (e *Engine) staleModelsLocked() []string {
 
 	var stale []string
 	for m := range e.state.ModelMemberEnabled {
+		upstreamID, _ := config.SplitModelID(m)
+		if _, configured := e.upstreamPools[upstreamID]; configured && !e.upstreamAnswered[upstreamID] {
+			continue
+		}
 		if _, ok := discovered[m]; !ok {
 			stale = append(stale, m)
 		}
@@ -2118,18 +1886,13 @@ func (e *Engine) populateActiveLocked(snap *Snapshot, now time.Time) map[string]
 			firstTokAt = time.Unix(0, ns).UTC()
 		}
 		streamed := req.streamedTokens.Load()
-		if streamed > 0 || !firstTokAt.IsZero() {
-			snap.LiveStreamingRequests++
-			snap.LiveStreamedTokens += streamed
-		}
 		reqList = append(reqList, ActiveRequestSnapshot{
 			ID:             req.id,
 			UserID:         req.userID,
 			UserName:       req.userName,
 			ClientID:       req.clientID,
 			Model:          req.model,
-			Group:          req.groupID,
-			Upstream:       req.upstreamID,
+			Pool:           req.poolID,
 			StartedAt:      req.startedAt,
 			FirstTokenAt:   firstTokAt,
 			StreamedTokens: streamed,
@@ -2166,8 +1929,7 @@ func (e *Engine) populateActiveLocked(snap *Snapshot, now time.Time) map[string]
 				UserName:  w.userName,
 				ClientID:  w.clientID,
 				Model:     w.model,
-				Group:     gid,
-				Upstream:  w.opts.Upstream,
+				Pool:      gid,
 				QueuedAt:  w.queuedAt,
 				TimeoutAt: w.timeoutAt,
 				Reason:    w.reason,
@@ -2195,47 +1957,45 @@ func (e *Engine) populateActiveLocked(snap *Snapshot, now time.Time) map[string]
 	return activeByUser
 }
 
-func (e *Engine) buildGroupSnapshotLocked(g config.NamedGroup) GroupSnapshot {
-	eff, ok := e.effectiveGroupLocked(g.ID)
+func (e *Engine) buildPoolSnapshotLocked(g config.NamedPool) PoolSnapshot {
+	eff, ok := e.effectivePoolLocked(g.ID)
 	if !ok {
 		eff = g
 	}
-	_, overridden := e.state.GroupCapacityOverrides[g.ID]
+	_, overridden := e.state.PoolCapacityOverrides[g.ID]
 
-	gs := GroupSnapshot{
+	gs := PoolSnapshot{
 		ID:                    eff.ID,
 		Name:                  eff.Name,
 		MaxConcurrentRequests: eff.MaxConcurrentRequests,
 		QueueTimeout:          eff.QueueTimeout,
 		TurnDuration:          eff.TurnDuration,
 		CapacityOverridden:    overridden,
-		CountedActiveInFlight: e.countedActiveInGroupLocked(eff.ID),
-		TotalActiveInFlight:   e.totalActiveInGroupLocked(eff.ID),
+		CountedActiveInFlight: e.countedActiveInPoolLocked(eff.ID),
+		TotalActiveInFlight:   e.totalActiveInPoolLocked(eff.ID),
 		QueuedRequests:        len(e.waiters[eff.ID]),
 	}
 
+	for _, req := range e.active {
+		if streamed := req.streamedTokens.Load(); req.poolID == g.ID &&
+			(streamed > 0 || req.firstTokenUnixNs.Load() > 0) {
+			gs.StreamingRequests++
+			gs.StreamedTokens += streamed
+		}
+	}
 	gs.AccessLevels = e.accessLevelStatusesLocked(g.ID)
 
 	return gs
 }
 
-func (e *Engine) populateGroupsLocked(snap *Snapshot) {
+func (e *Engine) populatePoolsLocked(snap *Snapshot) {
 	snap.Maintenance = e.state.Maintenance
 	snap.MaintenanceReason = e.state.MaintenanceReason
 
-	snap.Groups = make([]GroupSnapshot, 0, len(e.groups))
-	for _, g := range e.groups {
-		snap.Groups = append(snap.Groups, e.buildGroupSnapshotLocked(g))
+	snap.Pools = make([]PoolSnapshot, 0, len(e.pools))
+	for _, g := range e.pools {
+		snap.Pools = append(snap.Pools, e.buildPoolSnapshotLocked(g))
 	}
-
-	if len(snap.Groups) == 0 {
-		return
-	}
-
-	primary := snap.Groups[0]
-	snap.AccessLevels = primary.AccessLevels
-	snap.MaxConcurrentRequests = primary.MaxConcurrentRequests
-	snap.CountedActiveInFlight = primary.CountedActiveInFlight
 }
 
 func (e *Engine) populateUsersLocked(
@@ -2267,19 +2027,21 @@ func (e *Engine) populateUsersLocked(
 		})
 	}
 
-	snap.GroupUserAccess = make(map[string]map[string]AccessState, len(e.groups))
-	for _, g := range e.groups {
-		m := make(map[string]AccessState, len(e.cfg.Users))
-		for _, uid := range e.cfg.SortedUserIDs() {
-			m[uid] = e.userAccessStateInGroupLocked(g.ID, uid, now)
+	snap.PoolUserAccess = make(map[string]map[string]PoolUserAccess, len(e.pools))
+	for _, g := range e.pools {
+		m := make(map[string]PoolUserAccess, len(e.cfg.Users))
+		for uid := range e.cfg.Users {
+			m[uid] = PoolUserAccess{
+				State:       e.userAccessStateInPoolLocked(g.ID, uid, now),
+				AvailableAt: e.earliestAvailableInPoolLocked(g.ID, uid, now),
+			}
 		}
-		snap.GroupUserAccess[g.ID] = m
+		snap.PoolUserAccess[g.ID] = m
 	}
 
 	for _, uid := range e.cfg.SortedUserIDs() {
 		u := e.cfg.Users[uid]
 		p := e.state.UserPauses[uid]
-		state := e.userAccessStateLocked(uid, now)
 
 		models := make([]string, 0, len(activeByUser[uid]))
 		for m := range activeByUser[uid] {
@@ -2301,8 +2063,6 @@ func (e *Engine) populateUsersLocked(
 			ID:              uid,
 			Name:            u.Name,
 			Role:            u.Role,
-			AccessState:     state,
-			AvailableAt:     e.earliestAvailableLocked(uid, now),
 			PausePreset:     pausePreset,
 			PauseUntil:      pauseUntil,
 			PauseReason:     pauseReason,
@@ -2317,8 +2077,8 @@ func (e *Engine) populateUsersLocked(
 	}
 }
 
-func (e *Engine) userAccessStateInGroupLocked(groupID, uid string, now time.Time) AccessState {
-	if _, _, excluded := e.exclusiveOfOtherLocked(groupID, uid); excluded {
+func (e *Engine) userAccessStateInPoolLocked(poolID, uid string, now time.Time) AccessState {
+	if _, _, excluded := e.exclusiveOfOtherLocked(poolID, uid); excluded {
 		return AccessDeniedExclusive
 	}
 
@@ -2330,7 +2090,7 @@ func (e *Engine) userAccessStateInGroupLocked(groupID, uid string, now time.Time
 		return AccessDeniedBlockedIndef
 	}
 
-	switch e.userLevelLocked(groupID, uid) {
+	switch e.userLevelLocked(poolID, uid) {
 	case AccessLevelLow:
 		return AccessLow
 	case AccessLevelHigh:
@@ -2340,53 +2100,6 @@ func (e *Engine) userAccessStateInGroupLocked(groupID, uid string, now time.Time
 	case AccessLevelExclusive:
 		return AccessExclusive
 	case AccessLevelNormal:
-	}
-
-	return AccessAllowed
-}
-
-func (e *Engine) userAccessStateLocked(uid string, now time.Time) AccessState {
-	if !e.isMultiGroup() {
-		return e.userAccessStateInGroupLocked(e.soleGroupID(), uid, now)
-	}
-
-	eligible := e.eligibleGroupsForUserLocked(uid)
-	var firstDenied, bestState AccessState
-	var earliestFinite int64
-	hasFinite := false
-	hasDenied := false
-	best := AccessLevel("")
-	for _, g := range eligible {
-		st := e.userAccessStateInGroupLocked(g.ID, uid, now)
-		switch st {
-		case AccessAllowed, AccessLow, AccessHigh, AccessTop, AccessExclusive:
-			if l := e.userLevelLocked(g.ID, uid); l.rank() > best.rank() {
-				best, bestState = l, st
-			}
-		case AccessDeniedExclusive, AccessDeniedBlocked, AccessDeniedBlockedIndef:
-			avail := e.earliestAvailableInGroupLocked(g.ID, uid, now)
-			if !hasDenied || (avail > 0 && (!hasFinite || avail < earliestFinite)) {
-				firstDenied = st
-				hasDenied = true
-				if avail > 0 {
-					earliestFinite = avail
-					hasFinite = true
-				}
-			}
-		}
-	}
-
-	if best != "" {
-		return bestState
-	}
-	if blocked, until := e.isUserBlockedLocked(uid, now); blocked {
-		if until != nil {
-			return AccessDeniedBlocked
-		}
-		return AccessDeniedBlockedIndef
-	}
-	if hasDenied {
-		return firstDenied
 	}
 
 	return AccessAllowed
@@ -2410,7 +2123,7 @@ func buildModelInfo(mc config.ModelConfig) (ModelInfo, bool) {
 	return mi, true
 }
 
-// StatusForUser returns the caller's own effective availability and allowed models.
+// StatusForUser returns the allowed models of the caller, and the availability of each pool.
 func (e *Engine) StatusForUser(userID, clientID string) UserStatus {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -2419,10 +2132,6 @@ func (e *Engine) StatusForUser(userID, clientID string) UserStatus {
 	e.expireLocked(now)
 
 	u := e.cfg.Users[userID]
-	var snap Snapshot
-	e.populateGroupsLocked(&snap)
-	access := e.userAccessStateLocked(userID, now)
-	availUnix := e.earliestAvailableLocked(userID, now)
 
 	models := make([]string, 0, len(e.discoveredModels))
 	var modelInfo map[string]ModelInfo
@@ -2431,13 +2140,14 @@ func (e *Engine) StatusForUser(userID, clientID string) UserStatus {
 			continue
 		}
 
-		models = append(models, m)
+		name := e.modelNameLocked(m)
+		models = append(models, name)
 		if mi, ok := buildModelInfo(e.cfg.Models[m]); ok {
 			if modelInfo == nil {
 				modelInfo = make(map[string]ModelInfo)
 			}
 
-			modelInfo[m] = mi
+			modelInfo[name] = mi
 		}
 	}
 
@@ -2449,84 +2159,11 @@ func (e *Engine) StatusForUser(userID, clientID string) UserStatus {
 		ModelInfo: modelInfo,
 		Budgets:   e.userBudgetStatusesLocked(userID, now, true),
 	}
-	if maxConc := e.groupMaxConcurrentLocked(e.soleGroupID()); maxConc > 0 {
-		active := e.countedActiveInGroupLocked(e.soleGroupID())
-		out.MaxConcurrentRequests = maxConc
-		out.ActiveRequests = &active
-	}
-
-	if e.isMultiGroup() {
-		eligible := e.eligibleGroupsForUserLocked(userID)
-		out.Groups = make([]UserGroupStatus, 0, len(eligible))
-		for _, g := range eligible {
-			out.Groups = append(out.Groups, e.buildUserGroupStatusLocked(g, userID, now))
-		}
-	}
-
-	if e.state.Maintenance {
-		out.Status = "maintenance"
-		out.Available = false
-		out.Reason = e.state.MaintenanceReason
-		out.Indefinite = true
-
-		return out
-	}
-
-	primarySnap := e.resolvePrimaryStatusSnapshotLocked(snap, userID, access, now)
-	isAdmin := e.cfg.Users[userID].Role == config.RoleAdmin
-	applyStatusAccess(&out, primarySnap, access, e.state.UserPauses[userID], isAdmin)
-
-	if out.Available {
-		if blocked, bs, bAvail := e.checkBudgetsLocked(userID, now); blocked {
-			out.Status = "budget_exhausted"
-			out.Available = false
-			out.Reason = bs.Label + " exhausted"
-			if bAvail > 0 {
-				ts := time.Unix(bAvail, 0).UTC().Format(time.RFC3339)
-				out.AvailableAt = &ts
-			}
-
-			return out
-		}
-	}
-
-	if !out.Available {
-		if availUnix > 0 {
-			if blocked, _, bAvail := e.checkBudgetsLocked(userID, now); blocked && bAvail > availUnix {
-				availUnix = bAvail
-			}
-		}
-		switch {
-		case availUnix < 0:
-			out.Indefinite = true
-		case availUnix > 0:
-			ts := time.Unix(availUnix, 0).UTC().Format(time.RFC3339)
-			out.AvailableAt = &ts
-		}
+	for _, g := range e.poolsForUserLocked(userID) {
+		out.Pools = append(out.Pools, e.buildUserPoolStatusLocked(g, userID, now))
 	}
 
 	return out
-}
-
-func (e *Engine) resolvePrimaryStatusSnapshotLocked(
-	snap Snapshot,
-	userID string,
-	access AccessState,
-	now time.Time,
-) Snapshot {
-	if !e.isMultiGroup() {
-		return snap
-	}
-	for i := range snap.Groups {
-		g := &snap.Groups[i]
-		if e.userAccessStateInGroupLocked(g.ID, userID, now) == access {
-			snap.AccessLevels = g.AccessLevels
-
-			return snap
-		}
-	}
-
-	return snap
 }
 
 func resolveAccessFields(
@@ -2563,15 +2200,9 @@ func resolveAccessFields(
 	}
 }
 
-func applyStatusAccess(out *UserStatus, snap Snapshot, access AccessState, pause *UserPause, isAdmin bool) {
-	out.Status, out.Available, out.Holder, out.Reason = resolveAccessFields(
-		access, snap.AccessLevels, pause, isAdmin,
-	)
-}
-
-func (e *Engine) buildUserGroupStatusLocked(g config.NamedGroup, userID string, now time.Time) UserGroupStatus {
-	gs := e.buildGroupSnapshotLocked(g)
-	ugs := UserGroupStatus{
+func (e *Engine) buildUserPoolStatusLocked(g config.NamedPool, userID string, now time.Time) UserPoolStatus {
+	gs := e.buildPoolSnapshotLocked(g)
+	ugs := UserPoolStatus{
 		ID:   gs.ID,
 		Name: gs.Name,
 	}
@@ -2588,10 +2219,10 @@ func (e *Engine) buildUserGroupStatusLocked(g config.NamedGroup, userID string, 
 		return ugs
 	}
 
-	gAccess := e.userAccessStateInGroupLocked(g.ID, userID, now)
-	gAvailUnix := e.earliestAvailableInGroupLocked(g.ID, userID, now)
+	gAccess := e.userAccessStateInPoolLocked(g.ID, userID, now)
+	gAvailUnix := e.earliestAvailableInPoolLocked(g.ID, userID, now)
 	isAdmin := e.cfg.Users[userID].Role == config.RoleAdmin
-	applyUserGroupAccess(&ugs, gs, gAccess, e.state.UserPauses[userID], isAdmin)
+	applyUserPoolAccess(&ugs, gs, gAccess, e.state.UserPauses[userID], isAdmin)
 	if ugs.Available {
 		if blocked, bs, bAvail := e.checkBudgetsLocked(userID, now); blocked {
 			ugs.Status = "budget_exhausted"
@@ -2622,7 +2253,7 @@ func (e *Engine) buildUserGroupStatusLocked(g config.NamedGroup, userID string, 
 	return ugs
 }
 
-func applyUserGroupAccess(ugs *UserGroupStatus, gs GroupSnapshot, access AccessState, pause *UserPause, isAdmin bool) {
+func applyUserPoolAccess(ugs *UserPoolStatus, gs PoolSnapshot, access AccessState, pause *UserPause, isAdmin bool) {
 	ugs.Status, ugs.Available, ugs.Holder, ugs.Reason = resolveAccessFields(
 		access, gs.AccessLevels, pause, isAdmin,
 	)

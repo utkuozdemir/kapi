@@ -8,7 +8,7 @@ import {
   isRaised,
   type AccessLevel,
 } from '../accessLevels'
-import { apiRequest, type GroupStatus, type Status, type User } from '../api'
+import { apiRequest, type PoolStatus, type Status, type User } from '../api'
 import { formatClockWithRemaining } from '../format'
 import { InfoTip } from './InfoTip'
 import { Popover } from './Popover'
@@ -26,16 +26,16 @@ const DURATIONS = ['30m', '1h', '2h', '4h', '8h']
 const KEEP_END = 'keep'
 const INDEFINITE = 'indefinite'
 
-// One button per group in which the user has another level than normal, or a single one for a user with normal access.
+// One button per pool in which the user has another level than normal, or a single one for a user with normal access.
 export function AccessLevelControl(props: AccessLevelControlProps) {
-  const groups = props.status.groups ?? []
-  const changed = groups.filter((g) => accessLevelOf(g, props.user.id))
-  const shown = changed.length > 0 ? changed : groups.slice(0, 1)
+  const pools = props.status.pools
+  const changed = pools.filter((g) => accessLevelOf(g, props.user.id))
+  const shown = changed.length > 0 ? changed : pools.slice(0, 1)
 
   return (
     <div class="access-level-cell">
       {shown.map((g, i) => (
-        <AccessLevelButton key={i} {...props} group={g} />
+        <AccessLevelButton key={i} {...props} pool={g} />
       ))}
     </div>
   )
@@ -44,24 +44,24 @@ export function AccessLevelControl(props: AccessLevelControlProps) {
 function AccessLevelButton({
   user,
   status,
-  group: shownGroup,
+  pool: shownPool,
   nowMs,
   onRefresh,
   onNotify,
-}: AccessLevelControlProps & { group: GroupStatus }) {
-  const groups = status.groups ?? []
-  const isMultiGroup = groups.length > 1
-  const shown = accessLevelOf(shownGroup, user.id)
+}: AccessLevelControlProps & { pool: PoolStatus }) {
+  const pools = status.pools
+  const isMultiPool = pools.length > 1
+  const shown = accessLevelOf(shownPool, user.id)
   const shownLevel = shown?.level ?? 'normal'
 
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [level, setLevel] = useState<AccessLevel>(shownLevel)
   const [chosenDuration, setDuration] = useState(DEFAULT_DURATION)
-  const [groupId, setGroupId] = useState(shownGroup.id)
+  const [poolId, setPoolId] = useState(shownPool.id)
 
-  const group = groups.find((g) => g.id === groupId) ?? shownGroup
-  const current = accessLevelOf(group, user.id)
+  const pool = pools.find((g) => g.id === poolId) ?? shownPool
+  const current = accessLevelOf(pool, user.id)
   const currentLevel = current?.level ?? 'normal'
   const until = current?.until
   const raised = isRaised(level)
@@ -69,11 +69,11 @@ function AccessLevelButton({
   const duration = chosenDuration === INDEFINITE && !canBeIndefinite ? DEFAULT_DURATION : chosenDuration
   const unchanged =
     level === currentLevel && (!raised || duration === KEEP_END || (duration === INDEFINITE && !until))
-  const otherExclusive = group.access_levels?.find((l) => l.level === 'exclusive' && l.user !== user.id)
+  const otherExclusive = pool.access_levels?.find((l) => l.level === 'exclusive' && l.user !== user.id)
 
-  const startFrom = (g: GroupStatus) => {
+  const startFrom = (g: PoolStatus) => {
     const now = accessLevelOf(g, user.id)
-    setGroupId(g.id)
+    setPoolId(g.id)
     setLevel(now?.level ?? 'normal')
     setDuration(now?.until ? KEEP_END : now && isRaised(now.level) ? INDEFINITE : DEFAULT_DURATION)
   }
@@ -83,7 +83,7 @@ function AccessLevelButton({
     if (unchanged) {
       return
     }
-    const body: { level: AccessLevel; group: string; duration?: string; indefinite?: boolean } = { level, group: group.id }
+    const body: { level: AccessLevel; pool: string; duration?: string; indefinite?: boolean } = { level, pool: pool.id }
     if (raised && duration === INDEFINITE) {
       body.indefinite = true
     } else if (raised) {
@@ -96,7 +96,7 @@ function AccessLevelButton({
     try {
       await apiRequest('PUT', `/users/${encodeURIComponent(user.id)}/access-level`, body)
       setOpen(false)
-      onNotify('ok', `${user.name} has ${level} access${isMultiGroup ? ` to ${group.name}` : ''}`)
+      onNotify('ok', `${user.name} has ${level} access${isMultiPool ? ` to ${pool.name}` : ''}`)
       await onRefresh()
     } catch (err: unknown) {
       onNotify('err', err instanceof Error ? err.message : String(err))
@@ -105,7 +105,7 @@ function AccessLevelButton({
     }
   }
 
-  const buttonName = `Access level of ${user.name}${isMultiGroup ? ` in ${shownGroup.name}` : ''}: ${accessLevelLabel(shownLevel)}`
+  const buttonName = `Access level of ${user.name}${isMultiPool ? ` in ${shownPool.name}` : ''}: ${accessLevelLabel(shownLevel)}`
 
   return (
     <Popover
@@ -124,16 +124,16 @@ function AccessLevelButton({
             aria-haspopup="dialog"
             aria-expanded={open}
             onClick={() => {
-              startFrom(shownGroup)
+              startFrom(shownPool)
               setOpen((v) => !v)
             }}
           >
             {accessLevelLabel(shownLevel)}
             <span class="capacity-chevron" aria-hidden="true">⌄</span>
           </button>
-          {shown && (isMultiGroup || shown.until) && (
+          {shown && (isMultiPool || shown.until) && (
             <div class="cell-sub num">
-              {[isMultiGroup && shownGroup.name, shown.until && `until ${formatClockWithRemaining(shown.until, nowMs)}`]
+              {[isMultiPool && shownPool.name, shown.until && `until ${formatClockWithRemaining(shown.until, nowMs)}`]
                 .filter(Boolean)
                 .join(', ')}
             </div>
@@ -146,22 +146,22 @@ function AccessLevelButton({
           <div class="popover-title" style={{ marginBottom: 0 }}>Access level of {user.name}</div>
           <InfoTip
             label="About access levels"
-            text={`Any number of users can have the same level, but only one can have exclusive. A request which has waited for half of the longest wait${group.queue_timeout ? ` (${group.queue_timeout})` : ''} goes next, at any level.`}
+            text={`Any number of users can have the same level, but only one can have exclusive. A request which has waited for half of the longest wait${pool.queue_timeout ? ` (${pool.queue_timeout})` : ''} goes next, at any level.`}
           />
         </div>
-        {isMultiGroup && (
+        {isMultiPool && (
           <div class="popover-field">
-            <label htmlFor={`access-group-${user.id}`}>Group</label>
+            <label htmlFor={`access-pool-${user.id}`}>Pool</label>
             <select
-              id={`access-group-${user.id}`}
+              id={`access-pool-${user.id}`}
               class="select"
-              value={group.id}
+              value={pool.id}
               onChange={(e) => {
                 const id = (e.currentTarget as HTMLSelectElement).value
-                startFrom(groups.find((g) => g.id === id) ?? shownGroup)
+                startFrom(pools.find((g) => g.id === id) ?? shownPool)
               }}
             >
-              {groups.map((g) => (
+              {pools.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
                 </option>

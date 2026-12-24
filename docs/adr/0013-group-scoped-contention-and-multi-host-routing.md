@@ -50,3 +50,7 @@ Dispatch still picks the user with the fewest active requests first. On a tie it
 ## Addendum (2026-12-22, ADR 0016)
 
 [ADR 0016](0016-fair-turns-instead-of-auto-reserve.md) replaces **Auto-Reserve** and extends the queue. The queue takes memory into account, no longer needs a concurrency cap, and is on by default with a `queue_timeout` of `4m`. Active **Users** share the cap equally. `groups.<id>.auto_reserve` is removed, `groups.<id>.memory` and `groups.<id>.turn_duration` are new. `AbortRequestsInGroup` no longer cancels waiting requests, and **Users** can cancel their own waiting requests in the **Member Portal**. The `kapi_group_reservation_*` gauges and the top-level `kapi_reservation_*` gauges are replaced by `kapi_group_access_level` and `kapi_group_access_level_end_timestamp_seconds`.
+
+## Addendum (2026-12-24, ADR 0018)
+
+[ADR 0018](0018-pools-upstreams-models-and-names.md) replaces the **Group** with the **Pool** and removes the choice between several **Upstreams** for one **Model** (decision 3). Every **Upstream** has its own **Pool** unless `pool` is set, and there is no implicit `default` **Group** any more. The `kapi_group_*` metrics are now `kapi_pool_*`, and the metrics of only the first **Group** are removed.

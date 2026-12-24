@@ -165,8 +165,8 @@ func (s *Server) apiHandler() (http.Handler, error) {
 }
 
 // rejectUnknownQuery fails a request with a query parameter its operation does not declare. The validator
-// ignores those, and a typo such as DELETE /requests?groups=host_a would otherwise drop the filter and cancel the
-// requests of every group.
+// ignores those, and a typo such as DELETE /requests?pools=host_a would otherwise drop the filter and cancel the
+// requests of every pool.
 func rejectUnknownQuery(doc *openapi3.T) api.StrictMiddlewareFunc {
 	declared := declaredQueryParams(doc)
 
@@ -204,15 +204,13 @@ func (s *Server) writeAPIErrorFor(w http.ResponseWriter, r *http.Request, err er
 	switch {
 	case errors.As(err, &ae):
 		writeAPIError(w, ae.status, ae.code, ae.msg)
-	case errors.Is(err, policy.ErrGroupRequired):
-		writeAPIError(w, http.StatusBadRequest, "group_required", err.Error())
 	case errors.Is(err, policy.ErrInvalidDisplayName),
 		errors.Is(err, policy.ErrInvalidCapacity),
 		errors.Is(err, policy.ErrInvalidAccessLevel):
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, policy.ErrUnknownUser),
 		errors.Is(err, policy.ErrUnknownBudget),
-		errors.Is(err, policy.ErrGroupNotFound),
+		errors.Is(err, policy.ErrPoolNotFound),
 		errors.Is(err, policy.ErrUnknownModel),
 		errors.Is(err, policy.ErrUnknownClient),
 		errors.Is(err, policy.ErrUnknownAPIKey):
@@ -332,9 +330,7 @@ func (c controlAPI) GetOpenAPISpec(
 	}, nil
 }
 
-func (c controlAPI) GetStatus(ctx context.Context, _ api.GetStatusRequestObject) (api.GetStatusResponseObject, error) {
-	c.s.maybeLazyRefresh(ctx)
-
+func (c controlAPI) GetStatus(_ context.Context, _ api.GetStatusRequestObject) (api.GetStatusResponseObject, error) {
 	return api.GetStatus200JSONResponse(c.s.buildStatus()), nil
 }
 
@@ -503,7 +499,7 @@ func (c controlAPI) SetAccessLevel(
 	}
 
 	if err := c.s.engine.SetAccessLevel(
-		deref(req.Body.Group), req.User, policy.AccessLevel(req.Body.Level), dur,
+		req.Body.Pool, req.User, policy.AccessLevel(req.Body.Level), dur,
 	); err != nil {
 		return nil, err
 	}
@@ -616,8 +612,7 @@ func (c controlAPI) GetUserPortalPreview(
 
 	clientID := ""
 	for _, cl := range user.Clients {
-		if cl.ID == user.ID+"_trusted" || // the client of an auto-provisioned user
-			(c.s.meta.Config != nil && c.s.meta.Config.Clients[cl.ID].Identity != "") {
+		if cl.ID == config.TrustedClientID(user.ID) {
 			clientID = cl.ID
 			break
 		}
@@ -696,32 +691,9 @@ func (c controlAPI) PruneModel(
 	return api.PruneModel204Response{}, nil
 }
 
-func (c controlAPI) RefreshModels(
-	ctx context.Context, _ api.RefreshModelsRequestObject,
-) (api.RefreshModelsResponseObject, error) {
-	if c.s.refresher == nil {
-		return nil, &apiError{status: http.StatusBadGateway, code: "upstream_error", msg: "model refresh unavailable"}
-	}
-
-	ids, err := c.s.refresher.RefreshModels(ctx)
-	if err != nil {
-		return nil, &apiError{
-			status: http.StatusBadGateway,
-			code:   "upstream_error",
-			msg:    "failed to refresh models: " + err.Error(),
-		}
-	}
-
-	if ids == nil {
-		ids = []string{}
-	}
-
-	return api.RefreshModels200JSONResponse{Models: ids}, nil
-}
-
-func (c controlAPI) SetGroupCapacity(
-	_ context.Context, req api.SetGroupCapacityRequestObject,
-) (api.SetGroupCapacityResponseObject, error) {
+func (c controlAPI) SetPoolCapacity(
+	_ context.Context, req api.SetPoolCapacityRequestObject,
+) (api.SetPoolCapacityResponseObject, error) {
 	var timeout *time.Duration
 	if req.Body.QueueTimeout != nil {
 		d, err := time.ParseDuration(strings.TrimSpace(*req.Body.QueueTimeout))
@@ -735,36 +707,36 @@ func (c controlAPI) SetGroupCapacity(
 		timeout = &d
 	}
 
-	if err := c.s.engine.SetGroupCapacity(
-		req.Group,
+	if err := c.s.engine.SetPoolCapacity(
+		req.Pool,
 		req.Body.MaxConcurrentRequests,
 		timeout,
 	); err != nil {
 		return nil, err
 	}
 
-	return api.SetGroupCapacity204Response{}, nil
+	return api.SetPoolCapacity204Response{}, nil
 }
 
-func (c controlAPI) ResetGroupCapacity(
-	_ context.Context, req api.ResetGroupCapacityRequestObject,
-) (api.ResetGroupCapacityResponseObject, error) {
-	if err := c.s.engine.ResetGroupCapacity(req.Group); err != nil {
+func (c controlAPI) ResetPoolCapacity(
+	_ context.Context, req api.ResetPoolCapacityRequestObject,
+) (api.ResetPoolCapacityResponseObject, error) {
+	if err := c.s.engine.ResetPoolCapacity(req.Pool); err != nil {
 		return nil, err
 	}
 
-	return api.ResetGroupCapacity204Response{}, nil
+	return api.ResetPoolCapacity204Response{}, nil
 }
 
 func (c controlAPI) AbortRequests(
 	_ context.Context, req api.AbortRequestsRequestObject,
 ) (api.AbortRequestsResponseObject, error) {
-	groupID := deref(req.Params.Group)
-	if err := c.s.engine.ValidateGroup(groupID); err != nil {
+	poolID := deref(req.Params.Pool)
+	if err := c.s.engine.ValidatePool(poolID); err != nil {
 		return nil, err
 	}
 
-	return api.AbortRequests200JSONResponse{Aborted: c.s.engine.AbortRequestsInGroup(groupID)}, nil
+	return api.AbortRequests200JSONResponse{Aborted: c.s.engine.AbortRequestsInPool(poolID)}, nil
 }
 
 func (c controlAPI) CancelRequest(
@@ -777,17 +749,6 @@ func (c controlAPI) CancelRequest(
 	return api.CancelRequest204Response{}, nil
 }
 
-func defaultUpstreamID(upstreamURL string, upstreams []policy.NamedUpstreamHealth) string {
-	if upstreamURL != "" {
-		return "default"
-	}
-	if len(upstreams) > 0 {
-		return upstreams[0].ID
-	}
-
-	return ""
-}
-
 func (s *Server) buildStatus() api.Status {
 	snap := s.engine.Snapshot()
 
@@ -796,7 +757,6 @@ func (s *Server) buildStatus() api.Status {
 		ver = "dev"
 	}
 
-	topID := defaultUpstreamID(s.meta.UpstreamURL, snap.Upstreams)
 	st := api.Status{
 		Version: ver,
 		Now:     snap.Now,
@@ -804,22 +764,8 @@ func (s *Server) buildStatus() api.Status {
 			Enabled: snap.Maintenance,
 			Reason:  optional(snap.MaintenanceReason),
 		},
-		Upstream: api.Upstream{
-			Id:         optional(topID),
-			Name:       optional(s.meta.UpstreamName),
-			Type:       optional(s.meta.UpstreamType),
-			Url:        optional(config.RedactURL(s.meta.UpstreamURL)),
-			Healthy:    snap.Upstream.Healthy,
-			CheckedAt:  optional(snap.Upstream.LastCheck),
-			Error:      optional(snap.Upstream.LastError),
-			ModelCount: modelCount(snap.Upstream),
-			Runtime:    apiUpstreamRuntime(snap.UpstreamRuntime, topID),
-		},
-		Concurrency: api.Concurrency{
-			InFlight: snap.TotalActiveInFlight,
-			Counted:  snap.CountedActiveInFlight,
-			Max:      snap.MaxConcurrentRequests,
-		},
+		Upstreams:       make([]api.Upstream, 0, len(snap.Upstreams)),
+		Pools:           make([]api.PoolStatus, 0, len(snap.Pools)),
 		Users:           make([]api.User, 0, len(snap.Users)),
 		Models:          make([]api.Model, 0, len(snap.DiscoveredModels)),
 		UserModelAccess: make([]api.UserModelAccessRule, 0, len(snap.UserModelAccess)),
@@ -843,55 +789,30 @@ func (s *Server) buildStatus() api.Status {
 	}
 
 	for _, u := range snap.Users {
-		st.Users = append(st.Users, apiUser(u))
+		st.Users = append(st.Users, apiUser(snap, u))
 	}
 
-	upstreamGroupMap := make(map[string]string)
-	if s.meta.Config != nil {
-		for _, nu := range s.meta.Config.ResolvedUpstreams() {
-			upstreamGroupMap[nu.ID] = nu.Config.Group
-		}
+	for _, u := range snap.Upstreams {
+		st.Upstreams = append(st.Upstreams, api.Upstream{
+			Id:         u.ID,
+			Name:       u.Name,
+			Type:       u.Type,
+			Pool:       u.Pool,
+			Url:        config.RedactURL(u.URL),
+			Healthy:    u.Healthy,
+			CheckedAt:  optional(u.LastCheck),
+			Error:      optional(u.LastError),
+			ModelCount: modelCount(u.UpstreamHealth),
+			Runtime:    apiUpstreamRuntime(snap.UpstreamRuntime, u.ID),
+		})
 	}
-
-	if len(snap.Upstreams) > 0 {
-		ups := make([]api.Upstream, 0, len(snap.Upstreams))
-		for _, u := range snap.Upstreams {
-			ups = append(ups, api.Upstream{
-				Id:         optional(u.ID),
-				Name:       optional(u.Name),
-				Type:       optional(u.Type),
-				Group:      optional(upstreamGroupMap[u.ID]),
-				Url:        optional(config.RedactURL(u.URL)),
-				Healthy:    u.Healthy,
-				CheckedAt:  optional(u.LastCheck),
-				Error:      optional(u.LastError),
-				ModelCount: modelCount(u.UpstreamHealth),
-				Runtime:    apiUpstreamRuntime(snap.UpstreamRuntime, u.ID),
-			})
-		}
-		st.Upstreams = &ups
-	}
-
-	if len(snap.Groups) > 0 {
-		groups := make([]api.GroupStatus, 0, len(snap.Groups))
-		for _, g := range snap.Groups {
-			groups = append(groups, apiGroupStatus(g))
-		}
-		st.Groups = &groups
+	for _, p := range snap.Pools {
+		st.Pools = append(st.Pools, apiPoolStatus(p))
 	}
 
 	ranks, scoredTotal := computeOverallRanks(snap.DiscoveredModels, s.meta.Models)
 	for _, m := range snap.DiscoveredModels {
 		st.Models = append(st.Models, s.buildAdminModel(snap, m, ranks, scoredTotal))
-	}
-
-	if snap.LiveStreamingRequests > 0 {
-		v := snap.LiveStreamingRequests
-		st.Concurrency.Streaming = &v
-	}
-	if snap.LiveStreamedTokens > 0 {
-		v := snap.LiveStreamedTokens
-		st.Concurrency.StreamedTokens = &v
 	}
 
 	st.Requests = buildAdminActiveRequests(snap.ActiveRequestList)
@@ -911,16 +832,12 @@ func (s *Server) buildAdminModel(snap policy.Snapshot, m string, ranks map[strin
 	} else if dk := snap.ModelKinds[m]; dk != "" {
 		kind = api.ModelKind(dk)
 	}
-	var modelUpstreams *[]string
-	if cands := snap.ModelUpstreamLists[m]; len(cands) > 1 {
-		cp := slices.Clone(cands)
-		modelUpstreams = &cp
-	}
+	upstreamID, _ := config.SplitModelID(m)
 	am := api.Model{
 		Id:                    m,
 		Kind:                  &kind,
-		Upstream:              optional(snap.ModelUpstreams[m]),
-		Upstreams:             modelUpstreams,
+		ShortName:             optional(snap.ModelShortNames[m]),
+		Upstream:              upstreamID,
 		MemberEnabled:         snap.ModelMemberEnabled[m],
 		MemberAccessChangedAt: optional(snap.ModelMemberChangedAt[m]),
 		LastUsed:              optional(snap.ModelLastUsed[m]),
@@ -962,14 +879,15 @@ func (s *Server) buildAdminModel(snap policy.Snapshot, m string, ranks map[strin
 func buildAdminActiveRequests(list []policy.ActiveRequestSnapshot) []api.ActiveRequest {
 	out := make([]api.ActiveRequest, 0, len(list))
 	for _, r := range list {
+		upstreamID, _ := config.SplitModelID(r.Model)
 		ar := api.ActiveRequest{
 			Id:           int64(r.ID), //nolint:gosec // request IDs are a counter that never reaches 2^63
 			User:         r.UserID,
 			UserName:     r.UserName,
 			Client:       r.ClientID,
 			Model:        r.Model,
-			Group:        optional(r.Group),
-			Upstream:     optional(r.Upstream),
+			Pool:         r.Pool,
+			Upstream:     upstreamID,
 			StartedAt:    r.StartedAt,
 			FirstTokenAt: optional(r.FirstTokenAt),
 		}
@@ -986,14 +904,15 @@ func buildAdminActiveRequests(list []policy.ActiveRequestSnapshot) []api.ActiveR
 func buildAdminQueuedRequests(list []policy.QueuedRequestSnapshot) []api.QueuedRequest {
 	out := make([]api.QueuedRequest, 0, len(list))
 	for _, q := range list {
+		upstreamID, _ := config.SplitModelID(q.Model)
 		out = append(out, api.QueuedRequest{
 			Id:        int64(q.ID), //nolint:gosec // request IDs are a counter that never reaches 2^63
 			User:      q.UserID,
 			UserName:  q.UserName,
 			Client:    q.ClientID,
 			Model:     q.Model,
-			Group:     q.Group,
-			Upstream:  optional(q.Upstream),
+			Pool:      q.Pool,
+			Upstream:  upstreamID,
 			QueuedAt:  q.QueuedAt,
 			TimeoutAt: q.TimeoutAt,
 			Reason:    api.WaitReason(q.Reason),
@@ -1043,8 +962,8 @@ func apiUpstreamRuntime(m map[string]policy.UpstreamRuntime, upstreamID string) 
 	}
 }
 
-func apiGroupStatus(g policy.GroupSnapshot) api.GroupStatus {
-	gs := api.GroupStatus{
+func apiPoolStatus(g policy.PoolSnapshot) api.PoolStatus {
+	gs := api.PoolStatus{
 		Id:           g.ID,
 		Name:         g.Name,
 		TurnDuration: formatCooldown(g.TurnDuration),
@@ -1052,6 +971,9 @@ func apiGroupStatus(g policy.GroupSnapshot) api.GroupStatus {
 			InFlight: g.TotalActiveInFlight,
 			Counted:  g.CountedActiveInFlight,
 			Max:      g.MaxConcurrentRequests,
+
+			Streaming:      optional(g.StreamingRequests),
+			StreamedTokens: optional(g.StreamedTokens),
 		},
 	}
 	if g.QueueTimeout > 0 {
@@ -1103,12 +1025,12 @@ func modelCount(up policy.UpstreamHealth) *int {
 	return &up.ModelCount
 }
 
-func apiUser(u policy.UserSnapshot) api.User {
+func apiUser(snap policy.Snapshot, u policy.UserSnapshot) api.User {
 	out := api.User{
 		Id:              u.ID,
 		Name:            u.Name,
 		Role:            api.UserRole(u.Role),
-		Access:          apiAccess(u.AccessState),
+		Pools:           make([]api.UserPoolAccess, 0, len(snap.Pools)),
 		Clients:         make([]api.Client, 0, len(u.Clients)),
 		LastActive:      optional(u.LastActive),
 		SessionRequests: u.SessionRequests,
@@ -1120,12 +1042,15 @@ func apiUser(u policy.UserSnapshot) api.User {
 		out.Provisioned = &prov
 	}
 
-	if u.AvailableAt < 0 {
-		indef := true
-		out.Indefinite = &indef
-	} else if u.AvailableAt > 0 {
-		at := time.Unix(u.AvailableAt, 0).UTC()
-		out.AvailableAt = &at
+	for _, p := range snap.Pools {
+		access := snap.PoolUserAccess[p.ID][u.ID]
+		pa := api.UserPoolAccess{Pool: p.ID, Access: apiAccess(access.State)}
+		if access.AvailableAt < 0 {
+			pa.Indefinite = new(true)
+		} else if access.AvailableAt > 0 {
+			pa.AvailableAt = new(time.Unix(access.AvailableAt, 0).UTC())
+		}
+		out.Pools = append(out.Pools, pa)
 	}
 
 	if u.PausePreset != "" {
@@ -1208,24 +1133,24 @@ func mapUserBudgets[T any](
 	return &out
 }
 
-func apiAccess(state policy.AccessState) api.UserAccess {
+func apiAccess(state policy.AccessState) api.UserPoolAccessAccess {
 	switch state {
 	case policy.AccessLow:
-		return api.UserAccessLow
+		return api.UserPoolAccessAccessLow
 	case policy.AccessHigh:
-		return api.UserAccessHigh
+		return api.UserPoolAccessAccessHigh
 	case policy.AccessTop:
-		return api.UserAccessTop
+		return api.UserPoolAccessAccessTop
 	case policy.AccessExclusive:
-		return api.UserAccessExclusive
+		return api.UserPoolAccessAccessExclusive
 	case policy.AccessDeniedExclusive:
-		return api.UserAccessWaiting
+		return api.UserPoolAccessAccessWaiting
 	case policy.AccessDeniedBlocked, policy.AccessDeniedBlockedIndef:
-		return api.UserAccessPaused
+		return api.UserPoolAccessAccessPaused
 	case policy.AccessAllowed:
 	}
 
-	return api.UserAccessAllowed
+	return api.UserPoolAccessAccessAllowed
 }
 
 func apiActivityEvent(ev activity.Record) api.ActivityEvent {
@@ -1290,11 +1215,8 @@ func apiActivityEvent(ev activity.Record) api.ActivityEvent {
 func (s *Server) buildConfigSummary() api.ConfigSummary {
 	if s.meta.Config == nil {
 		return api.ConfigSummary{
-			Upstream: api.ConfigUpstream{
-				Name: optional(s.meta.UpstreamName),
-				Type: optional(s.meta.UpstreamType),
-				Url:  config.RedactURL(s.meta.UpstreamURL),
-			},
+			Upstreams: []api.ConfigUpstream{},
+			Pools:     []api.ConfigPool{},
 			Ui: api.ConfigUI{
 				DashboardUrl:     optional(config.RedactURLKeepQuery(s.meta.DashboardURL)),
 				ProxyUrl:         optional(config.RedactURLKeepQuery(s.meta.ProxyURL)),
@@ -1308,24 +1230,12 @@ func (s *Server) buildConfigSummary() api.ConfigSummary {
 	return BuildConfigSummary(s.meta.Config)
 }
 
-func primaryGroup(raw string) string {
-	g := strings.ToLower(strings.TrimSpace(raw))
-	if g == "" {
-		return "default"
+func optionalList(list []string) *[]string {
+	if len(list) == 0 {
+		return nil
 	}
 
-	return g
-}
-
-func primaryGroupCap(primaryID, rawGroup string, fallback int, groupCaps map[string]int) int {
-	if primaryID == "" {
-		return fallback
-	}
-	if capVal, ok := groupCaps[primaryGroup(rawGroup)]; ok {
-		return capVal
-	}
-
-	return fallback
+	return &list
 }
 
 func toAPIModelKinds(raw []string) *[]api.ModelKind {
@@ -1344,9 +1254,10 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 	users := make([]api.ConfigUser, 0, len(cfg.Users))
 	for id, u := range cfg.Users {
 		users = append(users, api.ConfigUser{
-			Id:   id,
-			Name: u.Name,
-			Role: api.ConfigUserRole(u.Role),
+			Id:       id,
+			Name:     u.Name,
+			Role:     api.ConfigUserRole(u.Role),
+			Identity: optional(u.Identity),
 		})
 	}
 	slices.SortFunc(users, func(a, b api.ConfigUser) int {
@@ -1358,8 +1269,6 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 		clients = append(clients, api.ConfigClient{
 			Id:         id,
 			User:       cl.User,
-			HasKey:     strings.TrimSpace(cl.Key) != "",
-			Identity:   optional(cl.Identity),
 			ModelKinds: toAPIModelKinds(cl.ModelKinds),
 		})
 	}
@@ -1367,73 +1276,37 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 		return strings.Compare(a.Id, b.Id)
 	})
 
-	var prefixes *[]string
-	if len(cfg.Upstream.StripModelPrefixes) > 0 {
-		p := slices.Clone(cfg.Upstream.StripModelPrefixes)
-		prefixes = &p
-	}
-
-	var retryStatuses *[]int
-	if len(cfg.Upstream.RetryOnStatus) > 0 {
-		rs := slices.Clone(cfg.Upstream.RetryOnStatus)
-		retryStatuses = &rs
-	}
-
-	resolvedGroups := cfg.ResolvedGroups()
-	groupCaps := make(map[string]int, len(resolvedGroups))
-	var apiGroups *[]api.ConfigGroup
-	if len(resolvedGroups) > 0 {
-		gs := make([]api.ConfigGroup, 0, len(resolvedGroups))
-		for _, g := range resolvedGroups {
-			groupCaps[g.ID] = g.MaxConcurrentRequests
-			cg := api.ConfigGroup{
-				Id:                    g.ID,
-				Name:                  g.Name,
-				TurnDuration:          formatCooldown(g.TurnDuration),
-				MemoryBytes:           optional(int64(g.Memory)),
-				MaxConcurrentRequests: g.MaxConcurrentRequests,
-				Upstreams:             slices.Clone(g.Upstreams),
-			}
-			if g.QueueTimeout > 0 {
-				cg.QueueTimeout = optional(formatCooldown(g.QueueTimeout))
-			}
-			gs = append(gs, cg)
+	pools := make([]api.ConfigPool, 0, len(cfg.Pools))
+	for _, p := range cfg.ResolvedPools() {
+		cp := api.ConfigPool{
+			Id:                    p.ID,
+			Name:                  p.Name,
+			TurnDuration:          formatCooldown(p.TurnDuration),
+			MemoryBytes:           optional(int64(p.Memory)),
+			MaxConcurrentRequests: p.MaxConcurrentRequests,
+			Upstreams:             p.Upstreams,
 		}
-		apiGroups = &gs
+		if p.QueueTimeout > 0 {
+			cp.QueueTimeout = optional(formatCooldown(p.QueueTimeout))
+		}
+		pools = append(pools, cp)
 	}
 
-	var apiUpstreams *[]api.ConfigUpstream
-	if resolved := cfg.ResolvedUpstreams(); len(resolved) > 0 {
-		ups := make([]api.ConfigUpstream, 0, len(resolved))
-		for _, nu := range resolved {
-			var nuPrefixes *[]string
-			if len(nu.Config.StripModelPrefixes) > 0 {
-				p := slices.Clone(nu.Config.StripModelPrefixes)
-				nuPrefixes = &p
-			}
-			var nuRetry *[]int
-			if len(nu.Config.RetryOnStatus) > 0 {
-				rs := slices.Clone(nu.Config.RetryOnStatus)
-				nuRetry = &rs
-			}
-			ups = append(ups, api.ConfigUpstream{
-				Id:                    optional(nu.ID),
-				Name:                  optional(nu.Config.Name),
-				Type:                  optional(nu.Config.Type),
-				Group:                 optional(nu.Config.Group),
-				Url:                   config.RedactURL(nu.Config.URL),
-				HasApiKey:             strings.TrimSpace(nu.Config.APIKey) != "",
-				DefaultModelKind:      optional(nu.Config.DefaultModelKind),
-				InjectStreamUsage:     nu.Config.InjectStreamUsage,
-				StripModelPrefixes:    nuPrefixes,
-				RetryOnStatus:         nuRetry,
-				HeaderTimeout:         nu.Config.HeaderTimeout.String(),
-				StreamWriteTimeout:    nu.Config.StreamWriteTimeout.String(),
-				MaxBodyBytes:          nu.Config.MaxBodyBytes,
-				MaxConcurrentRequests: groupCaps[nu.Config.Group],
-			})
-		}
-		apiUpstreams = &ups
+	upstreams := make([]api.ConfigUpstream, 0, len(cfg.Upstreams))
+	for _, nu := range cfg.ResolvedUpstreams() {
+		upstreams = append(upstreams, api.ConfigUpstream{
+			Id:                 nu.ID,
+			Name:               nu.Config.Name,
+			Type:               nu.Config.Type,
+			Pool:               nu.Config.Pool,
+			Url:                config.RedactURL(nu.Config.URL),
+			HasApiKey:          strings.TrimSpace(nu.Config.APIKey) != "",
+			DefaultModelKind:   optional(nu.Config.DefaultModelKind),
+			InjectStreamUsage:  *nu.Config.InjectStreamUsage,
+			RetryOnStatus:      nu.Config.RetryOnStatus,
+			HeaderTimeout:      nu.Config.HeaderTimeout.String(),
+			StreamWriteTimeout: nu.Config.StreamWriteTimeout.String(),
+		})
 	}
 
 	var autoProv *api.ConfigSummaryTrustedAutoProvision
@@ -1460,11 +1333,6 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 		budgets = &bm
 	}
 
-	primaryID := ""
-	if strings.TrimSpace(cfg.Upstream.URL) != "" {
-		primaryID = "default"
-	}
-
 	maxKeys := cfg.Policy.MaxUserAPIKeys
 
 	return api.ConfigSummary{
@@ -1475,38 +1343,20 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 		TrustedAutoProvision: autoProv,
 		AdminListen:          cfg.AdminListen,
 		StateFile:            cfg.StateFile,
-		Storage: &api.ConfigStorage{
-			Path:      optional(cfg.Storage.Path),
-			Retention: formatRetention(cfg.Storage.Retention),
+		Storage: api.ConfigStorage{
+			Path:               optional(cfg.Storage.Path),
+			Retention:          formatRetention(cfg.Storage.Retention),
+			ActivityBufferSize: cfg.Storage.ActivityBufferSize,
 		},
-		Mcp:       mcpCfg,
-		Upstreams: apiUpstreams,
-		Groups:    apiGroups,
-		Upstream: api.ConfigUpstream{
-			Id:                 optional(primaryID),
-			Name:               optional(cfg.Upstream.Name),
-			Type:               optional(cfg.Upstream.Type),
-			Group:              optional(primaryGroup(cfg.Upstream.Group)),
-			Url:                config.RedactURL(cfg.Upstream.URL),
-			HasApiKey:          strings.TrimSpace(cfg.Upstream.APIKey) != "",
-			DefaultModelKind:   optional(cfg.Upstream.DefaultModelKind),
-			InjectStreamUsage:  cfg.Upstream.InjectStreamUsage,
-			StripModelPrefixes: prefixes,
-			RetryOnStatus:      retryStatuses,
-			HeaderTimeout:      cfg.Upstream.HeaderTimeout.String(),
-			StreamWriteTimeout: cfg.Upstream.StreamWriteTimeout.String(),
-			MaxBodyBytes:       cfg.Upstream.MaxBodyBytes,
-			MaxConcurrentRequests: primaryGroupCap(
-				primaryID,
-				cfg.Upstream.Group,
-				cfg.Upstream.MaxConcurrentRequests,
-				groupCaps,
-			),
-		},
+		Mcp:                mcpCfg,
+		MaxBodyBytes:       cfg.MaxBodyBytes,
+		StripModelPrefixes: optionalList(cfg.StripModelPrefixes),
+		DefaultUpstreams:   optionalList(cfg.DefaultUpstreams),
+		Upstreams:          upstreams,
+		Pools:              pools,
 		Policy: api.ConfigPolicy{
 			DefaultMemberAccess: string(cfg.Policy.DefaultMemberAccess),
 			MaxUserApiKeys:      &maxKeys,
-			ActivityBufferSize:  cfg.Policy.ActivityBufferSize,
 			Budgets:             budgets,
 		},
 		Ui: api.ConfigUI{

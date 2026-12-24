@@ -187,7 +187,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set the access level of a user in a group.
+         * Set the access level of a user in a pool.
          * @description Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
          *     to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
          *     With `indefinite`, `high` and `top` stay until they are changed.
@@ -284,7 +284,7 @@ export interface paths {
         /**
          * Return the server-computed member portal status projection for one user.
          * @description Used by the admin UI "View as user" preview so it shares the exact same server-side
-         *     access, group, access level, and budget evaluation as /api/v1/me/status.
+         *     access, pool, access level, and budget evaluation as /api/v1/me/status.
          */
         get: operations["getUserPortalPreview"];
         put?: never;
@@ -353,23 +353,6 @@ export interface paths {
         patch: operations["setUserModelAccess"];
         trace?: never;
     };
-    "/models/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Query the upstream for its current model list. */
-        post: operations["refreshModels"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/requests": {
         parameters: {
             query?: never;
@@ -391,7 +374,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/groups/{group}/capacity": {
+    "/pools/{pool}/capacity": {
         parameters: {
             query?: never;
             header?: never;
@@ -400,18 +383,18 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set runtime concurrency and queue limits for a contention group.
-         * @description Overrides the configured concurrency limit and queue settings for the named group and
+         * Set runtime concurrency and queue limits for a pool.
+         * @description Overrides the configured concurrency limit and queue settings for the named pool and
          *     persists the override in state.yaml. When the submitted values match the configured defaults,
          *     any existing override is removed.
          */
-        put: operations["setGroupCapacity"];
+        put: operations["setPoolCapacity"];
         post?: never;
         /**
-         * Reset a contention group back to its configured capacity and queue limits.
-         * @description Removes any persisted runtime capacity override for the named group. Idempotent for known groups.
+         * Reset a pool back to its configured capacity and queue limits.
+         * @description Removes any persisted runtime capacity override for the named pool. Idempotent for known pools.
          */
-        delete: operations["resetGroupCapacity"];
+        delete: operations["resetPoolCapacity"];
         options?: never;
         head?: never;
         patch?: never;
@@ -465,8 +448,7 @@ export interface components {
         AccessLevel: "low" | "normal" | "high" | "top" | "exclusive";
         AccessLevelRequest: {
             level: components["schemas"]["AccessLevel"];
-            /** @description Required when several groups are configured. */
-            group?: components["schemas"]["ID"];
+            pool: components["schemas"]["ID"];
             /** @description The longest time until `high`, `top` or `exclusive` ends. Two hours when omitted. */
             duration?: components["schemas"]["Duration"];
             /**
@@ -491,7 +473,7 @@ export interface components {
         };
         /**
          * @description `memory` means that the model does not fit into memory beside the models in use, `slot` that all slots for
-         *     parallel requests of the user or of the group are taken, `exclusive` that another user has exclusive access.
+         *     parallel requests of the user or of the pool are taken, `exclusive` that another user has exclusive access.
          * @enum {string}
          */
         WaitReason: "memory" | "slot" | "exclusive";
@@ -501,7 +483,7 @@ export interface components {
         RenameUserResponse: {
             name: string;
         };
-        /** @description A model ID as the upstream lists it, such as `org/model`. */
+        /** @description The full name of a model, `<upstream>/<model>`. The model part can contain slashes, such as `mac/org/model`. */
         ModelID: string;
         /** @enum {string} */
         ModelAccess: "inherit" | "allow" | "deny";
@@ -521,11 +503,8 @@ export interface components {
             /** @description When true, also remove per-user access overrides for the affected model(s). */
             clear_overrides?: boolean;
         };
-        RefreshModelsResponse: {
-            models: string[];
-        };
-        GroupCapacityRequest: {
-            /** @description Maximum parallel counted inference requests for the group. Use 0 for unlimited. */
+        PoolCapacityRequest: {
+            /** @description Maximum parallel counted inference requests for the pool. Use 0 for unlimited. */
             max_concurrent_requests: number;
             /** @description Maximum wait time in the queue. `0s` turns the queue off. Omit to keep the current value. */
             queue_timeout?: components["schemas"]["Duration"];
@@ -537,8 +516,8 @@ export interface components {
             user_name: string;
             client: string;
             model: string;
-            group: components["schemas"]["ID"];
-            upstream?: string;
+            pool: components["schemas"]["ID"];
+            upstream: string;
             /** Format: date-time */
             queued_at: string;
             /** Format: date-time */
@@ -554,20 +533,17 @@ export interface components {
             now: string;
             ui?: components["schemas"]["StatusUI"];
             maintenance: components["schemas"]["Maintenance"];
-            upstream: components["schemas"]["Upstream"];
-            /** @description Per-upstream health entries when one or more upstreams are configured. */
-            upstreams?: components["schemas"]["Upstream"][];
-            /** @description Capacity, queue, and access level of each group for all configured groups. */
-            groups?: components["schemas"]["GroupStatus"][];
-            concurrency: components["schemas"]["Concurrency"];
+            upstreams: components["schemas"]["Upstream"][];
+            /** @description Capacity, queue, and access levels of each pool. */
+            pools: components["schemas"]["PoolStatus"][];
             users: components["schemas"]["User"][];
             models: components["schemas"]["Model"][];
             /** @description Explicit per-user per-model allow/deny overrides. */
             user_model_access: components["schemas"]["UserModelAccessRule"][];
-            /** @description Models in the stored state that the upstream no longer returns. */
+            /** @description Models in the stored state which their upstream no longer offers. */
             stale_models: string[];
             requests: components["schemas"]["ActiveRequest"][];
-            /** @description Requests which wait in the queues of all groups. */
+            /** @description Requests which wait in the queues of all pools. */
             queue?: components["schemas"]["QueuedRequest"][];
         };
         StatusUI: {
@@ -579,11 +555,11 @@ export interface components {
             reason?: string;
         };
         Upstream: {
-            id?: string;
-            name?: string;
-            type?: string;
-            group?: string;
-            url?: string;
+            id: string;
+            name: string;
+            type: string;
+            pool: string;
+            url: string;
             healthy: boolean;
             /**
              * Format: date-time
@@ -594,17 +570,17 @@ export interface components {
             model_count?: number;
             runtime?: components["schemas"]["UpstreamRuntime"];
         };
-        GroupStatus: {
+        PoolStatus: {
             id: components["schemas"]["ID"];
             name: string;
             /** @description How long a user keeps their models in memory while a request of another user waits for memory. */
             turn_duration: components["schemas"]["Duration"];
             concurrency: components["schemas"]["Concurrency"];
-            /** @description Effective maximum wait time in this group's queue. Omitted when the queue is off. */
+            /** @description Effective maximum wait time in this pool's queue. Omitted when the queue is off. */
             queue_timeout?: components["schemas"]["Duration"];
-            /** @description True when runtime capacity or queue overrides from state.yaml are active for this group. */
+            /** @description True when runtime capacity or queue overrides from state.yaml are active for this pool. */
             capacity_overridden?: boolean;
-            /** @description Number of requests which wait in the queue of this group. */
+            /** @description Number of requests which wait in the queue of this pool. */
             queued_requests?: number;
             /** @description Users whose access is not normal, the highest level first. Omitted when there are none. */
             access_levels?: components["schemas"]["UserAccessLevel"][];
@@ -639,11 +615,8 @@ export interface components {
              */
             streamed_tokens?: number;
         };
-        User: {
-            id: components["schemas"]["ID"];
-            name: string;
-            /** @enum {string} */
-            role: "admin" | "member";
+        UserPoolAccess: {
+            pool: components["schemas"]["ID"];
             /**
              * @description The user's access level and pause state. `allowed` is normal access. `waiting` means that another user has exclusive access.
              *     Maintenance is reported separately in `maintenance` and rejects every request while enabled.
@@ -657,6 +630,14 @@ export interface components {
             available_at?: string;
             /** @description True when the user is unavailable indefinitely (pause or maintenance). */
             indefinite?: boolean;
+        };
+        User: {
+            id: components["schemas"]["ID"];
+            name: string;
+            /** @enum {string} */
+            role: "admin" | "member";
+            /** @description The access of the user to each pool. */
+            pools: components["schemas"]["UserPoolAccess"][];
             pause?: components["schemas"]["Pause"];
             /** @description True when this user was auto-provisioned from trusted_header and persisted in state.yaml. */
             provisioned?: boolean;
@@ -745,10 +726,12 @@ export interface components {
             scored_total?: number;
         };
         Model: {
+            /** @description The full name, `<upstream>/<model>`. */
             id: string;
+            /** @description The name without the upstream. Present only when this name leads to this model. */
+            short_name?: string;
             kind?: components["schemas"]["ModelKind"];
-            upstream?: string;
-            upstreams?: string[];
+            upstream: string;
             member_enabled: boolean;
             /**
              * Format: date-time
@@ -777,8 +760,8 @@ export interface components {
             user_name: string;
             client: string;
             model: string;
-            group?: string;
-            upstream?: string;
+            pool: string;
+            upstream: string;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -1247,11 +1230,15 @@ export interface components {
             trusted_auto_provision?: "disabled" | "allow" | "paused";
             admin_listen: string;
             state_file: string;
-            storage?: components["schemas"]["ConfigStorage"];
+            storage: components["schemas"]["ConfigStorage"];
             mcp?: components["schemas"]["ConfigMCP"];
-            upstream: components["schemas"]["ConfigUpstream"];
-            upstreams?: components["schemas"]["ConfigUpstream"][];
-            groups?: components["schemas"]["ConfigGroup"][];
+            /** Format: int64 */
+            max_body_bytes: number;
+            strip_model_prefixes?: string[];
+            /** @description The upstreams which a model name without an upstream can lead to, in this order. */
+            default_upstreams?: string[];
+            upstreams: components["schemas"]["ConfigUpstream"][];
+            pools: components["schemas"]["ConfigPool"][];
             policy: components["schemas"]["ConfigPolicy"];
             ui: components["schemas"]["ConfigUI"];
             users: components["schemas"]["ConfigUser"][];
@@ -1270,8 +1257,9 @@ export interface components {
         ConfigStorage: {
             path?: string;
             retention: string;
+            activity_buffer_size: number;
         };
-        ConfigGroup: {
+        ConfigPool: {
             id: string;
             name: string;
             max_concurrent_requests: number;
@@ -1279,32 +1267,27 @@ export interface components {
             turn_duration: components["schemas"]["Duration"];
             /**
              * Format: int64
-             * @description The configured memory limit. Omitted when the limit of the upstream is used.
+             * @description The configured memory limit. Omitted when it is not set. The limits which the upstreams report apply as well.
              */
             memory_bytes?: number;
             upstreams: string[];
         };
         ConfigUpstream: {
-            id?: string;
-            name?: string;
-            type?: string;
-            group?: string;
+            id: string;
+            name: string;
+            type: string;
+            pool: string;
             url: string;
             has_api_key: boolean;
             default_model_kind?: string;
             inject_stream_usage: boolean;
-            strip_model_prefixes?: string[];
-            retry_on_status?: number[];
+            retry_on_status: number[];
             header_timeout: string;
             stream_write_timeout: string;
-            /** Format: int64 */
-            max_body_bytes: number;
-            max_concurrent_requests: number;
         };
         ConfigPolicy: {
             default_member_access: string;
             max_user_api_keys?: number;
-            activity_buffer_size: number;
             budgets?: {
                 [key: string]: components["schemas"]["ConfigBudget"];
             };
@@ -1319,12 +1302,12 @@ export interface components {
             name: string;
             /** @enum {string} */
             role: "admin" | "member";
+            /** @description The value of the trusted header which belongs to this user. */
+            identity?: string;
         };
         ConfigClient: {
             id: string;
             user: string;
-            has_key: boolean;
-            identity?: string;
             model_kinds?: components["schemas"]["ModelKind"][];
         };
     };
@@ -1349,15 +1332,6 @@ export interface components {
         };
         /** @description The current state does not allow the change. */
         Conflict: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description The upstream could not be reached. */
-        BadGateway: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1889,32 +1863,11 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    refreshModels: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The discovered models. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RefreshModelsResponse"];
-                };
-            };
-            502: components["responses"]["BadGateway"];
-        };
-    };
     abortRequests: {
         parameters: {
             query?: {
-                /** @description Optional contention group ID. When omitted, cancels targeted requests across all groups. */
-                group?: components["schemas"]["ID"];
+                /** @description Optional pool ID. When omitted, cancels targeted requests across all pools. */
+                pool?: components["schemas"]["ID"];
             };
             header?: never;
             path?: never;
@@ -1935,18 +1888,18 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    setGroupCapacity: {
+    setPoolCapacity: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                group: components["schemas"]["ID"];
+                pool: components["schemas"]["ID"];
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GroupCapacityRequest"];
+                "application/json": components["schemas"]["PoolCapacityRequest"];
             };
         };
         responses: {
@@ -1961,18 +1914,18 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    resetGroupCapacity: {
+    resetPoolCapacity: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                group: components["schemas"]["ID"];
+                pool: components["schemas"]["ID"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The group uses its configured limits. */
+            /** @description The pool uses its configured limits. */
             204: {
                 headers: {
                     [name: string]: unknown;

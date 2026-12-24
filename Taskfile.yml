@@ -15,7 +15,7 @@ tasks:
       - golangci-lint fmt ./...
 
   generate:
-    desc: regenerate Control API server code and frontend types from api/openapi.yaml
+    desc: regenerate the API code, the frontend types and the JSON Schema of the config
     cmds:
       - go generate ./...
       - npm run generate --prefix web

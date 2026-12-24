@@ -59,13 +59,9 @@ type ollamaCacheEntry struct {
 
 type upstreamTarget struct {
 	id                 string
-	name               string
 	upType             string
-	groupID            string
 	url                *url.URL
-	rawURL             string
 	apiKey             string
-	defaultModelKind   string
 	injectStreamUsage  bool
 	retryOnStatus      []int
 	streamWriteTimeout time.Duration
@@ -87,13 +83,11 @@ type TrustedIdentity struct {
 type Server struct {
 	cfg               config.Config
 	upstreams         []*upstreamTarget
-	routeMu           sync.RWMutex
-	modelRoutes       map[string][]*upstreamTarget
-	upstreamHealthy   map[string]bool
-	lastModels        map[string][]policy.DiscoveredModel
-	cachedModels      []policy.DiscoveredModel
-	cachedRawItems    map[string]map[string]json.RawMessage
-	hasHealthyModels  bool
+	modelsMu          sync.RWMutex
+	lastModels        map[string]upstreamModels // by upstream, only those which have answered
+	failing           map[string]bool           // by upstream
+	askAgainMu        sync.Mutex
+	askedAgainAt      time.Time
 	engine            *policy.Engine
 	metrics           *metrics.Collector
 	activity          *activity.Store
@@ -101,7 +95,6 @@ type Server struct {
 	clients           []clientEntry
 	trustedHeader     string
 	trustedNameHeader string
-	identities        map[string]clientEntry
 	portal            func(http.ResponseWriter, *http.Request, TrustedIdentity)
 	bodyReadTimeout   time.Duration
 }
@@ -148,14 +141,10 @@ func New(
 
 		targets = append(targets, &upstreamTarget{
 			id:                 nu.ID,
-			name:               nu.Config.Name,
 			upType:             nu.Config.Type,
-			groupID:            nu.Config.Group,
 			url:                u,
-			rawURL:             nu.Config.URL,
 			apiKey:             nu.Config.APIKey,
-			defaultModelKind:   nu.Config.DefaultModelKind,
-			injectStreamUsage:  nu.Config.InjectStreamUsage,
+			injectStreamUsage:  *nu.Config.InjectStreamUsage,
 			retryOnStatus:      slices.Clone(nu.Config.RetryOnStatus),
 			streamWriteTimeout: nu.Config.StreamWriteTimeout,
 			httpClient: &http.Client{
@@ -173,22 +162,16 @@ func New(
 	}
 
 	entries := make([]clientEntry, 0, len(cfg.Clients))
-	identities := make(map[string]clientEntry, len(cfg.Clients))
 	for cid, cl := range cfg.Clients {
 		usr := cfg.Users[cl.User]
-		normIdent := strings.ToLower(strings.TrimSpace(cl.Identity))
-		entry := clientEntry{
+		entries = append(entries, clientEntry{
 			id:         cid,
 			userID:     cl.User,
 			userName:   usr.Name,
 			role:       usr.Role,
 			key:        []byte(strings.TrimSpace(cl.Key)),
 			modelKinds: slices.Clone(cl.ModelKinds),
-		}
-		entries = append(entries, entry)
-		if normIdent != "" {
-			identities[normIdent] = entry
-		}
+		})
 	}
 
 	var trustedHeader string
@@ -203,9 +186,8 @@ func New(
 	return &Server{
 		cfg:               cfg,
 		upstreams:         targets,
-		modelRoutes:       make(map[string][]*upstreamTarget),
-		upstreamHealthy:   make(map[string]bool, len(targets)),
-		lastModels:        make(map[string][]policy.DiscoveredModel),
+		lastModels:        make(map[string]upstreamModels, len(targets)),
+		failing:           make(map[string]bool, len(targets)),
 		engine:            engine,
 		metrics:           col,
 		activity:          store,
@@ -213,7 +195,6 @@ func New(
 		clients:           entries,
 		trustedHeader:     trustedHeader,
 		trustedNameHeader: trustedNameHeader,
-		identities:        identities,
 		bodyReadTimeout:   defaultBodyReadTimeout,
 	}, nil
 }
@@ -597,10 +578,6 @@ func (s *Server) authenticateHeader(
 		return clientEntry{}, http.StatusUnauthorized, "invalid_api_key", "missing_identity_header", "", false
 	}
 
-	if cl, ok := s.identities[strings.ToLower(raw)]; ok {
-		return cl, 0, "", "", "", true
-	}
-
 	if !allowProvision {
 		info, ok := s.engine.LookupTrustedIdentity(raw)
 		if !ok {
@@ -668,333 +645,13 @@ func extractKey(r *http.Request) []byte {
 	return nil
 }
 
-// discoveredModelName adds the default tag of Ollama to a name without a tag, so that the access rules of
-// "llama3:latest" also apply to "llama3".
-func (s *Server) discoveredModelName(model string) string {
-	s.routeMu.RLock()
-	defer s.routeMu.RUnlock()
-
-	if len(s.modelRoutes[model]) > 0 {
-		return model
-	}
-
-	tagged := model + ":latest"
-	for _, target := range s.modelRoutes[tagged] {
-		if target.upType == "ollama" {
-			return tagged
-		}
-	}
-
-	return model
-}
-
-func (s *Server) upstreamForModel(model string) *upstreamTarget {
-	s.routeMu.RLock()
-	candidates := s.modelRoutes[model]
-	var selected *upstreamTarget
-	for _, cand := range candidates {
-		if s.upstreamHealthy[cand.id] {
-			selected = cand
-			break
-		}
-	}
-	if selected == nil && len(candidates) > 0 {
-		selected = candidates[0]
-	}
-	s.routeMu.RUnlock()
-
-	if selected != nil {
-		return selected
-	}
-
-	// Only fall back implicitly when there is a single upstream.
-	if len(s.upstreams) == 1 {
-		return s.upstreams[0]
-	}
-
-	return nil
-}
-
-const discoveryTimeout = 10 * time.Second
-
-type upstreamModelsResult struct {
-	target   *upstreamTarget
-	models   []policy.DiscoveredModel
-	rawItems []json.RawMessage
-	err      error
-}
-
-func (s *Server) fetchOneUpstreamModels(ctx context.Context, target *upstreamTarget) upstreamModelsResult {
-	res := upstreamModelsResult{target: target}
-	fetchCtx, fetchCancel := context.WithTimeout(ctx, discoveryTimeout)
-	defer fetchCancel()
-
-	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, target.url.String()+"/v1/models", nil)
-	if err != nil {
-		res.err = err
-		return res
-	}
-
-	if target.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+target.apiKey)
-	}
-
-	resp, err := target.httpClient.Do(req)
-	if err != nil {
-		res.err = err
-		return res
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		res.err = fmt.Errorf("upstream /v1/models returned HTTP %d", resp.StatusCode)
-		return res
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, modelsMaxBodyBytes))
-	if err != nil {
-		res.err = err
-		return res
-	}
-
-	models, err := parseDiscoveredModels(body, target.id)
-	if err != nil {
-		res.err = err
-		return res
-	}
-
-	res.models = models
-	res.rawItems = parseRawModelItems(body)
-
-	return res
-}
-
-func (s *Server) fetchAllModels(ctx context.Context) ([]policy.DiscoveredModel, int, error) {
-	results := make([]upstreamModelsResult, len(s.upstreams))
-	var wg sync.WaitGroup
-
-	for i, target := range s.upstreams {
-		wg.Go(func() {
-			results[i] = s.fetchOneUpstreamModels(ctx, target)
-		})
-	}
-
-	wg.Wait()
-
-	// If caller canceled the discovery context, avoid clobbering health or cached routes.
-	if ctx.Err() != nil {
-		return nil, 0, ctx.Err()
-	}
-
-	candidatesByModel := make(map[string][]modelCandidate)
-	modelOrder := make([]string, 0)
-	healthyByID := make(map[string]bool, len(results))
-	healthyCount := 0
-	var lastErr error
-
-	s.routeMu.Lock()
-	for _, res := range results {
-		var modelsForTarget []policy.DiscoveredModel
-		isHealthy := res.err == nil
-		healthyByID[res.target.id] = isHealthy
-
-		if res.err != nil {
-			cleanErr := sanitizeTransportError(res.err)
-			lastErr = cleanErr
-			s.engine.RecordNamedUpstreamHealth(
-				res.target.id,
-				res.target.name,
-				res.target.upType,
-				res.target.rawURL,
-				false,
-				0,
-				cleanErr.Error(),
-			)
-			if res.target.upType == "llamacpp" {
-				s.engine.ClearUpstreamRuntime(res.target.id)
-			}
-			// Preserve last-known models for failed upstreams so traffic never misroutes.
-			modelsForTarget = s.lastModels[res.target.id]
-		} else {
-			healthyCount++
-			s.engine.RecordNamedUpstreamHealth(
-				res.target.id,
-				res.target.name,
-				res.target.upType,
-				res.target.rawURL,
-				true,
-				len(res.models),
-				"",
-			)
-			modelsForTarget = res.models
-			s.lastModels[res.target.id] = res.models
-			if res.target.upType == "llamacpp" {
-				recordLlamaCPPRuntime(s.engine, res.target.id, res.models)
-			}
-		}
-
-		for _, dm := range modelsForTarget {
-			if _, exists := candidatesByModel[dm.ID]; !exists {
-				modelOrder = append(modelOrder, dm.ID)
-			}
-			candidatesByModel[dm.ID] = append(candidatesByModel[dm.ID], modelCandidate{
-				target:  res.target,
-				model:   dm,
-				healthy: isHealthy,
-			})
-		}
-	}
-
-	if healthyCount == 0 {
-		s.upstreamHealthy = healthyByID
-		s.hasHealthyModels = false
-		s.routeMu.Unlock()
-		return nil, 0, lastErr
-	}
-
-	routes, routeIDs, merged := s.buildMergedModelRoutes(modelOrder, candidatesByModel)
-
-	s.modelRoutes = routes
-	s.upstreamHealthy = healthyByID
-	s.cachedModels = merged
-	s.cachedRawItems = indexRawModelItems(results)
-	s.hasHealthyModels = true
-	s.engine.UpdateDiscoveredModelsWithRoutes(merged, routeIDs)
-	s.routeMu.Unlock()
-
-	return merged, healthyCount, nil
-}
-
-type modelCandidate struct {
-	target  *upstreamTarget
-	model   policy.DiscoveredModel
-	healthy bool
-}
-
-func promotePinnedCandidate(cands []modelCandidate, pin string) {
-	if pin == "" {
-		return
-	}
-	for i := 1; i < len(cands); i++ {
-		if cands[i].target.id == pin {
-			pinned := cands[i]
-			copy(cands[1:i+1], cands[:i])
-			cands[0] = pinned
-			return
-		}
-	}
-}
-
-func (s *Server) buildMergedModelRoutes(
-	modelOrder []string,
-	candidatesByModel map[string][]modelCandidate,
-) (map[string][]*upstreamTarget, map[string][]string, []policy.DiscoveredModel) {
-	routes := make(map[string][]*upstreamTarget, len(modelOrder))
-	routeIDs := make(map[string][]string, len(modelOrder))
-	merged := make([]policy.DiscoveredModel, 0, len(modelOrder))
-
-	for _, id := range modelOrder {
-		cands := candidatesByModel[id]
-		promotePinnedCandidate(cands, strings.TrimSpace(s.cfg.Models[id].Upstream))
-
-		targets := make([]*upstreamTarget, 0, len(cands))
-		ids := make([]string, 0, len(cands))
-		selectedIdx := 0
-		var firstHealthy *modelCandidate
-		for i := range cands {
-			targets = append(targets, cands[i].target)
-			ids = append(ids, cands[i].target.id)
-			if !cands[i].healthy {
-				continue
-			}
-			if firstHealthy == nil {
-				selectedIdx = i
-				firstHealthy = &cands[i]
-				continue
-			}
-			if firstHealthy.model.ContextWindow != cands[i].model.ContextWindow ||
-				!capabilitiesEqual(firstHealthy.model.Capabilities, cands[i].model.Capabilities) {
-				s.logger.Warn(
-					"duplicate model id has diverging metadata across healthy upstreams",
-					"model", id,
-					"primary_upstream", firstHealthy.target.id,
-					"other_upstream", cands[i].target.id,
-				)
-			}
-		}
-
-		routes[id] = targets
-		routeIDs[id] = ids
-		merged = append(merged, cands[selectedIdx].model)
-	}
-
-	return routes, routeIDs, merged
-}
-
-func boolPtrEqual(a, b *bool) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-
-	return *a == *b
-}
-
-func capabilitiesEqual(a, b config.ModelCapabilities) bool {
-	return boolPtrEqual(a.Tools, b.Tools) &&
-		boolPtrEqual(a.Reasoning, b.Reasoning) &&
-		boolPtrEqual(a.Vision, b.Vision)
-}
-
-func parseRawModelItems(body []byte) []json.RawMessage {
-	var raw struct {
-		Data []json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(body, &raw); err != nil {
+func (s *Server) upstream(id string) *upstreamTarget {
+	i := slices.IndexFunc(s.upstreams, func(t *upstreamTarget) bool { return t.id == id })
+	if i < 0 {
 		return nil
 	}
 
-	return raw.Data
-}
-
-// RefreshModels queries all configured upstreams' GET /v1/models and updates the model catalog and routing table.
-func (s *Server) RefreshModels(ctx context.Context) ([]string, error) {
-	merged, healthyCount, err := s.fetchAllModels(ctx)
-	if healthyCount == 0 {
-		return nil, err
-	}
-
-	ids := make([]string, 0, len(merged))
-	for _, m := range merged {
-		ids = append(ids, m.ID)
-	}
-
-	return ids, nil
-}
-
-// AllUpstreamsDiscovered reports whether every upstream has answered at least once since the start. Until then, the
-// models of the missing ones are unknown and get 404.
-func (s *Server) AllUpstreamsDiscovered() bool {
-	s.routeMu.RLock()
-	defer s.routeMu.RUnlock()
-
-	return len(s.lastModels) == len(s.upstreams)
-}
-
-func (s *Server) discoveredModelIDs(upstreamID string) []string {
-	s.routeMu.RLock()
-	var ids []string
-	for id, targets := range s.modelRoutes {
-		for _, target := range targets {
-			if target.id == upstreamID {
-				ids = append(ids, id)
-				break
-			}
-		}
-	}
-	s.routeMu.RUnlock()
-	slices.Sort(ids)
-
-	return ids
+	return s.upstreams[i]
 }
 
 func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredModel, error) {
@@ -1017,10 +674,12 @@ func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredM
 	}
 
 	out := make([]policy.DiscoveredModel, 0, len(list.Data))
+	seen := make(map[string]bool, len(list.Data))
 	for _, item := range list.Data {
-		if item.ID == "" {
+		if item.ID == "" || seen[item.ID] {
 			continue
 		}
+		seen[item.ID] = true
 
 		kind := config.NormalizeModelKind(item.ModelType)
 		if kind == "" {
@@ -1051,9 +710,8 @@ func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredM
 		}
 
 		out = append(out, policy.DiscoveredModel{
-			ID:            item.ID,
+			ID:            config.ModelID(upstreamID, item.ID),
 			Kind:          kind,
-			Upstream:      upstreamID,
 			ContextWindow: ctxWindow,
 			ContextFixed:  ctxFixed,
 			Capabilities:  caps,
@@ -1137,7 +795,8 @@ func recordLlamaCPPRuntime(engine *policy.Engine, upstreamID string, models []po
 	states := make(map[string]policy.ModelRuntime)
 	for _, m := range models {
 		if m.LoadState != "" {
-			states[m.ID] = policy.ModelRuntime{State: m.LoadState}
+			_, name := config.SplitModelID(m.ID)
+			states[name] = policy.ModelRuntime{State: m.LoadState}
 		}
 	}
 	if len(states) == 0 {
@@ -1149,46 +808,9 @@ func recordLlamaCPPRuntime(engine *policy.Engine, upstreamID string, models []po
 	engine.RecordUpstreamRuntime(upstreamID, policy.UpstreamRuntime{Models: states})
 }
 
-func indexRawModelItems(results []upstreamModelsResult) map[string]map[string]json.RawMessage {
-	rawByUpstream := make(map[string]map[string]json.RawMessage, len(results))
-	for _, res := range results {
-		if res.err != nil {
-			continue
-		}
-
-		m := make(map[string]json.RawMessage, len(res.rawItems))
-		for _, item := range res.rawItems {
-			var meta struct {
-				ID string `json:"id"`
-			}
-			if err := json.Unmarshal(item, &meta); err != nil || meta.ID == "" {
-				continue
-			}
-			if _, exists := m[meta.ID]; !exists {
-				m[meta.ID] = item
-			}
-		}
-		rawByUpstream[res.target.id] = m
-	}
-
-	return rawByUpstream
-}
-
-func (s *Server) defaultUpstreamID() string {
-	if len(s.upstreams) > 0 {
-		return s.upstreams[0].id
-	}
-
-	return "default"
-}
-
 func (s *Server) recordRequest(cl clientEntry, rec activity.Record) {
 	if rec.Endpoint == string(usage.EndpointCountTokens) {
 		return // no inference
-	}
-
-	if rec.Upstream == "" {
-		rec.Upstream = s.defaultUpstreamID()
 	}
 
 	if rec.Kind == "" {
@@ -1224,7 +846,7 @@ func (s *Server) handleInference(
 		_ = rc.SetReadDeadline(time.Now().Add(s.bodyReadTimeout))
 	}
 
-	limited := http.MaxBytesReader(w, r.Body, s.cfg.Upstream.MaxBodyBytes)
+	limited := http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes)
 	body, err := io.ReadAll(limited)
 	if s.bodyReadTimeout > 0 && err == nil { // net/http reads the rest of the body before it sends an error
 		_ = rc.SetReadDeadline(time.Time{})
@@ -1269,45 +891,51 @@ func (s *Server) handleInference(
 		return
 	}
 
-	contentType := r.Header.Get("Content-Type")
-	forwardContentType := ""
-	for _, prefix := range s.cfg.Upstream.StripModelPrefixes {
-		if prefix == "" || !strings.HasPrefix(meta.Model, prefix) {
-			continue
-		}
+	model, err := s.lookupModel(r.Context(), meta.Model)
+	if err != nil {
+		writeLookupError(w, r, meta.Model, err)
 
-		candidate := strings.TrimPrefix(meta.Model, prefix)
-		if spec.BodyFormat == bodyFormatMultipart {
-			ct, rewritten, err := usage.ReplaceMultipartModel(contentType, body, candidate)
-			if err == nil {
-				meta.Model = candidate
-				forwardContentType = ct
-				body = rewritten
-			}
-		} else {
-			meta.Model = candidate
-			body = usage.ReplaceModel(body, candidate)
-		}
-
-		break
+		return
 	}
 
-	meta.Model = s.discoveredModelName(meta.Model)
-	target := s.upstreamForModel(meta.Model)
+	upstreamID, name := config.SplitModelID(model)
+	forwardContentType := ""
+	if name != meta.Model {
+		if spec.BodyFormat == bodyFormatMultipart {
+			forwardContentType, body, err = usage.ReplaceMultipartModel(r.Header.Get("Content-Type"), body, name)
+			if err != nil {
+				writeError(w, r, http.StatusBadRequest, "invalid_request", "invalid multipart request body", false)
+
+				return
+			}
+		} else {
+			body = usage.ReplaceModel(body, name)
+		}
+	}
+
 	s.runInference(
 		w,
 		r,
-		target,
+		s.upstream(upstreamID),
 		cl,
 		listener,
 		spec,
-		meta.Model,
+		model,
 		meta.Stream,
 		body,
 		&meta,
 		forwardContentType,
 		startedAt,
 	)
+}
+
+func writeLookupError(w http.ResponseWriter, r *http.Request, name string, err error) {
+	if errors.Is(err, policy.ErrUpstreamUnknown) {
+		writeError(w, r, http.StatusBadGateway, "upstream_error", "upstream unreachable", false)
+
+		return
+	}
+	writeError(w, r, http.StatusNotFound, "model_not_found", fmt.Sprintf("model %q not found", name), false)
 }
 
 func extractInferenceMeta(spec routeSpec, contentType string, body []byte) (usage.RequestMeta, string, string) {
@@ -1347,27 +975,20 @@ func extractInferenceMeta(spec routeSpec, contentType string, body []byte) (usag
 	return meta, "", ""
 }
 
-func (s *Server) rewriteInferenceBody(
+func rewriteInferenceBody(
 	target *upstreamTarget,
 	spec routeSpec,
 	body []byte,
 	meta *usage.RequestMeta,
 ) []byte {
-	forwardBody := body
-
-	injectUsage := s.cfg.Upstream.InjectStreamUsage
-	if target != nil {
-		injectUsage = target.injectStreamUsage
-	}
-
-	if injectUsage &&
+	if target.injectStreamUsage &&
 		meta.Stream &&
 		!meta.HasStreamOptions &&
 		spec.AllowStreamSplice {
-		forwardBody = usage.SpliceStreamOptions(forwardBody)
+		return usage.SpliceStreamOptions(body)
 	}
 
-	return forwardBody
+	return body
 }
 
 func (s *Server) runInference(
@@ -1388,16 +1009,8 @@ func (s *Server) runInference(
 	reqCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	if target == nil {
-		writeError(w, r, http.StatusNotFound, "model_not_found", fmt.Sprintf("model %q not found", model), false)
-
-		return
-	}
-
 	opts := policy.AdmitOptions{
 		ExemptConcurrency: spec.ExemptConcurrency,
-		Group:             target.groupID,
-		Upstream:          target.id,
 		BodyBytes:         len(rawBody),
 	}
 	var (
@@ -1405,7 +1018,7 @@ func (s *Server) runInference(
 		lease *policy.Lease
 	)
 	if endpoint == usage.EndpointCountTokens {
-		dec = s.engine.CheckTokenCount(cl.userID, cl.id, model, target.id)
+		dec = s.engine.CheckTokenCount(cl.userID, cl.id, model)
 	} else {
 		dec, lease = s.engine.AdmitWait(r.Context(), cl.userID, cl.id, model, cancel, opts)
 		defer func() { lease.Release() }() // the lease changes when the request goes back into the queue
@@ -1413,10 +1026,10 @@ func (s *Server) runInference(
 
 	var forwardBody []byte
 	if dec.Allowed {
-		forwardBody = s.rewriteInferenceBody(target, spec, rawBody, meta)
+		forwardBody = rewriteInferenceBody(target, spec, rawBody, meta)
 	}
 	for dec.Allowed {
-		runtimeState := string(s.engine.ModelRuntimeStateForUpstream(target.id, model))
+		runtimeState := string(s.engine.ModelRuntimeState(model))
 		admittedAt := lease.StartedAt()
 
 		resp, upErr := s.doUpstream(reqCtx, r, target, endpoint, forwardBody, forwardContentType)
@@ -1676,7 +1289,7 @@ func (s *Server) relayResponse(
 		return
 	}
 
-	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, s.cfg.Upstream.MaxBodyBytes+1))
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, s.cfg.MaxBodyBytes+1))
 	if readErr != nil {
 		now := time.Now()
 		dur := now.Sub(startedAt)
@@ -1725,13 +1338,13 @@ func (s *Server) relayResponse(
 		return
 	}
 
-	if int64(len(respBody)) > s.cfg.Upstream.MaxBodyBytes {
+	if int64(len(respBody)) > s.cfg.MaxBodyBytes {
 		s.logger.Error("upstream response body exceeded max_body_bytes",
 			"user", cl.userName,
 			"client", cl.id,
 			"model", model,
 			"endpoint", string(endpoint),
-			"limit", s.cfg.Upstream.MaxBodyBytes,
+			"limit", s.cfg.MaxBodyBytes,
 		)
 		now := time.Now()
 		dur := now.Sub(startedAt)

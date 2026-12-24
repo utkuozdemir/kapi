@@ -9,6 +9,7 @@ import {
 } from '../accessLevels'
 import { apiRequest, type Status, type UserAccessLevel } from '../api'
 import { formatClockWithRemaining, formatTokens } from '../format'
+import { runningRequests } from '../pools'
 import { CapacityPopover } from './CapacityPopover'
 import { InfoTip } from './InfoTip'
 import { LiveHoverCard } from './LiveHoverCard'
@@ -37,13 +38,14 @@ function accessDetail(raised: UserAccessLevel[], nowMs: number): string {
 export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: StatusStripProps) {
   const [busy, setBusy] = useState(false)
 
-  const groups = status.groups ?? []
+  const pools = status.pools
   const queue = status.queue ?? []
   const totalQueued = queue.length
-  const isMultiGroup = groups.length > 1
-  const raised = isMultiGroup ? [] : raisedAccessLevels(groups[0])
+  const isMultiPool = pools.length > 1
+  const raised = isMultiPool ? [] : raisedAccessLevels(pools[0])
   const access = raised[0]
   const maint = status.maintenance
+  const running = runningRequests(pools)
   const streamingReqs = status.requests.filter(
     (r) => Boolean(r.first_token_at) || (r.streamed_tokens ?? 0) > 0,
   )
@@ -54,19 +56,19 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
   let detail = 'All allowed users can run inference.'
   let subReason = ''
 
-  if (isMultiGroup && !maint.enabled) {
-    const openGroups = groups.filter((g) => raisedAccessLevels(g)[0]?.level !== 'exclusive').length
-    stateClass = openGroups > 0 ? 'state-open' : 'state-auto'
-    badgeTone = openGroups > 0 ? 'ok' : 'info'
-    badgeText = `${openGroups}/${groups.length} GROUPS OPEN`
-    detail = `${status.concurrency.in_flight} active across ${groups.length} groups.`
+  if (isMultiPool && !maint.enabled) {
+    const openPools = pools.filter((g) => raisedAccessLevels(g)[0]?.level !== 'exclusive').length
+    stateClass = openPools > 0 ? 'state-open' : 'state-auto'
+    badgeTone = openPools > 0 ? 'ok' : 'info'
+    badgeText = `${openPools}/${pools.length} POOLS OPEN`
+    detail = `${running.in_flight} active across ${pools.length} pools.`
   } else if (maint.enabled) {
     stateClass = 'state-maint'
     badgeTone = 'fail'
     badgeText = 'MAINTENANCE'
     detail =
-      status.concurrency.in_flight > 0
-        ? `Draining: ${status.concurrency.in_flight} active request(s) running.`
+      running.in_flight > 0
+        ? `Draining: ${running.in_flight} active request(s) running.`
         : 'Drained (0 active requests).'
     subReason = maint.reason ?? ''
   } else if (access) {
@@ -76,20 +78,15 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
     detail = accessDetail(raised, nowMs)
   }
 
-  const slotLabel = isMultiGroup
-    ? totalQueued > 0
-      ? `${status.concurrency.in_flight} active · ${totalQueued} queued`
-      : `${status.concurrency.in_flight} active`
-    : status.concurrency.max > 0
-      ? `${status.concurrency.counted}/${status.concurrency.max} slots`
-      : `${status.concurrency.in_flight} active`
+  const activeLabel =
+    totalQueued > 0 ? `${running.in_flight} active · ${totalQueued} queued` : `${running.in_flight} active`
 
-  const endAccessLevel = async (groupId: string, access: UserAccessLevel) => {
+  const endAccessLevel = async (poolId: string, access: UserAccessLevel) => {
     setBusy(true)
     try {
       await apiRequest('PUT', `/users/${encodeURIComponent(access.user)}/access-level`, {
         level: 'normal',
-        group: groupId,
+        pool: poolId,
       })
       onNotify('info', `${access.user_name} has normal access again`)
       await onRefresh()
@@ -100,10 +97,10 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
     }
   }
 
-  const abortRequests = async (groupId?: string) => {
+  const abortRequests = async (poolId?: string) => {
     setBusy(true)
     try {
-      const qs = groupId ? `?group=${encodeURIComponent(groupId)}` : ''
+      const qs = poolId ? `?pool=${encodeURIComponent(poolId)}` : ''
       const result = await apiRequest<{ aborted: number }>('DELETE', `/requests${qs}`)
       onNotify('info', `Aborted ${result.aborted} request(s)`)
       await onRefresh()
@@ -115,7 +112,7 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
   }
 
   // With several users above normal, the Users page has a control for each.
-  const endButton = (groupId: string, levels: UserAccessLevel[]) => {
+  const endButton = (poolId: string, levels: UserAccessLevel[]) => {
     if (levels.length !== 1 && levels[0]?.level !== 'exclusive') {
       return null
     }
@@ -124,7 +121,7 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
         type="button"
         class="btn sm danger"
         disabled={busy}
-        onClick={() => void endAccessLevel(groupId, levels[0])}
+        onClick={() => void endAccessLevel(poolId, levels[0])}
       >
         End {levels[0].level}
       </button>
@@ -133,27 +130,21 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
 
   const othersRunning = abortableRequests(status).length
 
-  const slotTip =
-    status.concurrency.max > 0
-      ? 'In-flight inference requests against the configured upstream concurrency cap. Embeddings requests are exempt.'
-      : 'Total inference requests currently in flight against the upstream.'
-
   const stateTip = maint.enabled
     ? 'Maintenance rejects new inference with HTTP 503 while active requests finish.'
     : access
       ? accessLevelHint(access.level)
-      : 'All allowed users can run inference against the upstream. They take turns when their models do not fit into RAM together.'
+      : 'All allowed users can run inference. They take turns when their models do not fit into RAM together.'
 
   return (
     <>
-    {isMultiGroup && (
-      <section class="panel" aria-label="Resource groups" style={{ marginBottom: '0.75rem' }}>
-        <div class="panel-header">
-          <span class="panel-title">Groups</span>
-          <span class="muted">{groups.length} contention groups</span>
+    {isMultiPool && (
+      <section class="panel" aria-label="Resource pools" style={{ marginBottom: '0.75rem' }}>
+        <div class="panel-head">
+          <h2 class="panel-title">Pools <span class="tab-count num">{pools.length}</span></h2>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.6rem', padding: '0.75rem' }}>
-          {groups.map((g) => {
+          {pools.map((g) => {
             const gRaised = raisedAccessLevels(g)
             const gAccess = gRaised[0]
             let gTone = 'ok'
@@ -184,8 +175,8 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
                 </div>
                 <div class="muted num" style={{ fontSize: '0.78rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
                   <CapacityPopover
-                    group={g}
-                    isMultiGroup={true}
+                    pool={g}
+                    isMultiPool={true}
                     align="left"
                     onRefresh={onRefresh}
                     onNotify={onNotify}
@@ -222,7 +213,7 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
       </div>
 
       <div class="status-right">
-        {(status.concurrency.streaming ?? 0) > 0 && (
+        {running.streaming > 0 && (
           <LiveHoverCard
             trigger={
               onNavigate ? (
@@ -232,16 +223,16 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
                   onClick={() => onNavigate('/#live-requests')}
                 >
                   <span class="live-pulse-dot streaming" aria-hidden="true" />
-                  {status.concurrency.streamed_tokens
-                    ? `${formatTokens(status.concurrency.streamed_tokens)} chunks`
-                    : `${status.concurrency.streaming} streaming`}
+                  {running.streamed_tokens
+                    ? `${formatTokens(running.streamed_tokens)} chunks`
+                    : `${running.streaming} streaming`}
                 </button>
               ) : (
                 <span class="live-flow-pill num">
                   <span class="live-pulse-dot streaming" aria-hidden="true" />
-                  {status.concurrency.streamed_tokens
-                    ? `${formatTokens(status.concurrency.streamed_tokens)} chunks`
-                    : `${status.concurrency.streaming} streaming`}
+                  {running.streamed_tokens
+                    ? `${formatTokens(running.streamed_tokens)} chunks`
+                    : `${running.streaming} streaming`}
                 </span>
               )
             }
@@ -269,23 +260,23 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
             }
           />
         )}
-        {!isMultiGroup && groups[0] ? (
+        {!isMultiPool && pools[0] ? (
           <CapacityPopover
-            group={groups[0]}
-            isMultiGroup={false}
+            pool={pools[0]}
+            isMultiPool={false}
             onRefresh={onRefresh}
             onNotify={onNotify}
           />
         ) : (
           <>
             <span
-              class={`slots-pill num${status.concurrency.in_flight > 0 ? ' active' : ''}`}
-              title={`${status.concurrency.in_flight} total in-flight requests`}
+              class={`slots-pill num${running.in_flight > 0 ? ' active' : ''}`}
+              title={`${running.in_flight} total in-flight requests`}
             >
-              {status.concurrency.in_flight > 0 && <span class="live-pulse-dot" aria-hidden="true" />}
-              {slotLabel}
+              {running.in_flight > 0 && <span class="live-pulse-dot" aria-hidden="true" />}
+              {activeLabel}
             </span>
-            <InfoTip text={slotTip} label="About concurrency slots" />
+            <InfoTip text="Requests which are running now, in all pools." label="About active requests" />
           </>
         )}
 
@@ -302,7 +293,7 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
                 Abort others ({othersRunning})
               </button>
             )}
-            {endButton(groups[0].id, raised)}
+            {endButton(pools[0].id, raised)}
           </>
         )}
       </div>

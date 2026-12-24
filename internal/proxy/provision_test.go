@@ -44,13 +44,15 @@ func TestTrustedHeaderAutoProvisionRoutesAndStripping(t *testing.T) {
 	cfg.TrustedNameHeader = "Tailscale-User-Name"
 	cfg.TrustedAutoProvision = config.TrustedAutoProvisionAllow
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
-	cfg.Upstream.URL = up.URL
-	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
-	cfg.Clients = map[string]config.ClientConfig{"alice_ts": {User: "alice", Identity: "alice@example.com"}}
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL})
+	cfg.Users = map[string]config.UserConfig{
+		"alice": {Name: "Alice", Role: config.RoleAdmin, Identity: "alice@example.com"},
+	}
 
 	stateFile := filepath.Join(t.TempDir(), "state.yaml")
 	eng, err := policy.New(cfg, stateFile, time.Now)
 	require.NoError(t, err)
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 	col := metrics.New(eng, prometheus.NewRegistry())
 	srv, err := proxy.New(cfg, eng, col, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)

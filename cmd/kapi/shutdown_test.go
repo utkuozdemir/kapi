@@ -32,12 +32,14 @@ func TestShutdownRecordsLongStream(t *testing.T) {
 			<-r.Context().Done()
 		}))
 		cfg := config.Default()
-		cfg.Upstream.URL = up.URL
+		cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: up.URL}}
+		cfg.DefaultUpstreams = []string{"mac"}
 		cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 		cfg.Users = map[string]config.UserConfig{"bob": {Name: "Bob", Role: config.RoleMember}}
 		cfg.Clients = map[string]config.ClientConfig{"bob_cli": {User: "bob", Key: "sk-bob"}}
 		eng, err := policy.New(cfg, "", time.Now)
 		require.NoError(t, err)
+		eng.UpdateDiscoveredModels([]string{"mac/m1"})
 		path := t.TempDir() + "/a.db"
 		store, err := activity.Open(activity.Options{Path: path, Logger: slog.New(slog.DiscardHandler)})
 		require.NoError(t, err)

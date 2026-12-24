@@ -21,7 +21,7 @@ servers:
 tags:
   - name: status
   - name: maintenance
-  - name: groups
+  - name: pools
   - name: users
   - name: models
   - name: requests
@@ -338,7 +338,7 @@ paths:
       - $ref: "#/components/parameters/UserID"
     put:
       operationId: setAccessLevel
-      summary: Set the access level of a user in a group.
+      summary: Set the access level of a user in a pool.
       description: |
         Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
         to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
@@ -442,7 +442,7 @@ paths:
       summary: Return the server-computed member portal status projection for one user.
       description: |
         Used by the admin UI "View as user" preview so it shares the exact same server-side
-        access, group, access level, and budget evaluation as /api/v1/me/status.
+        access, pool, access level, and budget evaluation as /api/v1/me/status.
       tags: [users]
       responses:
         "200":
@@ -529,20 +529,6 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
-  /models/refresh:
-    post:
-      operationId: refreshModels
-      summary: Query the upstream for its current model list.
-      tags: [models]
-      responses:
-        "200":
-          description: The discovered models.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RefreshModelsResponse"
-        "502":
-          $ref: "#/components/responses/BadGateway"
   /requests:
     delete:
       operationId: abortRequests
@@ -552,9 +538,9 @@ paths:
         users with `high` or `top` access keep running, or only those of the user with `exclusive` access.
       tags: [requests]
       parameters:
-        - name: group
+        - name: pool
           in: query
-          description: Optional contention group ID. When omitted, cancels targeted requests across all groups.
+          description: Optional pool ID. When omitted, cancels targeted requests across all pools.
           schema:
             $ref: "#/components/schemas/ID"
       responses:
@@ -568,17 +554,17 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
-  /groups/{group}/capacity:
+  /pools/{pool}/capacity:
     put:
-      operationId: setGroupCapacity
-      summary: Set runtime concurrency and queue limits for a contention group.
+      operationId: setPoolCapacity
+      summary: Set runtime concurrency and queue limits for a pool.
       description: |
-        Overrides the configured concurrency limit and queue settings for the named group and
+        Overrides the configured concurrency limit and queue settings for the named pool and
         persists the override in state.yaml. When the submitted values match the configured defaults,
         any existing override is removed.
-      tags: [groups]
+      tags: [pools]
       parameters:
-        - name: group
+        - name: pool
           in: path
           required: true
           schema:
@@ -588,7 +574,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/GroupCapacityRequest"
+              $ref: "#/components/schemas/PoolCapacityRequest"
       responses:
         "204":
           description: The capacity limits are updated.
@@ -597,20 +583,20 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
-      operationId: resetGroupCapacity
-      summary: Reset a contention group back to its configured capacity and queue limits.
+      operationId: resetPoolCapacity
+      summary: Reset a pool back to its configured capacity and queue limits.
       description: |
-        Removes any persisted runtime capacity override for the named group. Idempotent for known groups.
-      tags: [groups]
+        Removes any persisted runtime capacity override for the named pool. Idempotent for known pools.
+      tags: [pools]
       parameters:
-        - name: group
+        - name: pool
           in: path
           required: true
           schema:
             $ref: "#/components/schemas/ID"
       responses:
         "204":
-          description: The group uses its configured limits.
+          description: The pool uses its configured limits.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -658,12 +644,6 @@ components:
             $ref: "#/components/schemas/Error"
     Conflict:
       description: The current state does not allow the change.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    BadGateway:
-      description: The upstream could not be reached.
       content:
         application/json:
           schema:
@@ -717,14 +697,12 @@ components:
     AccessLevelRequest:
       type: object
       additionalProperties: false
-      required: [level]
+      required: [level, pool]
       properties:
         level:
           $ref: "#/components/schemas/AccessLevel"
-        group:
-          allOf:
-            - $ref: "#/components/schemas/ID"
-          description: Required when several groups are configured.
+        pool:
+          $ref: "#/components/schemas/ID"
         duration:
           allOf:
             - $ref: "#/components/schemas/Duration"
@@ -762,7 +740,7 @@ components:
       enum: [memory, slot, exclusive]
       description: |
         `memory` means that the model does not fit into memory beside the models in use, `slot` that all slots for
-        parallel requests of the user or of the group are taken, `exclusive` that another user has exclusive access.
+        parallel requests of the user or of the pool are taken, `exclusive` that another user has exclusive access.
     RenameUserRequest:
       type: object
       additionalProperties: false
@@ -781,7 +759,7 @@ components:
     ModelID:
       type: string
       pattern: '\S'
-      description: A model ID as the upstream lists it, such as `org/model`.
+      description: The full name of a model, `<upstream>/<model>`. The model part can contain slashes, such as `mac/org/model`.
     ModelAccess:
       type: string
       enum: [inherit, allow, deny]
@@ -822,15 +800,7 @@ components:
         clear_overrides:
           type: boolean
           description: When true, also remove per-user access overrides for the affected model(s).
-    RefreshModelsResponse:
-      type: object
-      required: [models]
-      properties:
-        models:
-          type: array
-          items:
-            type: string
-    GroupCapacityRequest:
+    PoolCapacityRequest:
       type: object
       additionalProperties: false
       required: [max_concurrent_requests]
@@ -838,14 +808,14 @@ components:
         max_concurrent_requests:
           type: integer
           minimum: 0
-          description: Maximum parallel counted inference requests for the group. Use 0 for unlimited.
+          description: Maximum parallel counted inference requests for the pool. Use 0 for unlimited.
         queue_timeout:
           allOf:
             - $ref: "#/components/schemas/Duration"
           description: Maximum wait time in the queue. `0s` turns the queue off. Omit to keep the current value.
     QueuedRequest:
       type: object
-      required: [id, user, user_name, client, model, group, queued_at, timeout_at, reason]
+      required: [id, user, user_name, client, model, pool, upstream, queued_at, timeout_at, reason]
       properties:
         id:
           type: integer
@@ -858,7 +828,7 @@ components:
           type: string
         model:
           type: string
-        group:
+        pool:
           $ref: "#/components/schemas/ID"
         upstream:
           type: string
@@ -878,7 +848,7 @@ components:
           type: integer
     Status:
       type: object
-      required: [version, now, maintenance, upstream, concurrency, users, models, user_model_access, stale_models, requests]
+      required: [version, now, maintenance, upstreams, pools, users, models, user_model_access, stale_models, requests]
       properties:
         version:
           type: string
@@ -889,20 +859,15 @@ components:
           $ref: "#/components/schemas/StatusUI"
         maintenance:
           $ref: "#/components/schemas/Maintenance"
-        upstream:
-          $ref: "#/components/schemas/Upstream"
         upstreams:
           type: array
-          description: Per-upstream health entries when one or more upstreams are configured.
           items:
             $ref: "#/components/schemas/Upstream"
-        groups:
+        pools:
           type: array
-          description: Capacity, queue, and access level of each group for all configured groups.
+          description: Capacity, queue, and access levels of each pool.
           items:
-            $ref: "#/components/schemas/GroupStatus"
-        concurrency:
-          $ref: "#/components/schemas/Concurrency"
+            $ref: "#/components/schemas/PoolStatus"
         users:
           type: array
           items:
@@ -918,7 +883,7 @@ components:
             $ref: "#/components/schemas/UserModelAccessRule"
         stale_models:
           type: array
-          description: Models in the stored state that the upstream no longer returns.
+          description: Models in the stored state which their upstream no longer offers.
           items:
             type: string
         requests:
@@ -927,7 +892,7 @@ components:
             $ref: "#/components/schemas/ActiveRequest"
         queue:
           type: array
-          description: Requests which wait in the queues of all groups.
+          description: Requests which wait in the queues of all pools.
           items:
             $ref: "#/components/schemas/QueuedRequest"
     StatusUI:
@@ -947,7 +912,7 @@ components:
           type: string
     Upstream:
       type: object
-      required: [healthy]
+      required: [id, name, type, pool, url, healthy]
       properties:
         id:
           type: string
@@ -955,7 +920,7 @@ components:
           type: string
         type:
           type: string
-        group:
+        pool:
           type: string
         url:
           type: string
@@ -971,7 +936,7 @@ components:
           type: integer
         runtime:
           $ref: "#/components/schemas/UpstreamRuntime"
-    GroupStatus:
+    PoolStatus:
       type: object
       required: [id, name, concurrency, turn_duration]
       properties:
@@ -988,13 +953,13 @@ components:
         queue_timeout:
           allOf:
             - $ref: "#/components/schemas/Duration"
-          description: Effective maximum wait time in this group's queue. Omitted when the queue is off.
+          description: Effective maximum wait time in this pool's queue. Omitted when the queue is off.
         capacity_overridden:
           type: boolean
-          description: True when runtime capacity or queue overrides from state.yaml are active for this group.
+          description: True when runtime capacity or queue overrides from state.yaml are active for this pool.
         queued_requests:
           type: integer
-          description: Number of requests which wait in the queue of this group.
+          description: Number of requests which wait in the queue of this pool.
         access_levels:
           type: array
           items:
@@ -1044,17 +1009,12 @@ components:
           type: integer
           format: int64
           description: Approximate aggregate output token chunks streamed across active requests.
-    User:
+    UserPoolAccess:
       type: object
-      required: [id, name, role, access, clients, session_requests, session_tokens]
+      required: [pool, access]
       properties:
-        id:
+        pool:
           $ref: "#/components/schemas/ID"
-        name:
-          type: string
-        role:
-          type: string
-          enum: [admin, member]
         access:
           type: string
           enum: [allowed, low, high, top, exclusive, waiting, paused]
@@ -1068,6 +1028,22 @@ components:
         indefinite:
           type: boolean
           description: True when the user is unavailable indefinitely (pause or maintenance).
+    User:
+      type: object
+      required: [id, name, role, pools, clients, session_requests, session_tokens]
+      properties:
+        id:
+          $ref: "#/components/schemas/ID"
+        name:
+          type: string
+        role:
+          type: string
+          enum: [admin, member]
+        pools:
+          type: array
+          description: The access of the user to each pool.
+          items:
+            $ref: "#/components/schemas/UserPoolAccess"
         pause:
           $ref: "#/components/schemas/Pause"
         provisioned:
@@ -1199,18 +1175,18 @@ components:
           type: integer
     Model:
       type: object
-      required: [id, member_enabled]
+      required: [id, upstream, member_enabled]
       properties:
         id:
           type: string
+          description: The full name, `<upstream>/<model>`.
+        short_name:
+          type: string
+          description: The name without the upstream. Present only when this name leads to this model.
         kind:
           $ref: "#/components/schemas/ModelKind"
         upstream:
           type: string
-        upstreams:
-          type: array
-          items:
-            type: string
         member_enabled:
           type: boolean
         member_access_changed_at:
@@ -1249,7 +1225,7 @@ components:
           type: boolean
     ActiveRequest:
       type: object
-      required: [id, user, user_name, client, model, started_at]
+      required: [id, user, user_name, client, model, pool, upstream, started_at]
       properties:
         id:
           type: integer
@@ -1262,7 +1238,7 @@ components:
           type: string
         model:
           type: string
-        group:
+        pool:
           type: string
         upstream:
           type: string
@@ -2206,7 +2182,7 @@ components:
           type: string
     ConfigSummary:
       type: object
-      required: [proxy_listen, admin_listen, state_file, upstream, policy, ui, users, clients]
+      required: [proxy_listen, admin_listen, state_file, storage, max_body_bytes, upstreams, pools, policy, ui, users, clients]
       properties:
         proxy_listen:
           type: string
@@ -2227,16 +2203,26 @@ components:
           $ref: "#/components/schemas/ConfigStorage"
         mcp:
           $ref: "#/components/schemas/ConfigMCP"
-        upstream:
-          $ref: "#/components/schemas/ConfigUpstream"
+        max_body_bytes:
+          type: integer
+          format: int64
+        strip_model_prefixes:
+          type: array
+          items:
+            type: string
+        default_upstreams:
+          type: array
+          description: The upstreams which a model name without an upstream can lead to, in this order.
+          items:
+            type: string
         upstreams:
           type: array
           items:
             $ref: "#/components/schemas/ConfigUpstream"
-        groups:
+        pools:
           type: array
           items:
-            $ref: "#/components/schemas/ConfigGroup"
+            $ref: "#/components/schemas/ConfigPool"
         policy:
           $ref: "#/components/schemas/ConfigPolicy"
         ui:
@@ -2269,13 +2255,15 @@ components:
           description: Whether the budget blocks members by default.
     ConfigStorage:
       type: object
-      required: [retention]
+      required: [retention, activity_buffer_size]
       properties:
         path:
           type: string
         retention:
           type: string
-    ConfigGroup:
+        activity_buffer_size:
+          type: integer
+    ConfigPool:
       type: object
       required: [id, name, max_concurrent_requests, turn_duration, upstreams]
       properties:
@@ -2292,14 +2280,14 @@ components:
         memory_bytes:
           type: integer
           format: int64
-          description: The configured memory limit. Omitted when the limit of the upstream is used.
+          description: The configured memory limit. Omitted when it is not set. The limits which the upstreams report apply as well.
         upstreams:
           type: array
           items:
             type: string
     ConfigUpstream:
       type: object
-      required: [url, has_api_key, inject_stream_usage, header_timeout, stream_write_timeout, max_body_bytes, max_concurrent_requests]
+      required: [id, name, type, pool, url, has_api_key, inject_stream_usage, retry_on_status, header_timeout, stream_write_timeout]
       properties:
         id:
           type: string
@@ -2307,7 +2295,7 @@ components:
           type: string
         type:
           type: string
-        group:
+        pool:
           type: string
         url:
           type: string
@@ -2317,10 +2305,6 @@ components:
           type: string
         inject_stream_usage:
           type: boolean
-        strip_model_prefixes:
-          type: array
-          items:
-            type: string
         retry_on_status:
           type: array
           items:
@@ -2329,20 +2313,13 @@ components:
           type: string
         stream_write_timeout:
           type: string
-        max_body_bytes:
-          type: integer
-          format: int64
-        max_concurrent_requests:
-          type: integer
     ConfigPolicy:
       type: object
-      required: [default_member_access, activity_buffer_size]
+      required: [default_member_access]
       properties:
         default_member_access:
           type: string
         max_user_api_keys:
-          type: integer
-        activity_buffer_size:
           type: integer
         budgets:
           type: object
@@ -2368,17 +2345,16 @@ components:
         role:
           type: string
           enum: [admin, member]
+        identity:
+          type: string
+          description: The value of the trusted header which belongs to this user.
     ConfigClient:
       type: object
-      required: [id, user, has_key]
+      required: [id, user]
       properties:
         id:
           type: string
         user:
-          type: string
-        has_key:
-          type: boolean
-        identity:
           type: string
         model_kinds:
           type: array

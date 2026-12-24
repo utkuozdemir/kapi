@@ -25,11 +25,10 @@ trusted_name_header: "X-Auth-Name"
 trusted_auto_provision: "paused"
 mcp:
   mode: "read_only"
-upstream:
-  name: "primary"
-  url: "http://alice:hunter2@127.0.0.1:8000/v1?token=secret-query#frag"
-  api_key: "sk-upstream-secret"
 upstreams:
+  primary:
+    url: "http://alice:hunter2@127.0.0.1:8000/v1?token=secret-query#frag"
+    api_key: "sk-upstream-secret"
   images:
     url: "http://bob:topsecret@127.0.0.1:8001/v1?key=img-secret"
     api_key: "sk-image-secret"
@@ -117,8 +116,8 @@ policy:
 	if summary.Mcp == nil || summary.Mcp.Mode != "read_only" {
 		t.Fatalf("mcp = %v, want read_only", summary.Mcp)
 	}
-	if summary.Upstream.Id == nil || *summary.Upstream.Id != "default" {
-		t.Fatalf("upstream.id = %v, want default", summary.Upstream.Id)
+	if len(summary.Upstreams) != 2 || summary.Upstreams[1].Id != "primary" || summary.Upstreams[1].Pool != "primary" {
+		t.Fatalf("upstreams = %+v, want images and primary in their own pools", summary.Upstreams)
 	}
 	if summary.Policy.MaxUserApiKeys == nil || *summary.Policy.MaxUserApiKeys != 5 {
 		t.Fatalf("max_user_api_keys = %v, want 5", summary.Policy.MaxUserApiKeys)

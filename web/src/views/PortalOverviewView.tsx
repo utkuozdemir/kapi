@@ -41,6 +41,7 @@ import {
   type PortalSharedUsageReport,
   type PortalUsageReport,
 } from '../portalApi'
+import { overallAccess, runningRequests } from '../pools'
 import { useHashScroll } from '../router'
 import { patchURL } from '../urlState'
 import { rowKeys } from '../components/rowKeys'
@@ -64,7 +65,7 @@ type StatusFilter = 'all' | 'enabled' | 'loaded' | 'disabled'
 type CapFilter = '' | 'tools' | 'vision' | 'reasoning'
 
 function accessLabel(
-  access: MemberStatus['me']['access'],
+  access: MemberStatus['pools'][number]['access'],
   hasExhaustedBudget: boolean,
 ): { label: string; tone: string } {
   switch (access) {
@@ -169,8 +170,16 @@ export function PortalOverviewView({
   }
 
   const queue = status.queue ?? []
-  const showUpstreamCol = (status.upstreams?.length ?? 0) > 1
-  const badge = accessLabel(status.me.access, Boolean(exhaustedBudgetSummary(status.me.budgets)))
+  const showUpstreamCol = status.upstreams.length > 1
+  const { access: ownAccess } = overallAccess({ pause: status.me.pause, pools: status.pools })
+  const heldPools = status.pools.filter((p) => p.access === 'waiting').map((p) => p.name)
+  // Several pools can have different levels, and the pool cards show them.
+  const shownAccess = ownAccess === 'allowed' && status.pools.length === 1 ? status.pools[0].access : ownAccess
+  const noModels = !status.models.some((m) => m.enabled)
+  const badge =
+    noModels && ownAccess === 'allowed'
+      ? { tone: 'warn', label: 'No models' }
+      : accessLabel(shownAccess, Boolean(exhaustedBudgetSummary(status.me.budgets)))
   const scoreRanges = useMemo(() => computeScoreRanges(status.models), [status.models])
   const enabledModels = useMemo(() => status.models.filter((m) => m.enabled), [status.models])
   const disabledCount = status.models.length - enabledModels.length
@@ -291,11 +300,7 @@ export function PortalOverviewView({
       if (statusFilter === 'loaded' && (!m.enabled || m.runtime?.state !== 'loaded')) return false
       if (kindFilter && m.kind !== kindFilter) return false
       if (capFilter && !m.capabilities?.[capFilter]) return false
-      if (upstreamFilter) {
-        const matchesPrimary = (m.upstream ?? 'default') === upstreamFilter
-        const matchesList = (m.upstreams ?? []).includes(upstreamFilter)
-        if (!matchesPrimary && !matchesList) return false
-      }
+      if (upstreamFilter && m.upstream !== upstreamFilter) return false
       if (!q) return true
       if (m.id.toLowerCase().includes(q)) return true
       if (m.kind?.toLowerCase().includes(q)) return true
@@ -368,9 +373,13 @@ export function PortalOverviewView({
           <div class="kpi-sub">
             {queue.length > 0
               ? `${queue.length} of your requests ${queue.length === 1 ? 'is' : 'are'} waiting`
-              : status.maintenance.enabled || status.me.access === 'waiting' || status.me.access === 'paused'
+              : status.maintenance.enabled || ownAccess !== 'allowed'
                 ? 'New requests cannot start'
-                : status.access_level
+                : noModels
+                  ? 'An admin can turn models on for you'
+                : heldPools.length > 0
+                  ? `On hold in ${heldPools.join(', ')}`
+                  : status.pools.some((p) => p.access_level)
                   ? 'Level set by an admin'
                   : 'Users share the server equally'}
           </div>
@@ -428,13 +437,13 @@ export function PortalOverviewView({
           <div class="kpi-label">
             Active Now
             <InfoTip
-              text="Users currently running inference on the shared hardware."
+              text="Users with a running request on the servers which you can use."
               label="About active users"
             />
           </div>
           <div class="kpi-value num">
             {status.active_users.length}
-            {status.concurrency.in_flight > 0 && (
+            {runningRequests(status.pools).in_flight > 0 && (
               <span class="live-pulse-dot inline" aria-hidden="true" />
             )}
           </div>
@@ -444,16 +453,15 @@ export function PortalOverviewView({
         </div>
       </div>
 
-      {showUpstreamCol && status.upstreams && (
+      {showUpstreamCol && (
         <div class="upstream-health-strip" aria-label="Upstream health">
           {status.upstreams.map((u) => {
-            const label = u.name || u.id || 'default'
             return (
-              <div key={u.id ?? label} class="upstream-health-pill">
+              <div key={u.id} class="upstream-health-pill">
                 <span class={`dot ${u.healthy ? 'ok' : 'fail'}`} aria-hidden="true" />
-                <span class="cell-main">{label}</span>
+                <span class="cell-main">{u.name}</span>
                 <span class="muted num">
-                  {u.model_count ?? 0} {(u.model_count ?? 0) === 1 ? 'model' : 'models'}
+                  {u.model_count} {u.model_count === 1 ? 'model' : 'models'}
                 </span>
                 {u.checked_at && (
                   <span class="muted num">{formatAge(u.checked_at, nowMs)}</span>
@@ -627,14 +635,11 @@ export function PortalOverviewView({
                 onChange={(e) => setUpstreamFilter((e.currentTarget as HTMLSelectElement).value)}
               >
                 <option value="">All upstreams</option>
-                {(status.upstreams ?? []).map((u) => {
-                  const id = u.id ?? 'default'
-                  return (
-                    <option key={id} value={id}>
-                      {u.name || id}
-                    </option>
-                  )
-                })}
+                {status.upstreams.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
               </select>
             )}
             <input
@@ -798,7 +803,7 @@ export function PortalOverviewView({
                         <KindPill kind={m.kind} />
                       </td>
                       {showUpstreamCol && (
-                        <td class="mono muted" title={m.upstream || undefined}>
+                        <td class="mono muted" title={m.upstream}>
                           {upstreamDisplayName(m.upstream, status.upstreams)}
                         </td>
                       )}

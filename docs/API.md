@@ -19,7 +19,7 @@ curl -X DELETE localhost:9090/api/v1/users/bob/pause
 
 # let Alice go first for 2 hours
 curl -X PUT localhost:9090/api/v1/users/alice/access-level \
-  -H 'Content-Type: application/json' -d '{"level":"high","duration":"2h"}'
+  -H 'Content-Type: application/json' -d '{"level":"high","pool":"mac","duration":"2h"}'
 ```
 
 - Requests with a body need `Content-Type: application/json`.
@@ -34,7 +34,7 @@ The binary is also a client for this API:
 ```sh
 kapi ctl status
 kapi ctl user pause bob --duration 4h --reason "Back on Monday"
-kapi ctl user access alice high --duration 2h
+kapi ctl user access alice high --pool mac --duration 2h
 kapi ctl usage --range 7d --group-by model
 kapi ctl maintenance on --reason "Updating models"
 ```

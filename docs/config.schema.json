@@ -1,0 +1,374 @@
+{
+  "type": "object",
+  "properties": {
+    "proxy_listen": {
+      "type": "string"
+    },
+    "trusted_proxy_listen": {
+      "type": "string"
+    },
+    "trusted_header": {
+      "type": "string"
+    },
+    "trusted_name_header": {
+      "type": "string"
+    },
+    "trusted_auto_provision": {
+      "type": "string",
+      "enum": [
+        "disabled",
+        "allow",
+        "paused"
+      ]
+    },
+    "admin_listen": {
+      "type": "string"
+    },
+    "state_file": {
+      "type": "string"
+    },
+    "storage": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "retention": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^([0-9]+d)?([0-9.]+(ns|us|µs|ms|s|m|h))*$"
+        },
+        "activity_buffer_size": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "mcp": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "disabled",
+            "read_only",
+            "read_write"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "max_body_bytes": {
+      "type": "integer"
+    },
+    "strip_model_prefixes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "default_upstreams": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "upstreams": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "omlx",
+              "ollama",
+              "lmstudio",
+              "llamacpp",
+              "vllm",
+              "sglang",
+              "generic"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string"
+          },
+          "pool": {
+            "type": "string"
+          },
+          "default_model_kind": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "embedding",
+              "image",
+              "audio",
+              "rerank",
+              "decision"
+            ]
+          },
+          "inject_stream_usage": {
+            "type": "boolean"
+          },
+          "retry_on_status": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "header_timeout": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^([0-9]+d)?([0-9.]+(ns|us|µs|ms|s|m|h))*$"
+          },
+          "stream_write_timeout": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^([0-9]+d)?([0-9.]+(ns|us|µs|ms|s|m|h))*$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+      }
+    },
+    "pools": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "max_concurrent_requests": {
+            "type": "integer"
+          },
+          "queue_timeout": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^([0-9]+d)?([0-9.]+(ns|us|µs|ms|s|m|h))*$"
+          },
+          "turn_duration": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^([0-9]+d)?([0-9.]+(ns|us|µs|ms|s|m|h))*$"
+          },
+          "memory": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+      }
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "default_member_access": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "deny"
+          ]
+        },
+        "max_user_api_keys": {
+          "type": "integer"
+        },
+        "budgets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "window": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^([0-9]+d)?([0-9.]+(ns|us|µs|ms|s|m|h))*$"
+              },
+              "max_active_time": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^([0-9]+d)?([0-9.]+(ns|us|µs|ms|s|m|h))*$"
+              },
+              "enforce": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "propertyNames": {
+            "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ui": {
+      "type": "object",
+      "properties": {
+        "dashboard_url": {
+          "type": "string"
+        },
+        "proxy_url": {
+          "type": "string"
+        },
+        "model_url_template": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "users": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "member"
+            ]
+          },
+          "identity": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+      }
+    },
+    "clients": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "model_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "chat",
+                "embedding",
+                "image",
+                "audio",
+                "rerank",
+                "decision"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "embedding",
+              "image",
+              "audio",
+              "rerank",
+              "decision"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scores": {
+            "type": "object",
+            "properties": {
+              "overall": {
+                "type": "integer"
+              },
+              "coding": {
+                "type": "integer"
+              },
+              "general": {
+                "type": "integer"
+              },
+              "source": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "context_window": {
+            "type": "integer"
+          },
+          "max_output_tokens": {
+            "type": "integer"
+          },
+          "memory": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "boolean"
+              },
+              "reasoning": {
+                "type": "boolean"
+              },
+              "vision": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(_[a-z0-9]+)*/.+$"
+      }
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Configuration of kapi",
+  "description": "https://github.com/utkuozdemir/kapi/blob/main/docs/CONFIGURE.md",
+  "additionalProperties": false
+}

@@ -15,6 +15,7 @@ export interface ConnectModelScores {
 
 export interface ConnectModel {
   id: string
+  short_name?: string
   kind?: string
   upstream?: string
   tags?: string[]
@@ -26,6 +27,11 @@ export interface ConnectModel {
   admin_only?: boolean
   member_access_changed_at?: string
   disabled_since?: string
+}
+
+// The name which clients use in requests.
+export function connectModelName(m: ConnectModel): string {
+  return m.short_name ?? m.id
 }
 
 export type ConnectAuthMode = 'trusted' | 'api_key'
@@ -141,7 +147,7 @@ interface OpenCodeModelEntry {
 }
 
 function buildOpenCodeModelEntry(m: ConnectModel): OpenCodeModelEntry {
-  const entry: OpenCodeModelEntry = { name: m.id }
+  const entry: OpenCodeModelEntry = { name: connectModelName(m) }
 
   if (m.capabilities) {
     const caps: NonNullable<OpenCodeModelEntry['capabilities']> = {}
@@ -180,7 +186,7 @@ export function buildOpenCodeConfig(
 ): string {
   const models: Record<string, OpenCodeModelEntry> = {}
   for (const m of selectedModels) {
-    models[m.id] = buildOpenCodeModelEntry(m)
+    models[connectModelName(m)] = buildOpenCodeModelEntry(m)
   }
 
   const provider = {
@@ -226,7 +232,7 @@ function claudeCodeLimits(model: ConnectModel): Record<string, string> {
 export function buildClaudeCodeShell(target: ConnectTarget, model: ConnectModel): string {
   const qOrigin = posixSingleQuote(target.anthropicBaseURL)
   const qKey = posixSingleQuote(target.apiKey)
-  const qModel = posixSingleQuote(model.id)
+  const qModel = posixSingleQuote(connectModelName(model))
   return [
     'unset ANTHROPIC_API_KEY',
     `ANTHROPIC_BASE_URL=${qOrigin} \\`,
@@ -249,11 +255,11 @@ export function buildClaudeCodeSettings(target: ConnectTarget, model: ConnectMod
         ANTHROPIC_API_KEY: '',
         ANTHROPIC_BASE_URL: target.anthropicBaseURL,
         ANTHROPIC_AUTH_TOKEN: target.apiKey,
-        ANTHROPIC_MODEL: model.id,
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: model.id,
-        ANTHROPIC_DEFAULT_SONNET_MODEL: model.id,
-        ANTHROPIC_DEFAULT_OPUS_MODEL: model.id,
-        CLAUDE_CODE_SUBAGENT_MODEL: model.id,
+        ANTHROPIC_MODEL: connectModelName(model),
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: connectModelName(model),
+        ANTHROPIC_DEFAULT_SONNET_MODEL: connectModelName(model),
+        ANTHROPIC_DEFAULT_OPUS_MODEL: connectModelName(model),
+        CLAUDE_CODE_SUBAGENT_MODEL: connectModelName(model),
         ...claudeCodeLimits(model),
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       },
@@ -278,7 +284,7 @@ export function buildCodexConfig(
     lines.push('env_key = "KAPI_API_KEY"')
     envHint = `export KAPI_API_KEY=${posixSingleQuote(target.apiKey)}`
   }
-  const topOfFile = ['model_provider = "kapi"', `model = ${tomlString(model.id)}`]
+  const topOfFile = ['model_provider = "kapi"', `model = ${tomlString(connectModelName(model))}`]
   if (model.context_window) {
     topOfFile.push(`model_context_window = ${model.context_window}`)
   }
@@ -335,7 +341,7 @@ export function nonChatEndpointRows(
       continue
     }
     const list = grouped.get(m.kind) ?? []
-    list.push(m.id)
+    list.push(connectModelName(m))
     grouped.set(m.kind, list)
   }
 

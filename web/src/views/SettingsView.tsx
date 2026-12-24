@@ -18,19 +18,6 @@ interface SettingsViewProps {
   onNavigate?: (to: string, replace?: boolean) => void
 }
 
-function upstreamRowKey(u: { id?: string; name?: string; url: string }, idx: number): string {
-  return u.id ?? `${u.name ?? ''}-${u.url}-${idx}`
-}
-
-type ConfigGroup = NonNullable<ConfigSummary['groups']>[number]
-
-// Only oMLX reports how much memory it may use.
-function reportsMemoryLimit(cfg: ConfigSummary, group: ConfigGroup): boolean {
-  return (cfg.upstreams ?? [cfg.upstream]).some(
-    (u) => u.type === 'omlx' && ((u.group || 'default') === group.id || group.upstreams.includes(u.id ?? '')),
-  )
-}
-
 export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(), onNavigate }: SettingsViewProps) {
   const [cfg, setCfg] = useState<ConfigSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -49,20 +36,13 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
       manualToggleRef.current = null
       return
     }
-    const list = cfg.upstreams && cfg.upstreams.length > 0 ? cfg.upstreams : [cfg.upstream]
-    const matchIdx = list.findIndex(
-      (u) => (u.id || u.name || 'default') === focusedUpstream || u.name === focusedUpstream,
-    )
-    if (matchIdx < 0) {
+    const upstream = cfg.upstreams.find((u) => u.id === focusedUpstream || u.name === focusedUpstream)
+    if (!upstream) {
       return
     }
-    const key = upstreamRowKey(list[matchIdx], matchIdx)
-    if (list.length > 1) {
-      setExpandedUpstreams((prev) => (prev[key] ? prev : { ...prev, [key]: true }))
-    }
+    setExpandedUpstreams((prev) => (prev[upstream.id] ? prev : { ...prev, [upstream.id]: true }))
     const raf = window.requestAnimationFrame(() => {
-      const targetId = list.length > 1 ? `upstream-${key}` : 'upstream'
-      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      document.getElementById(`upstream-${upstream.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     })
     return () => window.cancelAnimationFrame(raf)
   }, [cfg, focusedUpstream])
@@ -114,28 +94,12 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
     )
   }
 
-  const upstreams = cfg.upstreams && cfg.upstreams.length > 0 ? cfg.upstreams : [cfg.upstream]
-  const isMultiUpstream = upstreams.length > 1
-  const groups = cfg.groups ?? []
-  const isMultiGroup = groups.length > 1
-  const groupNames = Object.fromEntries(groups.map((g) => [g.id, g.name]))
-  const statusGroupsById = Object.fromEntries((status.groups ?? []).map((g) => [g.id, g]))
-  const upstreamNames = Object.fromEntries(
-    upstreams.filter((u) => u.id).map((u) => [u.id!, u.name || u.id!]),
-  )
-  const defaultGroup = groups[0]
-  const defaultLiveGroup = defaultGroup ? statusGroupsById[defaultGroup.id] : undefined
-  const defaultConfiguredCap = defaultGroup?.max_concurrent_requests ?? upstreams[0].max_concurrent_requests
-  const defaultGroupCap = defaultLiveGroup ? defaultLiveGroup.concurrency.max : defaultConfiguredCap
-  const defaultGroupOverridden = Boolean(defaultLiveGroup?.capacity_overridden)
-  const defaultQueueTimeout = defaultLiveGroup ? defaultLiveGroup.queue_timeout : defaultGroup?.queue_timeout
+  const { pools, upstreams } = cfg
+  const poolNames = Object.fromEntries(pools.map((g) => [g.id, g.name]))
+  const statusPoolsById = Object.fromEntries(status.pools.map((g) => [g.id, g]))
+  const upstreamNames = Object.fromEntries(upstreams.map((u) => [u.id, u.name]))
   const formatQueueSummary = (timeout?: string) => (timeout ? `on, waits up to ${timeout}` : 'off')
-  const liveUpstreamsById = Object.fromEntries(
-    (status.upstreams && status.upstreams.length > 0 ? status.upstreams : [status.upstream]).map((lu, idx) => [
-      lu.id || (idx === 0 ? 'default' : `upstream-${idx}`),
-      lu,
-    ]),
-  )
+  const liveUpstreamsById = Object.fromEntries(status.upstreams.map((u) => [u.id, u]))
   const formatLiveMemory = (rt?: { memory_used_bytes?: number; memory_limit_bytes?: number; error?: string }) => {
     if (!rt || rt.error) {
       return null
@@ -149,12 +113,6 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
     }
     return null
   }
-  const single = upstreams[0]
-  const singleId = single.id || 'default'
-  const singleLive = liveUpstreamsById[singleId] ?? status.upstream
-  const singleMem = formatLiveMemory(singleLive?.runtime)
-  const singleModelsCount = singleLive?.model_count ?? status.models.length
-
   const instancePanel = (
     <section id="instance" class="panel">
       <div class="panel-head">
@@ -194,12 +152,16 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
           </dd>
           <dt>MCP mode</dt>
           <dd class="mono">{cfg.mcp?.mode || 'disabled'}</dd>
+          <dt>Max body</dt>
+          <dd class="mono num">{formatBytes(cfg.max_body_bytes)}</dd>
           <dt>Admin listen</dt>
           <dd class="mono">{cfg.admin_listen}</dd>
           <dt>State file</dt>
           <dd class="mono">{cfg.state_file || 'in-memory'}</dd>
           <dt>Event storage</dt>
           <dd class="mono">{cfg.storage?.path || 'in-memory (:memory:)'}</dd>
+          <dt>Activity buffer</dt>
+          <dd class="mono num">{cfg.storage.activity_buffer_size} events</dd>
           <dt>Event retention</dt>
           <dd class="mono">{cfg.storage?.retention || 'none'}</dd>
           {(cfg.ui.proxy_url || status.ui?.proxy_url) && (
@@ -251,25 +213,20 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
         <dl class="dl" style={{ marginBottom: 0 }}>
           <dt>Default access</dt>
           <dd class="mono">{cfg.policy.default_member_access}</dd>
-          {isMultiUpstream && !isMultiGroup && (
+          <dt>
+            Default upstreams
+            <InfoTip
+              text="A model name without an upstream, such as qwen3, leads to the first upstream in this list which has the model."
+              label="About default upstreams"
+            />
+          </dt>
+          <dd class="mono">
+            {cfg.default_upstreams && cfg.default_upstreams.length > 0 ? cfg.default_upstreams.join(', ') : 'none'}
+          </dd>
+          {cfg.strip_model_prefixes && cfg.strip_model_prefixes.length > 0 && (
             <>
-              <dt>Max concurrency</dt>
-              <dd class="mono num">
-                {defaultGroupCap > 0 ? defaultGroupCap : 'unlimited'}
-                {defaultGroupOverridden && (
-                  <>
-                    <span class="pill info" style={{ marginLeft: '6px' }}>custom limits active</span>
-                    <span class="muted" style={{ marginLeft: '6px', fontSize: '11.5px' }}>
-                      (configured: {defaultConfiguredCap > 0 ? defaultConfiguredCap : 'unlimited'})
-                    </span>
-                  </>
-                )}
-              </dd>
-              <dt>Queue</dt>
-              <dd class="mono">
-                {formatQueueSummary(defaultQueueTimeout)}
-                {defaultQueueTimeout && defaultGroup ? `, turns of ${defaultGroup.turn_duration}` : ''}
-              </dd>
+              <dt>Strip prefixes</dt>
+              <dd class="mono">{cfg.strip_model_prefixes.join(', ')}</dd>
             </>
           )}
           <dt>Max user API keys</dt>
@@ -278,8 +235,6 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
               ? cfg.policy.max_user_api_keys
               : 'disabled'}
           </dd>
-          <dt>Activity buffer</dt>
-          <dd class="mono num">{cfg.policy.activity_buffer_size} events</dd>
           {cfg.policy.budgets && Object.keys(cfg.policy.budgets).length > 0 && (
             <>
               <dt>Budgets</dt>
@@ -298,146 +253,19 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
 
   return (
     <div>
-      {!isMultiUpstream && !isMultiGroup ? (
-        <>
-          <div class="settings-grid">
-            {instancePanel}
-            <section id="upstream" class="panel">
-              <div class="panel-head">
-                <h2 class="panel-title">
-                  Upstream
-                  <InfoTip
-                    text="Target OpenAI-compatible inference server and transport limits configured for this instance."
-                    label="About upstream settings"
-                  />
-                </h2>
-              </div>
-              <div class="panel-body">
-                <dl class="dl" style={{ marginBottom: 0 }}>
-                  <dt>Health</dt>
-                  <dd>
-                    {singleLive?.checked_at ? (
-                      <span class={`pill ${singleLive.healthy ? 'ok' : 'fail'}`}>
-                        {singleLive.healthy ? 'healthy' : 'down'}
-                      </span>
-                    ) : (
-                      <span class="muted">pending</span>
-                    )}
-                    {singleLive?.checked_at && (
-                      <span class="muted num" style={{ marginLeft: '6px' }}>
-                        {formatAge(singleLive.checked_at, nowMs)}
-                      </span>
-                    )}
-                    {singleLive?.error && (
-                      <div class="fail mono" style={{ marginTop: '2px', fontSize: '11.5px' }}>
-                        {singleLive.error}
-                      </div>
-                    )}
-                  </dd>
-                  <dt>Models</dt>
-                  <dd>
-                    {onNavigate ? (
-                      <a
-                        href={appURL(buildURL('/models', { upstream: singleId }))}
-                        class="link-plain num"
-                        onClick={(e) => {
-                          e.preventDefault()
-                          onNavigate(buildURL('/models', { upstream: singleId }))
-                        }}
-                      >
-                        {singleModelsCount} {singleModelsCount === 1 ? 'model' : 'models'}
-                      </a>
-                    ) : (
-                      <span class="num">{singleModelsCount}</span>
-                    )}
-                  </dd>
-                  {singleMem && (
-                    <>
-                      <dt>RAM</dt>
-                      <dd class="mono num">{singleMem}</dd>
-                    </>
-                  )}
-                  <dt>ID</dt>
-                  <dd class="mono">{single.id || '-'}</dd>
-                  <dt>Name</dt>
-                  <dd class="mono">{single.name || '-'}</dd>
-                  <dt>Type</dt>
-                  <dd class="mono">{single.type ? upstreamTypeLabel(single.type) : '-'}</dd>
-                  <dt>URL</dt>
-                  <dd class="mono">{single.url}</dd>
-                  {single.default_model_kind && (
-                    <>
-                      <dt>Fallback model kind</dt>
-                      <dd><KindPill kind={single.default_model_kind} /></dd>
-                    </>
-                  )}
-                  <dt>API key</dt>
-                  <dd>
-                    {single.has_api_key ? (
-                      <span class="pill ok">configured</span>
-                    ) : (
-                      <span class="muted">none</span>
-                    )}
-                  </dd>
-                  <dt>Stream usage</dt>
-                  <dd>{single.inject_stream_usage ? 'inject enabled' : 'pass-through'}</dd>
-                  <dt>Max body</dt>
-                  <dd class="mono num">{formatBytes(single.max_body_bytes)}</dd>
-                  <dt>Max concurrency</dt>
-                  <dd class="mono num">
-                    {defaultGroupCap > 0 ? defaultGroupCap : 'unlimited'}
-                    {defaultGroupOverridden && (
-                      <>
-                        <span class="pill info" style={{ marginLeft: '6px' }}>custom limits active</span>
-                        <span class="muted" style={{ marginLeft: '6px', fontSize: '11.5px' }}>
-                          (configured: {defaultConfiguredCap > 0 ? defaultConfiguredCap : 'unlimited'})
-                        </span>
-                      </>
-                    )}
-                  </dd>
-                  <dt>Queue</dt>
-                  <dd class="mono">
-                    {formatQueueSummary(defaultQueueTimeout)}
-                {defaultQueueTimeout && defaultGroup ? `, turns of ${defaultGroup.turn_duration}` : ''}
-                  </dd>
-                  <dt>Header timeout</dt>
-                  <dd class="mono">{single.header_timeout}</dd>
-                  <dt>Stream write</dt>
-                  <dd class="mono">{single.stream_write_timeout}</dd>
-                  {single.strip_model_prefixes && single.strip_model_prefixes.length > 0 && (
-                    <>
-                      <dt>Strip prefixes</dt>
-                      <dd class="mono">{single.strip_model_prefixes.join(', ')}</dd>
-                    </>
-                  )}
-                  {single.retry_on_status && single.retry_on_status.length > 0 && (
-                    <>
-                      <dt>Retry statuses</dt>
-                      <dd class="mono">{single.retry_on_status.join(', ')}</dd>
-                    </>
-                  )}
-                </dl>
-              </div>
-            </section>
-          </div>
-          {policyPanel}
-        </>
-      ) : (
-        <>
           <div class="settings-grid">
             {instancePanel}
             {policyPanel}
           </div>
 
-          {isMultiGroup && (
-            <section id="groups" class="panel">
+            <section id="pools" class="panel">
               <div class="panel-head">
                 <h2 class="panel-title">
-                  Contention Groups
-                  <span class="tab-count num">{groups.length}</span>
+                  Pools
+                  <span class="tab-count num">{pools.length}</span>
                   <InfoTip
-                    text="Upstreams in the same contention group share one queue, the concurrency limit, and the RAM."
-                    label="About contention groups"
+                    text="Upstreams in the same pool share one queue, the concurrency limit, and the RAM."
+                    label="About pools"
                   />
                 </h2>
               </div>
@@ -445,7 +273,7 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                 <table class="data">
                   <thead>
                     <tr>
-                      <th>Group</th>
+                      <th>Pool</th>
                       <th>Max Concurrency</th>
                       <th>Queue</th>
                       <th>Turn</th>
@@ -453,7 +281,7 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                         <span class="th-label">
                           RAM limit
                           <InfoTip
-                            text="Requests wait for RAM only when the limit is known: from groups.<id>.memory in the config, or reported by oMLX. When it is not set, nothing waits for RAM."
+                            text="Requests wait for RAM only when the limit is known: from pools.<id>.memory in the config, or reported by oMLX. When it is not set, nothing waits for RAM."
                             label="About the RAM limit"
                           />
                         </span>
@@ -462,8 +290,8 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                     </tr>
                   </thead>
                   <tbody>
-                    {groups.map((g) => {
-                      const liveG = statusGroupsById[g.id]
+                    {pools.map((g) => {
+                      const liveG = statusPoolsById[g.id]
                       const effCap = liveG ? liveG.concurrency.max : g.max_concurrent_requests
                       const effTimeout = liveG ? liveG.queue_timeout : g.queue_timeout
                       const isOv = Boolean(liveG?.capacity_overridden)
@@ -488,7 +316,7 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                         </td>
                         <td class="mono num">{g.turn_duration}</td>
                         <td class={g.memory_bytes ? 'mono num' : 'muted'}>
-                          {g.memory_bytes ? formatGiB(g.memory_bytes) : reportsMemoryLimit(cfg, g) ? 'from oMLX' : 'not set'}
+                          {g.memory_bytes ? formatGiB(g.memory_bytes) : 'not set'}
                         </td>
                         <td>
                           {g.upstreams.length > 0 ? (
@@ -524,7 +352,6 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                 </table>
               </div>
             </section>
-          )}
 
           <section id="upstreams" class="panel">
             <div class="panel-head">
@@ -541,7 +368,7 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
               <table class="data table-fixed" style={{ minWidth: '700px' }}>
                 <colgroup>
                   <col style={{ width: '24%' }} />
-                  {isMultiGroup && <col style={{ width: '14%' }} />}
+                  <col style={{ width: '14%' }} />
                   <col style={{ width: '13%' }} />
                   <col />
                   <col style={{ width: '110px' }} />
@@ -550,7 +377,7 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                 <thead>
                   <tr>
                     <th>Upstream</th>
-                    {isMultiGroup && <th>Group</th>}
+                    <th>Pool</th>
                     <th>Type</th>
                     <th>URL</th>
                     <th>API Key</th>
@@ -558,22 +385,16 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                   </tr>
                 </thead>
                 <tbody>
-                  {upstreams.map((u, idx) => {
-                    const rowKey = upstreamRowKey(u, idx)
-                    const live = liveUpstreamsById[u.id ?? '']
+                  {upstreams.map((u) => {
+                    const live = liveUpstreamsById[u.id]
                     const liveMem = formatLiveMemory(live?.runtime)
-                    const isFocused = Boolean(
-                      focusedUpstream &&
-                        (rowKey === focusedUpstream || u.name === focusedUpstream || u.id === focusedUpstream),
-                    )
-                    const expanded = Boolean(expandedUpstreams[rowKey])
-                    const displayLabel = u.name || u.id || u.url
-                    const colCount = isMultiGroup ? 6 : 5
+                    const isFocused = Boolean(focusedUpstream && (u.name === focusedUpstream || u.id === focusedUpstream))
+                    const expanded = Boolean(expandedUpstreams[u.id])
                     return (
                       <>
                         <tr
-                          id={`upstream-${rowKey}`}
-                          key={rowKey}
+                          id={`upstream-${u.id}`}
+                          key={u.id}
                           class={`clickable${isFocused ? ' row-focused' : ''}`}
                           {...rowKeys}
                           onClick={(e) => {
@@ -581,19 +402,17 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                             if (target?.closest('button, a')) {
                               return
                             }
-                            toggleUpstream(rowKey)
+                            toggleUpstream(u.id)
                           }}
                         >
                           <td>
-                            <div class="cell-main">{u.name || u.id || '-'}</div>
-                            {u.name && u.id && u.name !== u.id && (
+                            <div class="cell-main">{u.name}</div>
+                            {u.name !== u.id && (
                               <div class="muted mono cell-sub">{u.id}</div>
                             )}
                           </td>
-                          {isMultiGroup && (
-                            <td>{u.group ? (groupNames[u.group] ?? u.group) : 'default'}</td>
-                          )}
-                          <td class="muted">{u.type ? upstreamTypeLabel(u.type) : '-'}</td>
+                          <td>{poolNames[u.pool] ?? u.pool}</td>
+                          <td class="muted">{upstreamTypeLabel(u.type)}</td>
                           <td class="mono">{u.url}</td>
                           <td>
                             {u.has_api_key ? (
@@ -607,8 +426,8 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                               type="button"
                               class={`row-expand-btn ${expanded ? 'open' : ''}`}
                               aria-expanded={expanded}
-                              aria-label={`Toggle transport details for ${displayLabel}`}
-                              onClick={() => toggleUpstream(rowKey)}
+                              aria-label={`Toggle transport details for ${u.name}`}
+                              onClick={() => toggleUpstream(u.id)}
                             >
                               <svg
                                 viewBox="0 0 12 12"
@@ -627,8 +446,8 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                           </td>
                         </tr>
                         {expanded && (
-                          <tr key={`${rowKey}:detail`} class="upstream-detail-row">
-                            <td colSpan={colCount}>
+                          <tr key={`${u.id}:detail`} class="upstream-detail-row">
+                            <td colSpan={6}>
                               <div class="upstream-detail-grid">
                                 <div class="upstream-detail-item">
                                   <span class="upstream-detail-label">Health</span>
@@ -650,13 +469,13 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                                 <div class="upstream-detail-item">
                                   <span class="upstream-detail-label">Models</span>
                                   <span class="upstream-detail-value num">
-                                    {onNavigate && u.id ? (
+                                    {onNavigate ? (
                                       <a
                                         href={appURL(buildURL('/models', { upstream: u.id }))}
                                         class="link-plain"
                                         onClick={(e) => {
                                           e.preventDefault()
-                                          onNavigate(buildURL('/models', { upstream: u.id! }))
+                                          onNavigate(buildURL('/models', { upstream: u.id }))
                                         }}
                                       >
                                         {live?.model_count ?? 0}{' '}
@@ -680,12 +499,6 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                                   </span>
                                 </div>
                                 <div class="upstream-detail-item">
-                                  <span class="upstream-detail-label">Max body</span>
-                                  <span class="upstream-detail-value mono num">
-                                    {formatBytes(u.max_body_bytes)}
-                                  </span>
-                                </div>
-                                <div class="upstream-detail-item">
                                   <span class="upstream-detail-label">Header timeout</span>
                                   <span class="upstream-detail-value mono">{u.header_timeout}</span>
                                 </div>
@@ -701,15 +514,7 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                                     </span>
                                   </div>
                                 )}
-                                {u.strip_model_prefixes && u.strip_model_prefixes.length > 0 && (
-                                  <div class="upstream-detail-item">
-                                    <span class="upstream-detail-label">Strip prefixes</span>
-                                    <span class="upstream-detail-value mono">
-                                      {u.strip_model_prefixes.join(', ')}
-                                    </span>
-                                  </div>
-                                )}
-                                {u.retry_on_status && u.retry_on_status.length > 0 && (
+                                {u.retry_on_status.length > 0 && (
                                   <div class="upstream-detail-item">
                                     <span class="upstream-detail-label">Retry statuses</span>
                                     <span class="upstream-detail-value mono">
@@ -728,8 +533,42 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
               </table>
             </div>
           </section>
-        </>
-      )}
+
+      <section id="users" class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">
+            Configured Users
+            <span class="tab-count num">{cfg.users.length}</span>
+            <InfoTip
+              text="A user with an identity can also use the trusted listener, without an API key."
+              label="About configured users"
+            />
+          </h2>
+        </div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Role</th>
+                <th>Identity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cfg.users.map((u) => (
+                <tr key={u.id}>
+                  <td>
+                    <div class="cell-main">{u.name}</div>
+                    {u.name !== u.id && <div class="muted mono cell-sub">{u.id}</div>}
+                  </td>
+                  <td>{u.role}</td>
+                  <td class="mono muted">{u.identity || '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section id="clients" class="panel">
         <div class="panel-head">
@@ -737,7 +576,7 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
             Configured Clients
             <span class="tab-count num">{cfg.clients.length}</span>
             <InfoTip
-              text="Callers mapped to users. API key secrets are never returned by the Control API."
+              text="Each client has its own API key and belongs to one user. The Control API never returns the keys."
               label="About configured clients"
             />
           </h2>
@@ -748,8 +587,6 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
               <tr>
                 <th>Client ID</th>
                 <th>User</th>
-                <th>API Key</th>
-                <th>Identity</th>
                 <th>Model Kinds</th>
               </tr>
             </thead>
@@ -758,14 +595,6 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
                 <tr key={c.id}>
                   <td class="mono">{c.id}</td>
                   <td class="mono">{c.user}</td>
-                  <td>
-                    {c.has_key ? (
-                      <span class="pill ok">set</span>
-                    ) : (
-                      <span class="muted">none</span>
-                    )}
-                  </td>
-                  <td class="mono muted">{c.identity || '-'}</td>
                   <td>
                     {c.model_kinds && c.model_kinds.length > 0 ? (
                       <span class="pill-list">

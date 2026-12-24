@@ -27,31 +27,31 @@ sum by (model) (rate(kapi_stream_output_tokens_total[5m]))
   / sum by (model) (rate(kapi_decode_seconds_total[5m]))
 ```
 
-The label `user` contains the ID. `kapi_user_info` maps it to the name. A model which `kapi` does not know has `model="unknown"`.
+The label `model` contains the [full name](CONFIGURE.md#model-names), such as `mac/qwen3-30b`. The label `user` contains the ID. `kapi_user_info` maps it to the name.
 
 ## Access and limits
 
 | Metric | Meaning |
 |---|---|
-| `kapi_user_access_state` | `0` normal, `5` paused, `6` paused without an end, `7` low, `8` high, `9` top, `10` exclusive, `11` blocked by exclusive access of another user. |
-| `kapi_user_available_at_timestamp_seconds` | When the user can send requests again. `0` is now, `-1` is unknown. |
 | `kapi_user_budget_used_seconds`, `kapi_user_budget_limit_seconds` | Used and allowed active time, by `user` and `budget`. |
 | `kapi_user_budget_available_timestamp_seconds` | When a limit stops blocking the user. `0` means that it does not block. |
 | `kapi_model_member_enabled` | `1` when members can use the model. |
 | `kapi_auth_rejected_total` | Requests with a wrong or missing login, by `listener` and `reason`. |
 
-## Groups and servers
+## Pools and servers
+
+Metrics which begin with `kapi_pool_` have the label `pool`.
 
 | Metric | Meaning |
 |---|---|
-| `kapi_group_active_requests`, `kapi_group_queued_requests` | Running and waiting requests. |
-| `kapi_group_max_concurrent_requests` | Limit of running requests, `0` for no limit. |
-| `kapi_group_access_level` | Highest access level in the group: `0` normal, `1` high, `2` top, `3` exclusive. |
-| `kapi_group_access_level_end_timestamp_seconds` | When this access level ends. `0` means normal, or no end. |
-| `kapi_group_user_access_state` | Like `kapi_user_access_state`, for each group. |
+| `kapi_pool_active_requests`, `kapi_pool_queued_requests` | Running and waiting requests. |
+| `kapi_pool_max_concurrent_requests` | Limit of running requests, `0` for no limit. |
+| `kapi_pool_access_level` | Highest access level in the pool: `0` normal, `1` high, `2` top, `3` exclusive. |
+| `kapi_pool_access_level_end_timestamp_seconds` | When this access level ends. `0` means normal, or no end. |
+| `kapi_pool_user_access_state` | Access of a `user`: `0` normal, `5` paused, `6` paused without an end, `7` low, `8` high, `9` top, `10` exclusive, `11` blocked by exclusive access of another user. |
+| `kapi_pool_user_available_at_timestamp_seconds` | When the user can send requests again. `0` is now, `-1` is unknown. |
 | `kapi_upstream_memory_used_bytes`, `kapi_upstream_memory_limit_bytes` | Memory which the AI server reports. |
 | `kapi_model_loaded` | `1` when the model is in memory. |
-| `kapi_max_concurrent_requests` | Limit which is set for the primary server. |
 | `kapi_storage_errors_total` | Errors of the request history. |
 
 ## Grafana dashboards

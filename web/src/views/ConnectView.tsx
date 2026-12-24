@@ -9,6 +9,7 @@ import {
   buildCodexConfig,
   buildOpenCodeConfig,
   buildQuickTestCommands,
+  connectModelName,
   defaultChatModelId,
   eligibleChatModels,
   formatContextWindow,
@@ -158,7 +159,7 @@ function CodeBlockCard({
 }
 
 function formatModelOption(m: ConnectModel): string {
-  const parts = [m.id]
+  const parts = [connectModelName(m)]
   if (m.kind) {
     parts.push(`[${m.kind}]`)
   }
@@ -248,8 +249,10 @@ export function ConnectView({
     if (!search) {
       return ''
     }
-    return new URLSearchParams(search).get('model') ?? ''
-  }, [search])
+    const name = new URLSearchParams(search).get('model') ?? ''
+    const models: ConnectModel[] = (adminStatus ?? status)?.models ?? []
+    return models.find((m) => m.id === name || m.short_name === name)?.id ?? name
+  }, [search, adminStatus, status])
 
   const isAdminAPIKeyMode = Boolean(adminStatus) && !previewMode
   const adminProxyURL = adminStatus?.ui?.proxy_url?.trim().replace(/\/+$/, '') || ''
@@ -393,6 +396,7 @@ export function ConnectView({
   )
 
   const chatModel = chatModels.find((m) => m.id === selectedChatModel)
+  const anyModel = allModels.find((m) => m.id === selectedAnyModel)
   const claudeOutput = useMemo(() => {
     if (!chatModel) {
       return ''
@@ -408,8 +412,8 @@ export function ConnectView({
   )
 
   const quickTest = useMemo(
-    () => buildQuickTestCommands(target, selectedChatModel),
-    [target, selectedChatModel],
+    () => buildQuickTestCommands(target, chatModel ? connectModelName(chatModel) : ''),
+    [target, chatModel],
   )
 
   const noModels = allModels.length === 0
@@ -653,7 +657,7 @@ export function ConnectView({
                           checked={checked}
                           onChange={() => toggleOpenCodeModel(m.id)}
                         />
-                        <span class="mono connect-model-id">{m.id}</span>
+                        <span class="mono connect-model-id">{connectModelName(m)}</span>
                         <KindPill kind={m.kind} />
                         {ctxLabel && <span class="pill num">{ctxLabel}</span>}
                         {caps.map((cap) => (
@@ -785,7 +789,7 @@ export function ConnectView({
                       ))}
                     </select>
                     <CopyButton
-                      value={selectedAnyModel}
+                      value={anyModel ? connectModelName(anyModel) : ''}
                       disabled={actionsDisabled}
                       disabledTitle={disabledTitle}
                       onNotify={onNotify}

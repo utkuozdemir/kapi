@@ -18,9 +18,10 @@ The portal has its own address, the trusted-header listener:
 trusted_proxy_listen: "127.0.0.1:8081"
 trusted_header: Tailscale-User-Login
 
-clients:
-  bob_tailnet:
-    user: bob
+users:
+  bob:
+    name: Bob
+    role: member
     identity: bob@example.com # the value of the header
 ```
 
@@ -35,7 +36,7 @@ tailscale serve --bg --https=443 http://127.0.0.1:8081
 > [!IMPORTANT]
 > `kapi` believes the header. Anyone who can open this port directly can claim to be anyone. Listen on `127.0.0.1`, or allow only the proxy with a `NetworkPolicy`.
 
-On this address, tools do not need an API key either, because the proxy already identified the user.
+On this address, tools do not need an API key either, because the proxy already identified the user. In the statistics, these requests appear under the client `<user>_trusted`, such as `bob_trusted`.
 
 ## Adding users automatically
 

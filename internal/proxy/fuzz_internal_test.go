@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,15 +36,16 @@ func FuzzParseDiscoveredModels(f *testing.F) {
 		string(config.ModelKindDecision):  true,
 	}
 
-	f.Fuzz(func(t *testing.T, data []byte, upstreamName string) {
-		_ = parseRawModelItems(data)
-		models, err := parseDiscoveredModels(data, upstreamName)
+	f.Fuzz(func(t *testing.T, data []byte, upstreamID string) {
+		items := parseRawModelItems(data, upstreamID)
+		models, err := parseDiscoveredModels(data, upstreamID)
 		if err != nil {
 			return
 		}
 
 		for _, m := range models {
-			require.NotEmpty(t, m.ID)
+			require.True(t, strings.HasPrefix(m.ID, upstreamID+"/"), m.ID)
+			require.Contains(t, items, m.ID)
 			require.True(t, validKinds[m.Kind], "unexpected kind %q", m.Kind)
 			require.GreaterOrEqual(t, m.ContextWindow, 0)
 			switch m.LoadState {
@@ -67,7 +69,7 @@ func TestParseDiscoveredModelsContextWindow(t *testing.T) {
 		{"id":"loaded","meta":{"n_ctx":2048}}
 	]}`)
 
-	got, err := parseDiscoveredModels(raw, "default")
+	got, err := parseDiscoveredModels(raw, "mac")
 	require.NoError(t, err)
 	require.Len(t, got, 6)
 	require.Equal(t, 65536, got[0].ContextWindow)
@@ -78,7 +80,7 @@ func TestParseDiscoveredModelsContextWindow(t *testing.T) {
 	require.Equal(t, 2048, got[5].ContextWindow)
 
 	for _, m := range got {
-		require.Equal(t, m.ID == "falls-back", m.ContextFixed, m.ID)
+		require.Equal(t, m.ID == "mac/falls-back", m.ContextFixed, m.ID)
 	}
 }
 
@@ -97,7 +99,7 @@ func FuzzModelsFilterByKind(f *testing.F) {
 		}
 
 		cfg := config.Default()
-		cfg.Upstream.URL = "http://127.0.0.1:8000"
+		SetUpstream(&cfg, config.UpstreamConfig{URL: "http://127.0.0.1:8000"})
 		cfg.Users = map[string]config.UserConfig{
 			"u": {Name: "U", Role: config.RoleAdmin},
 		}
@@ -109,8 +111,8 @@ func FuzzModelsFilterByKind(f *testing.F) {
 		require.NoError(t, err)
 
 		normDisc := config.NormalizeModelKind(discoveredKind)
-		dm := policy.DiscoveredModel{ID: modelID, Upstream: "default", Kind: normDisc}
-		eng.UpdateDiscoveredModelsWithRoutes([]policy.DiscoveredModel{dm}, map[string][]string{modelID: {"default"}})
+		dm := policy.DiscoveredModel{ID: "mac/" + modelID, Kind: normDisc}
+		eng.UpdateDiscoveredModelsWithMeta([]policy.DiscoveredModel{dm})
 
 		srv, err := New(cfg, eng, nil, nil, slog.New(slog.DiscardHandler))
 		require.NoError(t, err)
@@ -130,15 +132,14 @@ func FuzzModelsFilterByKind(f *testing.F) {
 		}
 		cl := clientEntry{id: "c", userID: "u", role: role, modelKinds: kinds}
 
-		srv.hasHealthyModels = true
-		srv.cachedModels = []policy.DiscoveredModel{dm}
-		srv.cachedRawItems = map[string]map[string]json.RawMessage{
-			"default": {modelID: json.RawMessage(`{"id":"m"}`)},
+		srv.lastModels["mac"] = upstreamModels{
+			models:   []policy.DiscoveredModel{dm},
+			rawItems: map[string]json.RawMessage{dm.ID: json.RawMessage(`{"id":"m"}`)},
 		}
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, modelsPath, nil)
 		items, ok := srv.modelItems(httptest.NewRecorder(), req, cl, "")
 		require.True(t, ok)
-		one, ok := srv.modelItems(httptest.NewRecorder(), req, cl, modelID)
+		one, ok := srv.modelItems(httptest.NewRecorder(), req, cl, dm.ID)
 		require.True(t, ok)
 		require.Equal(t, items, one)
 

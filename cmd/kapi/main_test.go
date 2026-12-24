@@ -15,12 +15,12 @@ import (
 
 func TestBuildHTTPServersTimeouts(t *testing.T) {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.TrustedProxyListen = "127.0.0.1:8081"
 	cfg.TrustedHeader = "Tailscale-User-Login"
-	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
-	cfg.Clients = map[string]config.ClientConfig{
-		"alice_cli": {User: "alice", Key: "k1", Identity: "alice@example.com"},
+	cfg.Users = map[string]config.UserConfig{
+		"alice": {Name: "Alice", Role: config.RoleAdmin, Identity: "alice@example.com"},
 	}
 
 	eng, err := policy.New(cfg, "", time.Now)
@@ -30,7 +30,7 @@ func TestBuildHTTPServersTimeouts(t *testing.T) {
 	proxySrv, err := proxy.New(cfg, eng, nil, nil, logger)
 	require.NoError(t, err)
 
-	adminSrv, err := admin.New(eng, proxySrv, nil, nil, logger)
+	adminSrv, err := admin.New(eng, nil, nil, logger)
 	require.NoError(t, err)
 
 	servers := buildHTTPServers(cfg, "test", proxySrv, adminSrv)
@@ -54,4 +54,20 @@ func TestBuildHTTPServersTimeouts(t *testing.T) {
 	require.Equal(t, adminReadTimeout, adminHTTP.ReadTimeout)
 	require.Equal(t, adminWriteTimeout, adminHTTP.WriteTimeout)
 	require.Equal(t, idleTimeout, adminHTTP.IdleTimeout)
+}
+
+func TestOldUpstreamID(t *testing.T) {
+	mac := map[string]config.UpstreamConfig{"mac": {}}
+	two := map[string]config.UpstreamConfig{"mac": {}, "pc": {}}
+	for name, tt := range map[string]struct {
+		cfg  config.Config
+		want string
+	}{
+		"one upstream":         {config.Config{Upstreams: mac}, "mac"},
+		"first default":        {config.Config{Upstreams: two, DefaultUpstreams: []string{"pc", "mac"}}, "pc"},
+		"unclear":              {config.Config{Upstreams: two}, ""},
+		"default still in use": {config.Config{Upstreams: map[string]config.UpstreamConfig{"default": {}}}, ""},
+	} {
+		require.Equal(t, tt.want, oldUpstreamID(tt.cfg), name)
+	}
 }

@@ -31,7 +31,7 @@
       "id": 1,
       "type": "stat",
       "title": "Access Status",
-      "description": "The highest access level which a user of the group has now.",
+      "description": "The highest access level which a user of the pool has now.",
       "gridPos": {
         "x": 0,
         "y": 1,
@@ -74,8 +74,8 @@
         {
           "refId": "A",
           "instant": true,
-          "legendFormat": "{{group}}",
-          "expr": "kapi_group_access_level"
+          "legendFormat": "{{pool}}",
+          "expr": "kapi_pool_access_level"
         }
       ]
     },
@@ -108,8 +108,8 @@
         {
           "refId": "A",
           "instant": true,
-          "legendFormat": "{{group}}",
-          "expr": "((kapi_group_access_level_end_timestamp_seconds > 0) * 1000) or (kapi_group_access_level_end_timestamp_seconds <= 0)"
+          "legendFormat": "{{pool}}",
+          "expr": "((kapi_pool_access_level_end_timestamp_seconds > 0) * 1000) or (kapi_pool_access_level_end_timestamp_seconds <= 0)"
         }
       ]
     },

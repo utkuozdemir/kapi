@@ -1,0 +1,50 @@
+# Two machines which have some of the same models.
+#
+# Each machine has its own memory, so each server gets its own pool and its own queue.
+# This is the default, and no pools have to be declared.
+
+admin_listen: 127.0.0.1:9090 # the admin UI has no login
+state_file: /var/lib/kapi/state.yaml
+
+upstreams:
+  mac:
+    name: Mac Studio
+    type: omlx
+    url: http://192.0.2.10:8000
+  desktop:
+    name: Desktop
+    type: ollama
+    url: http://192.0.2.20:11434
+
+# A name such as qwen3-30b leads to the first server in this list which has the model.
+# mac/qwen3-30b and desktop/qwen3-30b always lead to the named server.
+default_upstreams: [mac, desktop]
+
+# Optional limits for one of the machines.
+pools:
+  desktop:
+    max_concurrent_requests: 2
+    memory: 24GiB # needed when the server does not report how much memory it can use
+
+models:
+  mac/qwen3-30b:
+    tags: [coding]
+
+policy:
+  default_member_access: allow
+
+users:
+  alice:
+    name: Alice
+    role: admin
+  bob:
+    name: Bob
+    role: member
+
+clients:
+  alice_cli:
+    user: alice
+    key: replace-with-alice-key
+  bob_cli:
+    user: bob
+    key: replace-with-bob-key

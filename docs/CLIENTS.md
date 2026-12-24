@@ -19,6 +19,10 @@ clients:
     model_kinds: [chat] # list only chat models
 ```
 
+## Model names
+
+A tool can use the names from `GET /v1/models`. A name such as `qwen3-30b` works when its server is in `default_upstreams`. The full name, such as `mac/qwen3-30b`, always works. See [Model names](CONFIGURE.md#model-names).
+
 ## Supported endpoints
 
 | Endpoint | Used for |
@@ -37,7 +41,7 @@ An endpoint works when your AI server supports it. All of them also work under `
 `kapi` passes requests on as they are, with two exceptions:
 
 - For streaming requests, it asks the server to include the token usage. `inject_stream_usage: false` turns this off.
-- It removes a prefix such as `openai/` from the model name, if you list it in `strip_model_prefixes`.
+- It replaces the model name with the name which the AI server knows, so `mac/qwen3-30b` becomes `qwen3-30b`.
 
 ## Errors
 
@@ -47,7 +51,9 @@ Errors have the format of the API which the tool uses, OpenAI or Anthropic.
 |---|---|---|
 | `401` | | The API key is wrong or missing. |
 | `403` | `model_disabled` | An admin turned the model off for this user. |
+| `404` | `model_not_found` | No server has this model. |
 | `429` | `budget_exceeded` | The usage limit is reached. |
+| `502` | `upstream_error` | The AI server does not answer. |
 | `503` | `server_busy` | The request waited for too long, or the queue is full. Try again. |
 | `503` | `exclusive` | Another user has exclusive access. |
 | `503` | `request_aborted` | An admin canceled the request. |

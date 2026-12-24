@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -29,19 +27,9 @@ import (
 //go:embed static/logo.png static/logo-small.svg static/favicon.svg static/favicon-32.png static/apple-touch-icon.png
 var assets embed.FS
 
-const lazyRefreshCooldown = 30 * time.Second
-
-// ModelRefresher refreshes the discovered model catalog from the upstream server.
-type ModelRefresher interface {
-	RefreshModels(ctx context.Context) ([]string, error)
-}
-
 // Meta holds optional display metadata returned by the Control API.
 type Meta struct {
 	Version          string
-	UpstreamName     string
-	UpstreamType     string
-	UpstreamURL      string
 	DashboardURL     string
 	ProxyURL         string
 	ModelURLTemplate string
@@ -51,19 +39,16 @@ type Meta struct {
 
 // Server serves the loginless control UI, Control API, Prometheus /metrics, and /healthz on --admin-listen.
 type Server struct {
-	engine      *policy.Engine
-	refresher   ModelRefresher
-	gatherer    prometheus.Gatherer
-	activity    *activity.Store
-	logger      *slog.Logger
-	uiFS        fs.FS
-	api         http.Handler
-	mcp         http.Handler
-	portalAPI   http.Handler
-	portalMux   http.Handler
-	meta        Meta
-	refreshMu   sync.Mutex
-	lastRefresh time.Time
+	engine    *policy.Engine
+	gatherer  prometheus.Gatherer
+	activity  *activity.Store
+	logger    *slog.Logger
+	uiFS      fs.FS
+	api       http.Handler
+	mcp       http.Handler
+	portalAPI http.Handler
+	portalMux http.Handler
+	meta      Meta
 }
 
 // SetMeta configures optional display metadata (version, links) for the Control API.
@@ -90,7 +75,6 @@ func (s *Server) SetUIFS(fsys fs.FS) {
 // New constructs an admin Server.
 func New(
 	engine *policy.Engine,
-	refresher ModelRefresher,
 	gatherer prometheus.Gatherer,
 	store *activity.Store,
 	logger *slog.Logger,
@@ -105,12 +89,11 @@ func New(
 	}
 
 	s := &Server{
-		engine:    engine,
-		refresher: refresher,
-		gatherer:  gatherer,
-		activity:  store,
-		logger:    logger,
-		uiFS:      uiFS,
+		engine:   engine,
+		gatherer: gatherer,
+		activity: store,
+		logger:   logger,
+		uiFS:     uiFS,
 	}
 
 	if s.api, err = s.apiHandler(); err != nil {
@@ -240,7 +223,7 @@ func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, s.uiFS, name) //nolint:gosec // cleaned, prefixed with assets/, validated with fs.ValidPath
 }
 
-func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleSPA(w http.ResponseWriter, _ *http.Request) {
 	if !web.HasBuild(s.uiFS) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -249,8 +232,6 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-
-	s.maybeLazyRefresh(r.Context())
 
 	body, err := fs.ReadFile(s.uiFS, "index.html")
 	if err != nil {
@@ -290,7 +271,9 @@ func formatCooldown(d time.Duration) string {
 
 var hfRepoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 
-func resolveModelURL(id, explicitURL, tmpl string) string {
+// resolveModelURL returns the page of a model. The upstream is not part of the name there.
+func resolveModelURL(modelID, explicitURL, tmpl string) string {
+	_, id := config.SplitModelID(modelID)
 	if u := strings.TrimSpace(explicitURL); u != "" {
 		return config.RedactURLKeepQuery(u)
 	}
@@ -348,27 +331,4 @@ func computeOverallRanks(discovered []string, models map[string]config.ModelConf
 	}
 
 	return ranks, len(scored)
-}
-
-func (s *Server) maybeLazyRefresh(ctx context.Context) {
-	if s.refresher == nil || len(s.engine.Snapshot().DiscoveredModels) > 0 {
-		return
-	}
-
-	s.refreshMu.Lock()
-	if time.Since(s.lastRefresh) < lazyRefreshCooldown {
-		s.refreshMu.Unlock()
-
-		return
-	}
-
-	s.lastRefresh = time.Now()
-	s.refreshMu.Unlock()
-
-	refreshCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	if _, err := s.refresher.RefreshModels(refreshCtx); err != nil {
-		s.logger.Warn("lazy model refresh failed", "error", err)
-	}
 }

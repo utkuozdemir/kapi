@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -142,7 +141,7 @@ func TestParseDiscoveredModelsLlamaCPPRouterStatus(t *testing.T) {
 		]
 	}`)
 
-	models, err := parseDiscoveredModels(raw, "default")
+	models, err := parseDiscoveredModels(raw, "mac")
 	require.NoError(t, err)
 	require.Len(t, models, 5)
 	require.Equal(t, policy.ModelStateLoaded, models[0].LoadState)
@@ -152,7 +151,7 @@ func TestParseDiscoveredModelsLlamaCPPRouterStatus(t *testing.T) {
 	require.Empty(t, models[4].LoadState)
 }
 
-func TestRuntimePollingAndDuplicateRoutingJoin(t *testing.T) {
+func TestRuntimePolling(t *testing.T) {
 	omlx := fakebackend.New(fakebackend.Config{
 		Type:             "omlx",
 		APIKey:           "secret-omlx",
@@ -191,12 +190,8 @@ func TestRuntimePollingAndDuplicateRoutingJoin(t *testing.T) {
 	defer llama.Close()
 
 	cfg := config.Default()
-	cfg.Upstream = config.UpstreamConfig{
-		Type:   "omlx",
-		URL:    omlx.URL,
-		APIKey: "secret-omlx",
-	}
-	cfg.Upstreams = map[string]config.NamedUpstreamConfig{
+	cfg.Upstreams = map[string]config.UpstreamConfig{
+		"omlx_box":   {Type: "omlx", URL: omlx.URL, APIKey: "secret-omlx"},
 		"ollama_box": {Type: "ollama", URL: ollama.URL},
 		"lms_box":    {Type: "lmstudio", URL: lms.URL},
 		"llama_box":  {Type: "llamacpp", URL: llama.URL},
@@ -209,38 +204,48 @@ func TestRuntimePollingAndDuplicateRoutingJoin(t *testing.T) {
 	srv, err := New(cfg, eng, nil, nil, nil)
 	require.NoError(t, err)
 
-	ctx := context.Background()
-	_, err = srv.RefreshModels(ctx)
-	require.NoError(t, err)
-	for _, target := range srv.upstreams {
-		if runtimeEndpointPath(target.upType) != "" {
-			srv.pollRuntimeOnce(ctx, target, "")
+	ctx := t.Context()
+	poll := func() {
+		for _, target := range srv.upstreams {
+			if runtimeEndpointPath(target.upType) != "" {
+				srv.pollRuntimeOnce(ctx, target, "")
+			}
 		}
 	}
+	require.NoError(t, srv.RefreshModels(ctx))
+	poll()
+
+	states := func() map[string]policy.ModelLoadState {
+		out := make(map[string]policy.ModelLoadState)
+		for id, rt := range eng.Snapshot().ModelRuntime {
+			out[id] = rt.State
+		}
+
+		return out
+	}
+	want := map[string]policy.ModelLoadState{
+		"omlx_box/shared":        policy.ModelStateUnloaded,
+		"omlx_box/omlx-only":     policy.ModelStateLoaded,
+		"ollama_box/shared":      policy.ModelStateLoaded,
+		"ollama_box/ollama-cold": policy.ModelStateUnloaded,
+		"lms_box/lms-warm":       policy.ModelStateLoaded,
+		"llama_box/llama-router": policy.ModelStateLoading,
+	}
+	require.Equal(t, want, states())
+
+	// After a failed poll, the values of this upstream are unknown at once, but it stays healthy.
+	omlx.SetStatusError(503)
+	poll()
+	delete(want, "omlx_box/shared")
+	delete(want, "omlx_box/omlx-only")
+	require.Equal(t, want, states())
 
 	snap := eng.Snapshot()
-	require.True(t, snap.Upstream.Healthy)
-	// Duplicate "shared" routes to primary ("default", omlx), so it must report omlx's unloaded state.
-	require.Equal(t, "default", snap.ModelUpstreams["shared"])
-	require.Equal(t, policy.ModelStateUnloaded, snap.ModelRuntime["shared"].State)
-	require.Equal(t, policy.ModelStateLoaded, snap.ModelRuntime["omlx-only"].State)
-	require.Equal(t, policy.ModelStateUnloaded, snap.ModelRuntime["ollama-cold"].State)
-	require.Equal(t, policy.ModelStateLoaded, snap.ModelRuntime["lms-warm"].State)
-	require.Equal(t, policy.ModelStateLoading, snap.ModelRuntime["llama-router"].State)
-
-	// Poll failure clears stale runtime values immediately without marking upstream unhealthy.
-	omlx.SetStatusError(503)
-	for _, target := range srv.upstreams {
-		if runtimeEndpointPath(target.upType) != "" {
-			srv.pollRuntimeOnce(ctx, target, "")
-		}
+	require.NotEmpty(t, snap.UpstreamRuntime["omlx_box"].Error)
+	require.Nil(t, snap.UpstreamRuntime["omlx_box"].MemoryUsedBytes)
+	for _, up := range snap.Upstreams {
+		require.True(t, up.Healthy, up.ID)
 	}
-	snap = eng.Snapshot()
-	require.True(t, snap.Upstream.Healthy)
-	require.NotEmpty(t, snap.UpstreamRuntime["default"].Error)
-	require.Nil(t, snap.UpstreamRuntime["default"].MemoryUsedBytes)
-	_, stillPresent := snap.ModelRuntime["omlx-only"]
-	require.False(t, stillPresent)
 }
 
 func FuzzParseOMLXStatus(f *testing.F) {
@@ -293,7 +298,7 @@ func TestRealBackendPayloads(t *testing.T) {
 		raw := []byte(
 			`{"object":"list","data":[{"id":"/models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf","owned_by":"llamacpp","meta":{"n_ctx":2048,"n_ctx_train":32768}}]}`,
 		)
-		models, err := parseDiscoveredModels(raw, "default")
+		models, err := parseDiscoveredModels(raw, "mac")
 		require.NoError(t, err)
 		require.Len(t, models, 1)
 		require.Equal(t, 2048, models[0].ContextWindow)
@@ -303,7 +308,7 @@ func TestRealBackendPayloads(t *testing.T) {
 		raw := []byte(
 			`{"object":"list","data":[{"id":"Qwen2.5-0.5B-Instruct-Q4_K_M","owned_by":"llamacpp","status":{"value":"unloaded"},"context_length":4096}]}`,
 		)
-		models, err := parseDiscoveredModels(raw, "default")
+		models, err := parseDiscoveredModels(raw, "mac")
 		require.NoError(t, err)
 		require.Len(t, models, 1)
 		require.Equal(t, 4096, models[0].ContextWindow)
@@ -315,12 +320,12 @@ func TestRealBackendPayloads(t *testing.T) {
 			{"id":"weird-model","architecture":"llama","meta":"raw","context_length":"8192"},
 			{"id":"good-model","context_window":4096}
 		]}`)
-		models, err := parseDiscoveredModels(raw, "default")
+		models, err := parseDiscoveredModels(raw, "mac")
 		require.NoError(t, err)
 		require.Len(t, models, 2)
-		require.Equal(t, "weird-model", models[0].ID)
+		require.Equal(t, "mac/weird-model", models[0].ID)
 		require.Zero(t, models[0].ContextWindow)
-		require.Equal(t, "good-model", models[1].ID)
+		require.Equal(t, "mac/good-model", models[1].ID)
 		require.Equal(t, 4096, models[1].ContextWindow)
 	})
 
@@ -353,7 +358,7 @@ func TestRealBackendPayloads(t *testing.T) {
 
 	t.Run("omlx vlm sets vision capability", func(t *testing.T) {
 		raw := []byte(`{"object":"list","data":[{"id":"vlm-model","model_type":"vlm","context_window":32768}]}`)
-		models, err := parseDiscoveredModels(raw, "default")
+		models, err := parseDiscoveredModels(raw, "mac")
 		require.NoError(t, err)
 		require.Len(t, models, 1)
 		require.Equal(t, "chat", models[0].Kind)
@@ -366,7 +371,7 @@ func TestRealBackendPayloads(t *testing.T) {
 		raw := []byte(
 			`{"object":"list","data":[{"id":"vl-gguf","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"meta":{"n_ctx":4096}}]}`,
 		)
-		models, err := parseDiscoveredModels(raw, "default")
+		models, err := parseDiscoveredModels(raw, "mac")
 		require.NoError(t, err)
 		require.Len(t, models, 1)
 		require.Equal(t, 4096, models[0].ContextWindow)
@@ -494,9 +499,10 @@ func TestOllamaShowCachingAndEnrichment(t *testing.T) {
 	t.Cleanup(srvHTTP.Close)
 
 	cfg, err := config.LoadBytes([]byte(fmt.Sprintf(`
-upstream:
-  type: ollama
-  url: %s
+upstreams:
+  mac:
+    type: ollama
+    url: %s
 users:
   alice:
     name: Alice
@@ -515,24 +521,23 @@ clients:
 	require.NoError(t, err)
 
 	ctx := t.Context()
-	_, err = proxySrv.RefreshModels(ctx)
-	require.NoError(t, err)
+	require.NoError(t, proxySrv.RefreshModels(ctx))
 
 	target := proxySrv.upstreams[0]
 	require.Empty(t, proxySrv.pollRuntimeOnce(ctx, target, ""))
 
 	snap := eng.Snapshot()
 	// Loaded chat model keeps live /api/ps context_length (4096) and gains cached tools capability.
-	require.Equal(t, policy.ModelStateLoaded, snap.ModelRuntime["qwen2.5:0.5b"].State)
-	require.Equal(t, "chat", snap.ModelKinds["qwen2.5:0.5b"])
-	require.Equal(t, 4096, snap.ModelContextWindows["qwen2.5:0.5b"])
-	require.NotNil(t, snap.ModelCapabilities["qwen2.5:0.5b"].Tools)
-	require.True(t, *snap.ModelCapabilities["qwen2.5:0.5b"].Tools)
+	require.Equal(t, policy.ModelStateLoaded, snap.ModelRuntime["mac/qwen2.5:0.5b"].State)
+	require.Equal(t, "chat", snap.ModelKinds["mac/qwen2.5:0.5b"])
+	require.Equal(t, 4096, snap.ModelContextWindows["mac/qwen2.5:0.5b"])
+	require.NotNil(t, snap.ModelCapabilities["mac/qwen2.5:0.5b"].Tools)
+	require.True(t, *snap.ModelCapabilities["mac/qwen2.5:0.5b"].Tools)
 
 	// Unloaded embedding model gains kind and context_window from /api/show.
-	require.Equal(t, policy.ModelStateUnloaded, snap.ModelRuntime["all-minilm:latest"].State)
-	require.Equal(t, "embedding", snap.ModelKinds["all-minilm:latest"])
-	require.Equal(t, 256, snap.ModelContextWindows["all-minilm:latest"])
+	require.Equal(t, policy.ModelStateUnloaded, snap.ModelRuntime["mac/all-minilm:latest"].State)
+	require.Equal(t, "embedding", snap.ModelKinds["mac/all-minilm:latest"])
+	require.Equal(t, 256, snap.ModelContextWindows["mac/all-minilm:latest"])
 
 	// Second poll must not re-fetch cached models or retry backed-off failure immediately.
 	require.Empty(t, proxySrv.pollRuntimeOnce(ctx, target, ""))
@@ -543,8 +548,7 @@ clients:
 	modelsList = []string{"qwen2.5:0.5b"}
 	mu.Unlock()
 
-	_, err = proxySrv.RefreshModels(ctx)
-	require.NoError(t, err)
+	require.NoError(t, proxySrv.RefreshModels(ctx))
 	require.Empty(t, proxySrv.pollRuntimeOnce(ctx, target, ""))
 
 	_, kept := target.ollamaMeta["qwen2.5:0.5b"]
@@ -599,10 +603,11 @@ func TestOllamaDefaultKindAndRoundRobinNoStarvation(t *testing.T) {
 	t.Cleanup(srvHTTP.Close)
 
 	cfg, err := config.LoadBytes([]byte(fmt.Sprintf(`
-upstream:
-  type: ollama
-  url: %s
-  default_model_kind: chat
+upstreams:
+  mac:
+    type: ollama
+    url: %s
+    default_model_kind: chat
 users:
   alice:
     name: Alice
@@ -621,8 +626,7 @@ clients:
 	require.NoError(t, err)
 
 	ctx := t.Context()
-	_, err = proxySrv.RefreshModels(ctx)
-	require.NoError(t, err)
+	require.NoError(t, proxySrv.RefreshModels(ctx))
 
 	target := proxySrv.upstreams[0]
 	// Tick 1 hits first 8 failing models; tick 2 must advance past them to embed-9.
@@ -635,8 +639,8 @@ clients:
 
 	snap := eng.Snapshot()
 	// Backend-detected embedding kind wins over default_model_kind: chat.
-	require.Equal(t, "embedding", snap.ModelKinds["embed-9"])
-	require.Equal(t, 512, snap.ModelContextWindows["embed-9"])
+	require.Equal(t, "embedding", snap.ModelKinds["mac/embed-9"])
+	require.Equal(t, 512, snap.ModelContextWindows["mac/embed-9"])
 	// Unenriched models still fall back to default_model_kind: chat.
-	require.Equal(t, "chat", snap.ModelKinds["fail-0"])
+	require.Equal(t, "chat", snap.ModelKinds["mac/fail-0"])
 }

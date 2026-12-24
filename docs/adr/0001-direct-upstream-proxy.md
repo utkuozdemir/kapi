@@ -17,3 +17,7 @@
 ## Addendum (2026-12-21, ADR 0013)
 
 Duplicate model IDs across healthy upstreams are now retained as ordered candidate slices (`modelRoutes[model]`) rather than dropping later upstreams. Requests pick the first healthy candidate (honoring an optional `models.<id>.upstream` pin) once before body rewriting and admission, and bind both upstream and contention group to the request lease. Contention spillover is not performed.
+
+## Addendum (2026-12-24, ADR 0018)
+
+[ADR 0018](0018-pools-upstreams-models-and-names.md) replaces the failover between **Upstreams** with the same **Model**. The **Upstream** is now part of the name of a **Model**, and a request never moves to another **Upstream**. `models.<id>.upstream` is removed. The known **Models** of an **Upstream** which does not answer still stay in the list.

@@ -1,4 +1,4 @@
-import type { ActiveRequest, GroupStatus, Status, UserAccessLevel } from './api'
+import type { ActiveRequest, PoolStatus, Status, UserAccessLevel } from './api'
 
 export type AccessLevel = UserAccessLevel['level']
 
@@ -40,25 +40,24 @@ export function isRaised(level: AccessLevel): boolean {
   return level === 'high' || level === 'top' || level === 'exclusive'
 }
 
-export function accessLevelOf(group: GroupStatus | undefined, userId: string): UserAccessLevel | undefined {
-  return group?.access_levels?.find((l) => l.user === userId)
+export function accessLevelOf(pool: PoolStatus | undefined, userId: string): UserAccessLevel | undefined {
+  return pool?.access_levels?.find((l) => l.user === userId)
 }
 
 // Highest level first, as the API returns them.
-export function raisedAccessLevels(group: GroupStatus | undefined): UserAccessLevel[] {
-  return (group?.access_levels ?? []).filter((l) => isRaised(l.level))
+export function raisedAccessLevels(pool: PoolStatus | undefined): UserAccessLevel[] {
+  return (pool?.access_levels ?? []).filter((l) => isRaised(l.level))
 }
 
-// The requests which "Abort requests" stops. The same rule is in AbortRequestsInGroup in internal/policy.
-export function abortableRequests(status: Status, groupId?: string): ActiveRequest[] {
-  const groups = status.groups ?? []
-  const requests = status.requests.filter((r) => !groupId || r.group === groupId)
+// The requests which "Abort requests" stops. The same rule is in AbortRequestsInPool in internal/policy.
+export function abortableRequests(status: Status, poolId?: string): ActiveRequest[] {
+  const requests = status.requests.filter((r) => !poolId || r.pool === poolId)
   if (status.maintenance.enabled) {
     return requests
   }
   return requests.filter((r) => {
-    const group = groups.length === 1 ? groups[0] : groups.find((g) => g.id === r.group)
-    const raised = raisedAccessLevels(group)
+    const pool = status.pools.find((g) => g.id === r.pool)
+    const raised = raisedAccessLevels(pool)
     const kept = raised[0]?.level === 'exclusive' ? raised.slice(0, 1) : raised
     return !kept.some((l) => l.user === r.user)
   })

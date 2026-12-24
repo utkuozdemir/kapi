@@ -49,72 +49,81 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request, cl clientEn
 	_, _ = w.Write(items[0])
 }
 
+// lastAnswers returns the last answers of the upstreams, in the order of their IDs.
+func (s *Server) lastAnswers() []upstreamModels {
+	s.modelsMu.RLock()
+	defer s.modelsMu.RUnlock()
+
+	out := make([]upstreamModels, 0, len(s.lastModels))
+	for _, t := range s.upstreams {
+		if answer, ok := s.lastModels[t.id]; ok {
+			out = append(out, answer)
+		}
+	}
+
+	return out
+}
+
 // modelItems returns the models which the client may see, or only the one with the given ID. It writes the error
-// response and returns false when no upstream can be reached.
+// response and returns false when no upstream has answered since the start or the model is unknown.
 func (s *Server) modelItems(
 	w http.ResponseWriter,
 	r *http.Request,
 	cl clientEntry,
 	id string,
 ) ([]json.RawMessage, bool) {
-	s.routeMu.RLock()
-	hasHealthy := s.hasHealthyModels
-	s.routeMu.RUnlock()
-
-	if !hasHealthy {
-		_, healthyCount, err := s.fetchAllModels(r.Context())
-		if healthyCount == 0 {
-			if err != nil {
-				s.logger.Warn("upstream /v1/models discovery failed", "error", err)
-			}
-			writeError(w, r, http.StatusBadGateway, "upstream_error", "upstream unreachable", false)
+	if id != "" {
+		model, err := s.lookupModel(r.Context(), id)
+		if err != nil {
+			writeLookupError(w, r, id, err)
 
 			return nil, false
 		}
-	}
-	if id != "" {
-		id = s.discoveredModelName(id)
+		id = model
 	}
 
-	s.routeMu.RLock()
-	merged := s.cachedModels
-	rawByUpstream := s.cachedRawItems
-	s.routeMu.RUnlock()
+	answers := s.lastAnswers()
+	if len(answers) == 0 {
+		s.askAgain(r.Context())
+		answers = s.lastAnswers()
+	}
+	if len(answers) == 0 {
+		writeError(w, r, http.StatusBadGateway, "upstream_error", "upstream unreachable", false)
 
-	items := make([]json.RawMessage, 0, len(merged))
-	for _, dm := range merged {
-		if id != "" && dm.ID != id {
-			continue
-		}
-		if cl.role != config.RoleAdmin && !s.engine.IsModelAllowedForUser(cl.userID, dm.ID) {
-			continue
-		}
-		meta := s.engine.ModelMetadata(dm)
-		kind := cmp.Or(meta.Kind, string(config.ModelKindChat))
-		if len(cl.modelKinds) > 0 && !slices.Contains(cl.modelKinds, kind) {
-			continue
-		}
+		return nil, false
+	}
 
-		raw := rawByUpstream[dm.Upstream][dm.ID]
-		for i := 0; len(raw) == 0 && i < len(s.upstreams); i++ {
-			raw = rawByUpstream[s.upstreams[i].id][dm.ID]
-		}
-		if len(raw) > 0 {
+	items := []json.RawMessage{}
+	for _, answer := range answers {
+		for _, dm := range answer.models {
+			if id != "" && dm.ID != id {
+				continue
+			}
+			if cl.role != config.RoleAdmin && !s.engine.IsModelAllowedForUser(cl.userID, dm.ID) {
+				continue
+			}
+			meta := s.engine.ModelMetadata(dm)
+			kind := cmp.Or(meta.Kind, string(config.ModelKindChat))
+			if len(cl.modelKinds) > 0 && !slices.Contains(cl.modelKinds, kind) {
+				continue
+			}
+
 			kindIsSet := s.cfg.Models[dm.ID].Kind != ""
-			items = append(items, publicModelItem(raw, meta, kindIsSet))
+			items = append(items, publicModelItem(answer.rawItems[dm.ID], s.engine.ModelName(dm.ID), meta, kindIsSet))
 		}
 	}
 
 	return items, true
 }
 
-// publicModelItem adds the limits and capabilities to a model of the upstream, with the field names of OpenRouter.
+// publicModelItem sets the name and adds the limits and capabilities to a model of the upstream, with the field names of OpenRouter.
 // Some clients ignore a model with an unexpected type in one of these fields, so such values are replaced or removed.
-func publicModelItem(raw json.RawMessage, meta policy.ModelMetadata, kindIsSet bool) json.RawMessage {
+func publicModelItem(raw json.RawMessage, name string, meta policy.ModelMetadata, kindIsSet bool) json.RawMessage {
 	var item map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &item); err != nil || item == nil {
 		return raw
 	}
+	item["id"] = jsonOf(name)
 
 	provider := jsonObject(item["top_provider"])
 	deleteInvalidLimit(item, "context_length")

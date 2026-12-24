@@ -2,7 +2,7 @@
 
 `kapi` is a standalone, single-binary Go reverse proxy, access control panel, and Prometheus telemetry exporter for sharing a personal or homelab OpenAI-compatible AI server (`oMLX`, `Ollama`, `vLLM`, `llama.cpp`, `LM Studio`, `SGLang`) with a small group of people.
 
-Domain terms (**User**, **Client**, **Upstream**, **Model**, **Turn**, **Access Level**, **Pause**) are defined in [GLOSSARY.md](../GLOSSARY.md). Rationale for major decisions lives in [docs/adr/](adr/).
+Domain terms (**User**, **Client**, **Upstream**, **Pool**, **Model**, **Turn**, **Access Level**, **Pause**) are defined in [GLOSSARY.md](../GLOSSARY.md). Rationale for major decisions lives in [docs/adr/](adr/).
 
 ## 1. Listeners
 
@@ -20,13 +20,14 @@ Declarative configuration uses pure `koanf/v2` layering:
 3. Standard `koanf/providers/env/v2` (`KAPI_` prefix, `TransformFunc` stripping `KAPI_`, lowercasing, and replacing `__` with `.`), plus `mapstructure.StringToSliceHookFunc(",")` and `ErrorUnused: true`.
 4. CLI flags (`--proxy-listen`, `--admin-listen`, `--state-file`).
 
-`users` and `clients` are maps keyed by lowercase underscore-safe IDs (`^[a-z0-9]+(_[a-z0-9]+)*$`). `Validate()` fails fast if neither `upstream.url` nor `upstreams` is configured, if any `user.name` is empty or duplicated, if any client has neither `key` nor `identity` (or duplicates one), or if any client references an unknown user. `api_key` is optional so keyless local servers (`Ollama`, `llama.cpp`) work out of the box.
+`users`, `clients`, `upstreams` and `pools` are maps keyed by lowercase underscore-safe IDs (`^[a-z0-9]+(_[a-z0-9]+)*$`). `Validate()` fails fast if no upstream is configured, if any `user.name` is empty or duplicated, if any client has no `key`, if two clients have the same `key` or two users the same `identity`, if a client references an unknown user, if a `pool` is not declared or not used, or if a key in `models` does not begin with the ID of an upstream. `api_key` is optional so keyless local servers (`Ollama`, `llama.cpp`) work out of the box.
 
-Runtime UI state persists atomically (temp file + rename) to `--state-file` (`state.yaml`): per-**User** **Pause** `(until, reason)` (absent `until` means indefinite), per-**Model** `member_enabled` map, `user_model_access` per-**User** per-**Model** overrides (`allow` / `deny`), per-**Group** capacity overrides, and per-**Group** **Access Levels** with their end time. The queue and the **Turns** stay in memory. Normalized request events are stored separately in embedded pure-Go SQLite (ADR 0010).
+Runtime UI state persists atomically (temp file + rename) to `--state-file` (`state.yaml`): per-**User** **Pause** `(until, reason)` (absent `until` means indefinite), per-**Model** `member_enabled` map, `user_model_access` per-**User** per-**Model** overrides (`allow` / `deny`), per-**Pool** capacity overrides, and per-**Pool** **Access Levels** with their end time. The queue and the **Turns** stay in memory. Normalized request events are stored separately in embedded pure-Go SQLite (ADR 0010).
 
 ## 3. Proxy & Protocol Handling
 
-- **Client auth**: Constant-time lookup on `Authorization: Bearer <key>` or `x-api-key: <key>`. Upstream requests receive `Authorization: Bearer <upstream.api_key>` when `upstream.api_key` is set.
+- **Client auth**: Constant-time lookup on `Authorization: Bearer <key>` or `x-api-key: <key>`. Upstream requests receive `Authorization: Bearer <api_key>` when the upstream has an `api_key`.
+- **Model names** ([ADR 0018](adr/0018-pools-upstreams-models-and-names.md)): The full name is `<upstream>/<model>`. A name without an upstream leads to the first upstream in `default_upstreams` which offers the model, also when it is not healthy. For an unknown name, the upstreams which answered the last time are asked again at most once every 10 seconds, then the client gets `404`, or `502` when an upstream which could have the model never answered. Everything after the lookup uses the full name, and the upstream gets its own name for the model.
 - **Strict route allowlist**: Defined in `internal/proxy/routes.go` (`GET /v1/models`, `GET /v1/models/{id}`, `GET /v1/kapi/status`, `POST /v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/embeddings`, `/v1/messages`, `/v1/messages/count_tokens`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/rerank`, `/v1/systemone` for oMLX System One / TypeSafe decision models, `/v1/images/generations`, `/v1/images/edits`), with optional `/openai` prefix strip (`/openai/v1/*` -> `/v1/*`). All other paths return `404`.
 - **Model metadata**: `GET /v1/models` and `GET /v1/models/{id}` return the model of the upstream with the known limits and capabilities added: `context_length`, `top_provider.max_completion_tokens`, `architecture.input_modalities`, `architecture.output_modalities` and `supported_parameters` (the field names of OpenRouter). The config goes before the values of the upstream. Unknown values are left out. The values are information for clients, `kapi` does not enforce them.
 - **Error format**: Errors of `kapi` have the Anthropic format on `/v1/messages` and all paths below it, with the `kapi` code in `error.details.error_code`, and the OpenAI format on all other inference routes. Errors of the upstream are passed on unchanged. When the upstream does not answer within `header_timeout`, the client gets `504` (`upstream_timeout`).
@@ -38,38 +39,37 @@ Runtime UI state persists atomically (temp file + rename) to `--state-file` (`st
 
 ## 4. Policy Engine
 
-Evaluated atomically under one lock against `time.Now()` for the selected upstream's contention **Group** (ADR 0013):
+Evaluated atomically under one lock against `time.Now()` for the selected upstream's contention **Pool** (ADR 0013):
 0. Global maintenance drain mode (`503`).
-1. Exclusive access of another **User** to the target group. The request waits when Exclusive ends within `queue_timeout`, otherwise it gets `503`.
+1. Exclusive access of another **User** to the target pool. The request waits when Exclusive ends within `queue_timeout`, otherwise it gets `503`.
 2. **Pause** (timed or indefinite). Paused users get `503`.
 3. **Model** member access (`admin` exempt). Denied requests get `403`.
 4. Rolling active-time **Budgets** which are enforced for the **User** (by default for `member` only, or for nobody with `enforce: false`). Exhausted budgets get `429`.
 
-A request which passes these checks starts when its **Model** fits into memory and a slot is free. Otherwise it waits in the queue of the **Group** ([ADR 0016](adr/0016-fair-turns-instead-of-auto-reserve.md)), and the checks run again before it starts:
+A request which passes these checks starts when its **Model** fits into memory and a slot is free. Otherwise it waits in the queue of the **Pool** ([ADR 0016](adr/0016-fair-turns-instead-of-auto-reserve.md)), and the checks run again before it starts:
 
-- **Memory:** The sizes of the **Models** in use and of the requested one must add up to at most 90% of the limit. **Users** take **Turns** when their **Models** do not fit together.
-- **Slots:** `groups.<id>.max_concurrent_requests`, defaulting to `upstream.max_concurrent_requests`. Active **Users** with the same **Access Level** share it equally. `/v1/embeddings` is exempt.
+- **Memory:** The sizes of the **Models** in use and of the requested one must add up to at most 90% of the limit. `pools.<id>.memory` applies to the whole **Pool**, and the limit which an **Upstream** reports applies to its own **Models**. **Users** take **Turns** when their **Models** do not fit together.
+- **Slots:** `pools.<id>.max_concurrent_requests`, no limit by default. Active **Users** with the same **Access Level** share it equally. `/v1/embeddings` is exempt.
 - **Access Level:** Requests of a higher level go first, and High and Top keep their **Models** in memory during pauses. A **User** who has waited for half of `queue_timeout` is next, whatever their level is.
 
 A request which waits longer than `queue_timeout` gets `503` (`server_busy`) with `Retry-After` (`< 60s`) and IETF `RateLimit` headers. The other policy `503` responses include `x-should-retry: false` and omit `Retry-After`.
 
-When the upstream answers with a status from `retry_on_status` (default `[507]`), the request goes back into the queue with its original position and deadline, and starts when no other request is running in the group. The second rejection goes to the client.
+When the upstream answers with a status from `retry_on_status` (default `[507]`), the request goes back into the queue with its original position and deadline, and starts when no other request is running in the pool. The second rejection goes to the client.
 
 ## 5. Prometheus Metrics & Monitoring Templates
 
 A custom Prometheus collector emits fresh snapshots on every scrape (zero stale label churn):
-- `kapi_group_access_level{group}` (the highest one, `0=normal`, `1=high`, `2=top`, `3=exclusive`)
-- `kapi_group_access_level_end_timestamp_seconds{group}` (`0=normal, or no end`, `>0=unix seconds`)
-- `kapi_user_access_state{user}` (`0=allowed`, `5=denied_blocked`, `6=denied_blocked_indef`, `7=low`, `8=high`, `9=top`, `10=exclusive`, `11=denied_exclusive`)
-- `kapi_user_available_at_timestamp_seconds{user}` (`0=now`, `-1=indefinite`, `>0=unix seconds`)
+- `kapi_pool_access_level{pool}` (the highest one, `0=normal`, `1=high`, `2=top`, `3=exclusive`)
+- `kapi_pool_access_level_end_timestamp_seconds{pool}` (`0=normal, or no end`, `>0=unix seconds`)
 - `kapi_model_member_enabled{model}` (`0`/`1`)
 - `kapi_model_loaded{upstream, model}` (`1=loaded`, `0=loading or unloaded`)
 - `kapi_active_requests{user, client, model}`
 - `kapi_request_active_seconds_total{user, client, model}` (completed + elapsed in-flight)
-- `kapi_group_max_concurrent_requests{group}`
-- `kapi_group_active_requests{group}`
-- `kapi_group_queued_requests{group}`
-- `kapi_group_user_access_state{group, user}` (same encoding as `kapi_user_access_state`)
+- `kapi_pool_max_concurrent_requests{pool}`
+- `kapi_pool_active_requests{pool}`
+- `kapi_pool_queued_requests{pool}`
+- `kapi_pool_user_access_state{pool, user}` (`0=allowed`, `5=denied_blocked`, `6=denied_blocked_indef`, `7=low`, `8=high`, `9=top`, `10=exclusive`, `11=denied_exclusive`)
+- `kapi_pool_user_available_at_timestamp_seconds{pool, user}` (`0=now`, `-1=indefinite`, `>0=unix seconds`)
 
 Inference counters and histograms (`kapi_requests_total`, `kapi_input_tokens_total`, `kapi_cache_read_input_tokens_total`, `kapi_output_tokens_total`, `kapi_stream_output_tokens_total`, `kapi_decode_seconds_total`, `kapi_ttft_seconds`, `kapi_request_duration_seconds`, `kapi_denied_requests_total`) normalize unrecognized models to `model="unknown"`.
 

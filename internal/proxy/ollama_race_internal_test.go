@@ -36,23 +36,21 @@ func TestOllamaMetadataDoesNotChangePublishedModels(t *testing.T) {
 	}))
 	defer up.Close()
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
-	cfg.Upstream.Type = "ollama"
+	SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL, Type: "ollama"})
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"a": {User: "alice", Key: "k"}}
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
 	s, err := New(cfg, eng, nil, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	_, err = s.RefreshModels(t.Context())
-	require.NoError(t, err)
+	require.NoError(t, s.RefreshModels(t.Context()))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
 			for ctx.Err() == nil {
-				_ = eng.ModelRuntimeStateForUpstream(s.upstreams[0].id, "m1:latest")
+				_ = eng.ModelRuntimeState("mac/m1:latest")
 			}
 		})
 	}

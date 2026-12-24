@@ -21,17 +21,6 @@ import (
 	"github.com/utkuozdemir/kapi/internal/policy"
 )
 
-type fakeRefresher struct {
-	eng    *policy.Engine
-	models []string
-}
-
-func (f *fakeRefresher) RefreshModels(_ context.Context) ([]string, error) {
-	f.eng.UpdateDiscoveredModels(f.models)
-
-	return f.models, nil
-}
-
 func doAPI(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -55,7 +44,8 @@ func doAPI(t *testing.T, h http.Handler, method, path, body string) *httptest.Re
 
 func TestAdminSPAAndMetricsEndpoints(t *testing.T) {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin},
 		"bob":   {Name: "Bob", Role: config.RoleMember},
@@ -73,7 +63,6 @@ func TestAdminSPAAndMetricsEndpoints(t *testing.T) {
 
 	srv, err := admin.New(
 		eng,
-		&fakeRefresher{eng: eng, models: []string{"m1"}},
 		reg,
 		nil,
 		slog.New(slog.DiscardHandler),
@@ -106,14 +95,14 @@ func TestAdminSPAAndMetricsEndpoints(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/missing.js", nil))
 	require.Equal(t, http.StatusNotFound, rec.Code)
 
-	require.NoError(t, eng.SetAccessLevel("", "alice", policy.AccessLevelHigh, 0))
+	require.NoError(t, eng.SetAccessLevel("mac", "alice", policy.AccessLevelHigh, 0))
 
 	// Cross-origin changes are rejected by http.NewCrossOriginProtection with the API JSON error shape.
 	evilReq := httptest.NewRequestWithContext(
 		t.Context(),
 		http.MethodPut,
 		"/api/v1/users/alice/access-level",
-		strings.NewReader(`{"level":"normal"}`),
+		strings.NewReader(`{"level":"normal","pool":"mac"}`),
 	)
 	evilReq.Header.Set("Origin", "https://evil.example")
 	evilReq.Header.Set("Sec-Fetch-Site", "cross-site")
@@ -123,7 +112,7 @@ func TestAdminSPAAndMetricsEndpoints(t *testing.T) {
 	require.JSONEq(t,
 		`{"error":{"code":"forbidden","message":"cross-origin request rejected","type":"invalid_request_error"}}`,
 		rec.Body.String())
-	require.Len(t, eng.Snapshot().AccessLevels, 1)
+	require.Len(t, eng.Snapshot().Pools[0].AccessLevels, 1)
 
 	// Legacy routes are gone.
 	for _, tc := range []struct {
@@ -143,19 +132,20 @@ func TestAdminSPAAndMetricsEndpoints(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Contains(t, rec.Body.String(), `kapi_group_access_level{group="default"} 1`)
+	require.Contains(t, rec.Body.String(), `kapi_pool_access_level{pool="mac"} 1`)
 }
 
 func TestAdminUnbuiltUIFallback(t *testing.T) {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "k1"}}
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
 
-	srv, err := admin.New(eng, nil, nil, nil, slog.New(slog.DiscardHandler))
+	srv, err := admin.New(eng, nil, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	srv.SetUIFS(fstest.MapFS{".keep": {Data: nil}})
 	h := srv.Handler()
@@ -168,28 +158,25 @@ func TestAdminUnbuiltUIFallback(t *testing.T) {
 
 func TestAdminStatusModelURLsAndMaintenance(t *testing.T) {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "k1"}}
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"org/model-a", "custom-model", "local-slug"})
+	eng.UpdateDiscoveredModels([]string{"mac/org/model-a", "mac/custom-model", "mac/local-slug"})
 
 	srv, err := admin.New(
 		eng,
-		&fakeRefresher{eng: eng, models: []string{"org/model-a"}},
 		nil,
 		nil,
 		slog.New(slog.DiscardHandler),
 	)
 	require.NoError(t, err)
 	srv.SetMeta(admin.Meta{
-		UpstreamName:     "studio",
-		UpstreamType:     "omlx",
-		UpstreamURL:      "http://127.0.0.1:8000",
 		ModelURLTemplate: "https://huggingface.co/models?search={{.ID}}",
-		Models:           map[string]config.ModelConfig{"custom-model": {URL: "https://example.com/custom"}},
+		Models:           map[string]config.ModelConfig{"mac/custom-model": {URL: "https://example.com/custom"}},
 	})
 	h := srv.Handler()
 
@@ -198,20 +185,15 @@ func TestAdminStatusModelURLsAndMaintenance(t *testing.T) {
 
 	var st api.Status
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &st))
-	require.NotNil(t, st.Upstream.Name)
-	require.Equal(t, "studio", *st.Upstream.Name)
-	require.NotNil(t, st.Upstream.Type)
-	require.Equal(t, "omlx", *st.Upstream.Type)
-
 	urls := map[string]string{}
 	for _, m := range st.Models {
 		if m.Url != nil {
 			urls[m.Id] = *m.Url
 		}
 	}
-	require.Equal(t, "https://huggingface.co/org/model-a", urls["org/model-a"])
-	require.Equal(t, "https://example.com/custom", urls["custom-model"])
-	require.Equal(t, "https://huggingface.co/models?search=local-slug", urls["local-slug"])
+	require.Equal(t, "https://huggingface.co/org/model-a", urls["mac/org/model-a"])
+	require.Equal(t, "https://example.com/custom", urls["mac/custom-model"])
+	require.Equal(t, "https://huggingface.co/models?search=local-slug", urls["mac/local-slug"])
 
 	rec = doAPI(t, h, http.MethodPut, "/api/v1/maintenance", `{"reason":"swapping models"}`)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
@@ -224,14 +206,15 @@ func TestAdminStatusModelURLsAndMaintenance(t *testing.T) {
 
 func TestAdminFaviconAssets(t *testing.T) {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "k1"}}
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
 
-	srv, err := admin.New(eng, nil, nil, nil, slog.New(slog.DiscardHandler))
+	srv, err := admin.New(eng, nil, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	h := srv.Handler()
 
@@ -251,33 +234,6 @@ func TestAdminFaviconAssets(t *testing.T) {
 	}
 }
 
-func TestAdminLazyRefreshOnStatus(t *testing.T) {
-	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
-	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
-	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "k1"}}
-
-	eng, err := policy.New(cfg, "", time.Now)
-	require.NoError(t, err)
-
-	srv, err := admin.New(
-		eng,
-		&fakeRefresher{eng: eng, models: []string{"m1", "m2"}},
-		nil,
-		nil,
-		slog.New(slog.DiscardHandler),
-	)
-	require.NoError(t, err)
-	h := srv.Handler()
-
-	rec := doAPI(t, h, http.MethodGet, "/api/v1/status", "")
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	var st api.Status
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &st))
-	require.Len(t, st.Models, 2)
-}
-
 func FuzzAdminEndpoints(f *testing.F) {
 	f.Add(http.MethodGet, "/", "")
 	f.Add(http.MethodGet, "/users", "")
@@ -288,14 +244,15 @@ func FuzzAdminEndpoints(f *testing.F) {
 	f.Add(http.MethodGet, "/api/v1/status", "")
 	f.Add(http.MethodGet, "/api/v1/config", "")
 	f.Add(http.MethodGet, "/api/v1/activity?result=denied&limit=5", "")
-	f.Add(http.MethodPut, "/api/v1/users/alice/access-level", `{"level":"low"}`)
+	f.Add(http.MethodPut, "/api/v1/users/alice/access-level", `{"level":"low","pool":"mac"}`)
 	f.Add(http.MethodPut, "/api/v1/users/alice/pause", `{"duration":"30m","reason":"busy"}`)
-	f.Add(http.MethodPut, "/api/v1/users/alice/access-level", `{"group":"default","level":"high","duration":"20m"}`)
-	f.Add(http.MethodPatch, "/api/v1/models", `{"model":"m1","member_enabled":true}`)
-	f.Add(http.MethodPatch, "/api/v1/models/access", `{"rules":[{"user":"alice","model":"m1","access":"allow"}]}`)
+	f.Add(http.MethodPut, "/api/v1/users/alice/access-level", `{"pool":"mac","level":"high","duration":"20m"}`)
+	f.Add(http.MethodPatch, "/api/v1/models", `{"model":"mac/m1","member_enabled":true}`)
+	f.Add(http.MethodPatch, "/api/v1/models/access", `{"rules":[{"user":"alice","model":"mac/m1","access":"allow"}]}`)
 
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "k1"}}
 
@@ -303,11 +260,10 @@ func FuzzAdminEndpoints(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	eng.UpdateDiscoveredModels([]string{"m1"})
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 
 	srv, err := admin.New(
 		eng,
-		&fakeRefresher{eng: eng, models: []string{"m1"}},
 		nil,
 		nil,
 		slog.New(slog.DiscardHandler),

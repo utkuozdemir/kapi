@@ -31,13 +31,18 @@ type UpstreamRuntime struct {
 	MemoryUsedBytes  *int64
 	MemoryLimitBytes *int64
 	Error            string
-	Models           map[string]ModelRuntime
+	Models           map[string]ModelRuntime // by the name on the upstream when recorded, then by the full name
 	DefaultUnloaded  bool
 }
 
 // RecordUpstreamRuntime stores the latest successful runtime telemetry snapshot for upstreamID.
 func (e *Engine) RecordUpstreamRuntime(upstreamID string, rt UpstreamRuntime) {
 	rt.Error = ""
+	models := make(map[string]ModelRuntime, len(rt.Models))
+	for name, mr := range rt.Models {
+		models[config.ModelID(upstreamID, name)] = mr
+	}
+	rt.Models = models
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -51,14 +56,13 @@ func (e *Engine) RecordUpstreamRuntime(upstreamID string, rt UpstreamRuntime) {
 		e.memoryLimits[upstreamID] = *rt.MemoryLimitBytes
 	}
 	for id, mr := range rt.Models {
-		ref := modelRef{upstream: upstreamID, model: id}
-		if size := cmp.Or(positive(mr.SizeBytes), positive(mr.MemoryBytes)); size != 0 && size != e.modelSizes[ref] {
-			e.modelSizes[ref] = size
+		if size := cmp.Or(positive(mr.SizeBytes), positive(mr.MemoryBytes)); size != 0 && size != e.modelSizes[id] {
+			e.modelSizes[id] = size
 			changed = true
 		}
 	}
 	if changed {
-		e.dispatchLocked(e.upstreamGroups[upstreamID], e.now())
+		e.dispatchLocked(e.upstreamPools[upstreamID], e.now())
 	}
 }
 
@@ -85,29 +89,35 @@ func (e *Engine) ClearUpstreamRuntime(upstreamID string) {
 	e.mu.Unlock()
 }
 
-// ModelRuntimeStateForUpstream returns the current best-effort residency state for
-// (upstreamID, modelID) from the ephemeral in-memory telemetry map, or empty string when unknown.
-func (e *Engine) ModelRuntimeStateForUpstream(upstreamID, modelID string) ModelLoadState {
+// ModelRuntimeState returns whether a model is loaded, or an empty string when unknown.
+func (e *Engine) ModelRuntimeState(model string) ModelLoadState {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	return e.modelStateLocked(upstreamID, modelID)
+	return e.modelStateLocked(model)
 }
 
-func (e *Engine) modelStateLocked(upstreamID, modelID string) ModelLoadState {
+func (e *Engine) modelStateLocked(model string) ModelLoadState {
+	mr, _ := e.modelRuntimeLocked(model)
+
+	return mr.State
+}
+
+func (e *Engine) modelRuntimeLocked(model string) (ModelRuntime, bool) {
+	upstreamID, _ := config.SplitModelID(model)
 	rt, ok := e.upstreamRuntime[upstreamID]
 	if !ok || rt.Error != "" {
-		return ""
+		return ModelRuntime{}, false
 	}
-	norm := e.normalizeModelLocked(modelID)
-	if mr, found := rt.Models[norm]; found {
-		return mr.State
-	}
-	if rt.DefaultUnloaded {
-		return ModelStateUnloaded
+	if mr, found := rt.Models[model]; found {
+		return mr, true
 	}
 
-	return ""
+	if rt.DefaultUnloaded {
+		return ModelRuntime{State: ModelStateUnloaded}, true
+	}
+
+	return ModelRuntime{}, false
 }
 
 func (e *Engine) populateRuntimeLocked(snap *Snapshot) {
@@ -127,49 +137,11 @@ func (e *Engine) populateRuntimeLocked(snap *Snapshot) {
 	}
 
 	snap.ModelRuntime = make(map[string]ModelRuntime, len(snap.DiscoveredModels))
-	snap.UpstreamModelRuntime = make(map[string]map[string]ModelRuntime, len(e.upstreamRuntime))
 	for _, m := range snap.DiscoveredModels {
-		primaryUID := snap.ModelUpstreams[m]
-		candidates := snap.ModelUpstreamLists[m]
-		if len(candidates) == 0 && primaryUID != "" {
-			candidates = []string{primaryUID}
+		if mr, ok := e.modelRuntimeLocked(m); ok {
+			snap.ModelRuntime[m] = mr
+			applyRuntimeMetadata(snap, m, mr)
 		}
-
-		for _, uid := range candidates {
-			rt, ok := e.upstreamRuntime[uid]
-			if !ok || rt.Error != "" {
-				continue
-			}
-			var (
-				mr    ModelRuntime
-				found bool
-			)
-			if raw, ok := rt.Models[m]; ok {
-				mr = raw
-				found = true
-			} else if rt.DefaultUnloaded {
-				mr = ModelRuntime{State: ModelStateUnloaded}
-				found = true
-			}
-			if !found {
-				continue
-			}
-			if snap.UpstreamModelRuntime[uid] == nil {
-				snap.UpstreamModelRuntime[uid] = make(map[string]ModelRuntime)
-			}
-			snap.UpstreamModelRuntime[uid][m] = mr
-			if uid == primaryUID {
-				snap.ModelRuntime[m] = mr
-				applyRuntimeMetadata(snap, m, mr)
-			}
-		}
-	}
-
-	if len(snap.UpstreamModelRuntime) == 0 {
-		snap.UpstreamModelRuntime = nil
-	}
-	if len(snap.ModelRuntime) == 0 {
-		snap.ModelRuntime = nil
 	}
 }
 

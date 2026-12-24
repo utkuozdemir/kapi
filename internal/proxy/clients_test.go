@@ -35,10 +35,10 @@ func setupClientProxy(t *testing.T, change func(*config.Config), upstream http.H
 
 	contextWindow := 4096
 	cfg := config.Default()
-	cfg.Upstream.URL = upSrv.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: upSrv.URL})
 	cfg.Users = map[string]config.UserConfig{"bob": {Name: "Bob", Role: config.RoleMember}}
 	cfg.Clients = map[string]config.ClientConfig{"bob_cli": {User: "bob", Key: "sk-bob"}}
-	cfg.Models = map[string]config.ModelConfig{"org/m1": {ContextWindow: &contextWindow}}
+	cfg.Models = map[string]config.ModelConfig{"mac/org/m1": {ContextWindow: &contextWindow}}
 	if change != nil {
 		change(&cfg)
 	}
@@ -49,9 +49,8 @@ func setupClientProxy(t *testing.T, change func(*config.Config), upstream http.H
 	t.Cleanup(func() { _ = store.Close() })
 	srv, err := proxy.New(cfg, eng, nil, store, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	_, err = srv.RefreshModels(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, eng.SetModelMemberEnabled("org/m1", true))
+	require.NoError(t, srv.RefreshModels(t.Context()))
+	require.NoError(t, eng.SetModelMemberEnabled("mac/org/m1", true))
 
 	return srv.Handler(), eng, store
 }
@@ -144,7 +143,9 @@ func TestUpstreamErrorPassesThroughUnchanged(t *testing.T) {
 
 func TestUpstreamHeaderTimeoutReturns504(t *testing.T) {
 	h, _, store := setupClientProxy(t, func(cfg *config.Config) {
-		cfg.Upstream.HeaderTimeout = 50 * time.Millisecond
+		up := cfg.Upstreams["mac"]
+		up.HeaderTimeout = 50 * time.Millisecond
+		proxy.SetUpstream(cfg, up)
 	}, func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body) // the server notices a disconnect only after the body is read
 		<-r.Context().Done()
@@ -163,7 +164,7 @@ func TestUpstreamHeaderTimeoutReturns504(t *testing.T) {
 
 func TestCountTokens(t *testing.T) {
 	h, eng, store := setupClientProxy(t, func(cfg *config.Config) {
-		cfg.Upstream.MaxConcurrentRequests = 1
+		cfg.Pools = map[string]config.PoolConfig{"mac": {MaxConcurrentRequests: 1}}
 	}, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RequestURI() != "/v1/messages/count_tokens?beta=true" ||
 			r.Header.Get("Anthropic-Beta") != "some-beta" {
@@ -177,13 +178,13 @@ func TestCountTokens(t *testing.T) {
 		return send(t, h, http.MethodPost, "/v1/messages/count_tokens?beta=true", `{"model":"org/m1"}`)
 	}
 	setState := func(state policy.ModelLoadState) {
-		eng.RecordUpstreamRuntime("default", policy.UpstreamRuntime{
+		eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{
 			Models: map[string]policy.ModelRuntime{"org/m1": {State: state}},
 		})
 	}
 
 	// The only slot is taken.
-	dec, lease := eng.Admit("bob", "bob_cli", "org/m1", nil)
+	dec, lease := eng.Admit("bob", "bob_cli", "mac/org/m1", nil)
 	require.True(t, dec.Allowed)
 	defer lease.Release()
 
@@ -202,7 +203,7 @@ func TestCountTokens(t *testing.T) {
 	require.Empty(t, rec.Header().Get("Retry-After"))
 
 	// Ollama only reports the loaded models.
-	eng.RecordUpstreamRuntime("default", policy.UpstreamRuntime{DefaultUnloaded: true})
+	eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{DefaultUnloaded: true})
 	require.Equal(t, http.StatusServiceUnavailable, count().Code)
 
 	require.Zero(t, store.Query(activity.Query{Limit: 10}).Matched)

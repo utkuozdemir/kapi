@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { appURL } from '../base'
 import { accessLevelLabel, accessLevelTone, isRaised, type AccessLevel } from '../accessLevels'
 import { formatClockWithRemaining, formatTokens, waitReasonLabel } from '../format'
+import { overallAccess, runningRequests, slotsLabel } from '../pools'
 import type { MemberStatus } from '../portalApi'
 import { InfoTip } from './InfoTip'
 import { exhaustedBudgetSummary } from '../budgets'
@@ -37,10 +38,12 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
     }
   })
 
+  const { pools } = status
+  const running = runningRequests(pools)
+  const own = overallAccess({ pause: status.me.pause, pools })
   const isBlockedNow =
     status.maintenance.enabled ||
-    status.me.access === 'paused' ||
-    status.me.access === 'waiting' ||
+    own.access !== 'allowed' ||
     Boolean(exhaustedBudgetSummary(status.me.budgets))
 
   const prevBlockedRef = useRef(isBlockedNow)
@@ -84,15 +87,15 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
     const baseTitle = 'kapi'
     if (watchOpen && isBlockedNow) {
       document.title = '● Waiting · kapi'
-    } else if ((status.concurrency.streaming ?? 0) > 0) {
-      document.title = `● ${status.concurrency.streaming} live · kapi`
+    } else if (running.streaming > 0) {
+      document.title = `● ${running.streaming} live · kapi`
     } else {
       document.title = baseTitle
     }
     return () => {
       document.title = baseTitle
     }
-  }, [readOnly, watchOpen, isBlockedNow, status.concurrency.streaming])
+  }, [readOnly, watchOpen, isBlockedNow, running.streaming])
 
   const toggleNotifyWhenOpen = async () => {
     if (readOnly) {
@@ -124,7 +127,8 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
     onNotify('info', 'You will be notified when the server is available')
   }
 
-  const access = status.access_level
+  const isMultiPool = pools.length > 1
+  const access = isMultiPool ? undefined : pools[0]?.access_level
   const maint = status.maintenance
   const me = status.me
   const exhaustedBudget = exhaustedBudgetSummary(me.budgets)
@@ -140,11 +144,11 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
     badgeTone = 'fail'
     badgeText = 'MAINTENANCE'
     detail =
-      status.concurrency.in_flight > 0
-        ? `Draining: ${status.concurrency.in_flight} active request(s) running.`
+      running.in_flight > 0
+        ? `Draining: ${running.in_flight} active request(s) running.`
         : 'Temporarily paused for maintenance.'
     subReason = maint.reason ?? ''
-  } else if (me.access === 'paused') {
+  } else if (own.access === 'paused') {
     stateClass = 'state-maint'
     badgeTone = 'warn'
     badgeText = 'PAUSED'
@@ -152,11 +156,11 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
       ? `Your access is paused until ${formatClockWithRemaining(me.pause.until, nowMs)}.`
       : 'Your access is currently paused.'
     subReason = me.pause?.reason ?? ''
-  } else if (me.access === 'waiting') {
+  } else if (own.access === 'waiting') {
     stateClass = 'state-maint'
     badgeTone = 'warn'
     badgeText = 'ON HOLD'
-    detail = `Another user has exclusive access.${me.available_at ? ` It ends by ${formatClockWithRemaining(me.available_at, nowMs)} at the latest.` : ''}`
+    detail = `${isMultiPool ? 'Other users have' : 'Another user has'} exclusive access.${own.available_at ? ` It ends by ${formatClockWithRemaining(own.available_at, nowMs)} at the latest.` : ''}`
   } else if (exhaustedBudget) {
     stateClass = 'state-maint'
     badgeTone = 'warn'
@@ -164,6 +168,15 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
     detail = exhaustedBudget.available_at
       ? `${exhaustedBudget.label} exhausted, available again at ${formatClockWithRemaining(exhaustedBudget.available_at, nowMs)}.`
       : `${exhaustedBudget.label} exhausted.`
+  } else if (!status.models.some((m) => m.enabled)) {
+    stateClass = 'state-maint'
+    badgeTone = 'warn'
+    badgeText = 'NO MODELS'
+    detail = 'You cannot use a model yet. An admin can turn models on for you.'
+  } else if (isMultiPool) {
+    const openPools = pools.filter((p) => p.available).length
+    badgeText = `${openPools}/${pools.length} POOLS OPEN`
+    detail = openPools === pools.length ? detail : 'Models in the other pools have to wait.'
   } else if (access) {
     stateClass = access.level === 'exclusive' ? 'state-exclusive' : isRaised(access.level) ? 'state-auto' : 'state-open'
     badgeTone = accessLevelTone(access.level)
@@ -174,31 +187,24 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
 
   const waiting = status.queue ?? []
 
-  const groups = status.groups ?? []
-  const totalQueued = groups.reduce((acc, g) => acc + (g.queued_requests ?? 0), 0)
-  const slotLabelBase =
-    status.concurrency.max > 0
-      ? `${status.concurrency.counted}/${status.concurrency.max} slots`
-      : `${status.concurrency.in_flight} active`
+  const totalQueued = pools.reduce((acc, p) => acc + (p.queued_requests ?? 0), 0)
+  const slotLabelBase = pools.length === 1 ? slotsLabel(pools[0].concurrency) : `${running.in_flight} active`
   const slotLabel = totalQueued > 0 ? `${slotLabelBase} · ${totalQueued} queued` : slotLabelBase
 
   const slotTip =
-    status.concurrency.max > 0
-      ? 'In-flight inference requests against the configured upstream concurrency cap. Embeddings requests are exempt.'
-      : 'Total inference requests currently in flight against the upstream.'
-
-  const isMultiGroup = groups.length > 1
+    pools.length === 1 && pools[0].concurrency.max > 0
+      ? 'Requests which are running now, of how many can run at the same time. Embeddings requests do not count.'
+      : 'Requests which are running now.'
 
   return (
     <>
-    {isMultiGroup && (
-      <section class="panel" aria-label="Resource groups" style={{ marginBottom: '0.75rem' }}>
-        <div class="panel-header">
-          <span class="panel-title">Groups</span>
-          <span class="muted">{groups.length} groups</span>
+    {isMultiPool && (
+      <section class="panel" aria-label="Resource pools" style={{ marginBottom: '0.75rem' }}>
+        <div class="panel-head">
+          <h2 class="panel-title">Pools <span class="tab-count num">{pools.length}</span></h2>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.6rem', padding: '0.75rem' }}>
-          {groups.map((g) => {
+          {pools.map((g) => {
             const gLevel = g.access_level?.level
             let gTone = 'ok'
             let gBadge = 'OPEN'
@@ -216,10 +222,7 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
               gTone = accessLevelTone(gLevel)
               gBadge = accessLevelLabel(gLevel).toUpperCase()
             }
-            const gSlotsBase =
-              g.concurrency.max > 0
-                ? `${g.concurrency.counted}/${g.concurrency.max} slots`
-                : `${g.concurrency.in_flight} active`
+            const gSlotsBase = slotsLabel(g.concurrency)
             const gSlots =
               (g.queued_requests ?? 0) > 0 ? `${gSlotsBase} · ${g.queued_requests} queued` : gSlotsBase
             return (
@@ -275,22 +278,22 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
       </div>
 
       <div class="status-right">
-        {(status.concurrency.streaming ?? 0) > 0 && (
+        {running.streaming > 0 && (
           <span
             class="live-flow-pill num"
             title="SSE output chunks streamed across active requests (roughly 1 to 4 tokens per chunk). Exact token counts are reported when each stream finishes."
           >
             <span class="live-pulse-dot streaming" aria-hidden="true" />
-            {status.concurrency.streamed_tokens
-              ? `${formatTokens(status.concurrency.streamed_tokens)} chunks`
-              : `${status.concurrency.streaming} streaming`}
+            {running.streamed_tokens
+              ? `${formatTokens(running.streamed_tokens)} chunks`
+              : `${running.streaming} streaming`}
           </span>
         )}
         <span
-          class={`slots-pill num${status.concurrency.in_flight > 0 ? ' active' : ''}`}
-          title={`${status.concurrency.in_flight} total in-flight requests`}
+          class={`slots-pill num${running.in_flight > 0 ? ' active' : ''}`}
+          title={`${running.in_flight} total in-flight requests`}
         >
-          {status.concurrency.in_flight > 0 && <span class="live-pulse-dot" aria-hidden="true" />}
+          {running.in_flight > 0 && <span class="live-pulse-dot" aria-hidden="true" />}
           {slotLabel}
         </span>
         <InfoTip text={slotTip} label="About concurrency slots" />

@@ -30,7 +30,7 @@ func relaySetup(
 	us := httptest.NewServer(up)
 	t.Cleanup(us.Close)
 	cfg := config.Default()
-	cfg.Upstream.URL = us.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: us.URL})
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin}, "bob": {Name: "Bob", Role: config.RoleMember},
 	}
@@ -43,6 +43,7 @@ func relaySetup(
 	}
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
+	eng.UpdateDiscoveredModels([]string{"mac/m", "mac/m1"})
 	st := activity.NewStore(100, time.Now)
 	srv, err := proxy.New(cfg, eng, nil, st, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
@@ -140,12 +141,13 @@ func TestDisabledModelAppliesToNameWithoutTag(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
 	}, func(c *config.Config) {
-		c.Upstream.Type = "ollama"
+		up := c.Upstreams["mac"]
+		up.Type = "ollama"
+		proxy.SetUpstream(c, up)
 		c.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	})
-	_, err := srv.RefreshModels(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, eng.SetModelMemberEnabled("llama3:latest", false))
+	require.NoError(t, srv.RefreshModels(t.Context()))
+	require.NoError(t, eng.SetModelMemberEnabled("mac/llama3:latest", false))
 	for _, m := range []string{"llama3:latest", "llama3"} {
 		resp, err := postChat(t.Context(), ts.URL, "sk-bob", `{"model":"`+m+`"}`)
 		require.NoError(t, err)
@@ -168,7 +170,7 @@ func TestStripModelPrefixKeepsBody(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{}`)
 		},
-		func(c *config.Config) { c.Upstream.StripModelPrefixes = []string{"openai/"} },
+		func(c *config.Config) { c.StripModelPrefixes = []string{"openai/"} },
 	)
 	resp, err := postChat(
 		t.Context(),
@@ -195,7 +197,11 @@ func testStalledClient(t *testing.T, ct string) {
 		_, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", ct)
 		_, _ = io.WriteString(w, big)
-	}, func(c *config.Config) { c.Upstream.StreamWriteTimeout = 200 * time.Millisecond })
+	}, func(c *config.Config) {
+		up := c.Upstreams["mac"]
+		up.StreamWriteTimeout = 200 * time.Millisecond
+		proxy.SetUpstream(c, up)
+	})
 	c, err := new(net.Dialer).DialContext(t.Context(), "tcp", ts.Listener.Addr().String())
 	require.NoError(t, err)
 	defer c.Close()

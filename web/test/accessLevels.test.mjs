@@ -6,8 +6,8 @@ import { abortableRequests, raisedAccessLevels } from '../src/accessLevels.ts'
 function status(levels, maintenance = false) {
   return {
     maintenance: { enabled: maintenance },
-    groups: [{ id: 'default', access_levels: levels.map(([user, level]) => ({ user, user_name: user, level })) }],
-    requests: ['alice', 'bob', 'carol'].map((user, i) => ({ id: i, user, group: 'default' })),
+    pools: [{ id: 'default', access_levels: levels.map(([user, level]) => ({ user, user_name: user, level })) }],
+    requests: ['alice', 'bob', 'carol'].map((user, i) => ({ id: i, user, pool: 'default' })),
   }
 }
 
@@ -27,5 +27,5 @@ test('abortableRequests stops everything during maintenance', () => {
 })
 
 test('raisedAccessLevels leaves out low', () => {
-  assert.deepEqual(raisedAccessLevels(status([['alice', 'high'], ['bob', 'low']]).groups[0]).map((l) => l.user), ['alice'])
+  assert.deepEqual(raisedAccessLevels(status([['alice', 'high'], ['bob', 'low']]).pools[0]).map((l) => l.user), ['alice'])
 })

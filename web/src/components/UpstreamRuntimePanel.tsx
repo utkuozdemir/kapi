@@ -18,9 +18,7 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
   const hoveredKey = hovered?.key ?? null
   const highlight = (key: string, from: 'bar' | 'legend', on: boolean) =>
     setHovered((prev) => (on ? { key, from } : prev?.key === key && prev.from === from ? null : prev))
-  const list =
-    status.upstreams && status.upstreams.length > 0 ? status.upstreams : [status.upstream]
-  const reporting = list.filter((u) => Boolean(u.runtime))
+  const reporting = status.upstreams.filter((u) => Boolean(u.runtime))
   if (reporting.length === 0) {
     return null
   }
@@ -37,11 +35,10 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
         </h2>
       </div>
       <div class="upstream-runtime-list">
-        {reporting.map((u, idx) => {
+        {reporting.map((u) => {
           const rt = u.runtime!
-          const id = u.id ?? (idx === 0 ? 'default' : `upstream-${idx}`)
-          const label = u.name || id
-          const modelsForUpstream = status.models.filter((m) => (m.upstream ?? 'default') === id)
+          const { id, name: label } = u
+          const modelsForUpstream = status.models.filter((m) => m.upstream === id)
           const knownModels = modelsForUpstream.filter((m) => Boolean(m.runtime))
           const allKnown =
             modelsForUpstream.length > 0 && knownModels.length === modelsForUpstream.length

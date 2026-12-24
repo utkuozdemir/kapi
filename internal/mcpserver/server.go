@@ -125,7 +125,7 @@ func registerReadTools(srv *mcp.Server, client *api.ClientWithResponses) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_status",
-		Description: "Get current kapi status including maintenance, groups, access levels, capacity, upstreams, users, models, active requests, and queued requests.",
+		Description: "Get current kapi status including maintenance, pools, access levels, capacity, upstreams, users, models, active requests, and queued requests.",
 		Annotations: readAnn,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
 		resp, err := client.GetStatusWithResponse(ctx)
@@ -257,7 +257,7 @@ func normalizeOptionalString(in *string) *string {
 type setAccessLevelInput struct {
 	User       string  `json:"user"                 jsonschema:"User ID"`
 	Level      string  `json:"level"                jsonschema:"low, normal, high, top or exclusive. Requests of a higher level go first. With exclusive, requests of other users do not start"`
-	Group      *string `json:"group,omitempty"      jsonschema:"Contention group ID, required when several groups are configured"`
+	Pool       string  `json:"pool"                 jsonschema:"Pool ID"`
 	Duration   *string `json:"duration,omitempty"   jsonschema:"The longest time until high, top or exclusive ends, as a positive Go duration. Two hours when omitted. These levels also end 15 minutes after the last request of the user"`
 	Indefinite *bool   `json:"indefinite,omitempty" jsonschema:"Keep high or top until it is changed, also without requests. Not together with duration"`
 }
@@ -268,18 +268,18 @@ type setBudgetEnforcedInput struct {
 	Enforced bool   `json:"enforced" jsonschema:"Whether requests of the user are blocked when the budget is used up. If not, the usage is still counted"`
 }
 
-type setGroupCapacityInput struct {
-	Group                 string  `json:"group"                   jsonschema:"Contention group ID"`
+type setPoolCapacityInput struct {
+	Pool                  string  `json:"pool"                    jsonschema:"Pool ID"`
 	MaxConcurrentRequests int     `json:"max_concurrent_requests" jsonschema:"Max parallel counted inference requests (0 for unlimited)"`
 	QueueTimeout          *string `json:"queue_timeout,omitempty" jsonschema:"How long a request may wait in the queue, as a Go duration. 0s turns the queue off. Omit to keep the current value"`
 }
 
-type groupIDInput struct {
-	Group string `json:"group" jsonschema:"Contention group ID"`
+type poolIDInput struct {
+	Pool string `json:"pool" jsonschema:"Pool ID"`
 }
 
 type abortRequestsInput struct {
-	Group *string `json:"group,omitempty" jsonschema:"Optional contention group ID"`
+	Pool *string `json:"pool,omitempty" jsonschema:"Optional pool ID"`
 }
 
 type maintenanceInput struct {
@@ -336,19 +336,19 @@ func registerWriteTools(srv *mcp.Server, client *api.ClientWithResponses) {
 
 	registerAccessLevelTools(srv, client, writeAnn)
 	registerMaintenanceTools(srv, client, writeAnn)
-	registerGroupCapacityTools(srv, client, writeAnn)
+	registerPoolCapacityTools(srv, client, writeAnn)
 	registerUserAndModelTools(srv, client, writeAnn, destructiveAnn)
 }
 
 func registerAccessLevelTools(srv *mcp.Server, client *api.ClientWithResponses, writeAnn *mcp.ToolAnnotations) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "set_access_level",
-		Description: "Set the access level of a user in a contention group. Several users can have the same level, except exclusive, which only one user can have.",
+		Description: "Set the access level of a user in a pool. Several users can have the same level, except exclusive, which only one user can have.",
 		Annotations: writeAnn,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setAccessLevelInput) (*mcp.CallToolResult, any, error) {
 		resp, err := client.SetAccessLevelWithResponse(ctx, in.User, api.SetAccessLevelJSONRequestBody{
 			Level:      api.AccessLevel(in.Level),
-			Group:      normalizeOptionalString(in.Group),
+			Pool:       in.Pool,
 			Duration:   normalizeOptionalString(in.Duration),
 			Indefinite: in.Indefinite,
 		})
@@ -568,19 +568,6 @@ func registerUserAndModelTools(
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "refresh_models",
-		Description: "Re-query configured upstreams for their current model catalogs.",
-		Annotations: writeAnn,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
-		resp, err := client.RefreshModelsWithResponse(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		return jsonResult(resp.StatusCode(), resp.Body)
-	})
-
-	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "cancel_request",
 		Description: "Cancel one in-flight or queued inference request by ID.",
 		Annotations: destructiveAnn,
@@ -599,7 +586,7 @@ func registerUserAndModelTools(
 		Annotations: destructiveAnn,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in abortRequestsInput) (*mcp.CallToolResult, any, error) {
 		resp, err := client.AbortRequestsWithResponse(ctx, &api.AbortRequestsParams{
-			Group: normalizeOptionalString(in.Group),
+			Pool: normalizeOptionalString(in.Pool),
 		})
 		if err != nil {
 			return nil, nil, err
@@ -609,17 +596,17 @@ func registerUserAndModelTools(
 	})
 }
 
-func registerGroupCapacityTools(
+func registerPoolCapacityTools(
 	srv *mcp.Server,
 	client *api.ClientWithResponses,
 	writeAnn *mcp.ToolAnnotations,
 ) {
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "set_group_capacity",
-		Description: "Set the runtime concurrency limit and queue for a contention group.",
+		Name:        "set_pool_capacity",
+		Description: "Set the runtime concurrency limit and queue for a pool.",
 		Annotations: writeAnn,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setGroupCapacityInput) (*mcp.CallToolResult, any, error) {
-		resp, err := client.SetGroupCapacityWithResponse(ctx, in.Group, api.SetGroupCapacityJSONRequestBody{
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPoolCapacityInput) (*mcp.CallToolResult, any, error) {
+		resp, err := client.SetPoolCapacityWithResponse(ctx, in.Pool, api.SetPoolCapacityJSONRequestBody{
 			MaxConcurrentRequests: in.MaxConcurrentRequests,
 			QueueTimeout:          normalizeOptionalString(in.QueueTimeout),
 		})
@@ -631,11 +618,11 @@ func registerGroupCapacityTools(
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "reset_group_capacity",
-		Description: "Reset a contention group back to its configured capacity and queue limits.",
+		Name:        "reset_pool_capacity",
+		Description: "Reset a pool back to its configured capacity and queue limits.",
 		Annotations: writeAnn,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in groupIDInput) (*mcp.CallToolResult, any, error) {
-		resp, err := client.ResetGroupCapacityWithResponse(ctx, in.Group)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in poolIDInput) (*mcp.CallToolResult, any, error) {
+		resp, err := client.ResetPoolCapacityWithResponse(ctx, in.Pool)
 		if err != nil {
 			return nil, nil, err
 		}

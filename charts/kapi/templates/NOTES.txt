@@ -12,4 +12,4 @@ Admin & Metrics Service: {{ include "kapi.fullname" . }}-admin:{{ .Values.servic
 NOTE: The admin Service has no login. Enable networkPolicy.enabled=true or isolate it to trusted networks.
 {{- end }}
 
-Pass client API keys and upstream credentials via envFrom (for example KAPI_UPSTREAM__API_KEY and KAPI_CLIENTS__<id>__KEY).
+Pass client API keys and upstream credentials via envFrom (for example KAPI_UPSTREAMS__<id>__API_KEY and KAPI_CLIENTS__<id>__KEY).

@@ -1,0 +1,45 @@
+# Two servers on one machine, for example one for chat models and one for images.
+#
+# They share the memory of the machine, so they are in one pool with one queue.
+
+admin_listen: 127.0.0.1:9090 # the admin UI has no login
+state_file: /var/lib/kapi/state.yaml
+
+pools:
+  mac:
+    name: Mac Studio
+    max_concurrent_requests: 8 # both servers together
+    memory: 96GiB # what the models of both servers can use together
+
+upstreams:
+  mac:
+    type: omlx
+    url: http://127.0.0.1:8000
+    # pool: mac is the default, because it is the ID of this server
+  mac_images:
+    type: generic
+    url: http://127.0.0.1:8001
+    pool: mac
+    default_model_kind: image
+
+# With this list, a model name works without the name of its server.
+default_upstreams: [mac, mac_images]
+
+policy:
+  default_member_access: allow
+
+users:
+  alice:
+    name: Alice
+    role: admin
+  bob:
+    name: Bob
+    role: member
+
+clients:
+  alice_cli:
+    user: alice
+    key: replace-with-alice-key
+  bob_cli:
+    user: bob
+    key: replace-with-bob-key

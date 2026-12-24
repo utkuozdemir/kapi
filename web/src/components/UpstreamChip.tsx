@@ -4,10 +4,10 @@ import { upstreamTypeLabel } from '../format'
 import { Popover } from './Popover'
 
 export interface UpstreamChipItem {
-  id?: string
-  name?: string
-  type?: string
-  group?: string
+  id: string
+  name: string
+  type: string
+  pool: string
   url?: string
   healthy: boolean
   checked_at?: string
@@ -16,11 +16,9 @@ export interface UpstreamChipItem {
 }
 
 interface UpstreamChipProps {
-  primary: UpstreamChipItem
-  upstreams?: UpstreamChipItem[]
-  fallbackModelCount: number
-  groupNames?: Record<string, string>
-  showGroups?: boolean
+  upstreams: UpstreamChipItem[]
+  poolNames: Record<string, string>
+  showPools: boolean
   onSelectUpstream?: (upstreamId: string) => void
 }
 
@@ -28,26 +26,27 @@ function compactURL(raw: string): string {
   return raw.replace(/^https?:\/\//i, '').replace(/\/$/, '')
 }
 
-function formatModelCount(count: number): string {
+function formatModelCount(count = 0): string {
   return `${count} ${count === 1 ? 'model' : 'models'}`
 }
 
 export function UpstreamChip({
-  primary,
   upstreams,
-  fallbackModelCount,
-  groupNames,
-  showGroups,
+  poolNames,
+  showPools,
   onSelectUpstream,
 }: UpstreamChipProps) {
   const [open, setOpen] = useState(false)
 
-  if (!upstreams || upstreams.length <= 1) {
-    const single = upstreams && upstreams.length === 1 ? { ...primary, ...upstreams[0] } : primary
-    const singleId = single.id || 'default'
+  if (upstreams.length === 0) {
+    return null
+  }
+
+  if (upstreams.length === 1) {
+    const single = upstreams[0]
     const typeLabel = upstreamTypeLabel(single.type)
-    const label = single.name ? `${typeLabel} · ${single.name}` : typeLabel
-    const modelCount = single.model_count ?? fallbackModelCount
+    const label = `${typeLabel} · ${single.name}`
+    const modelCount = single.model_count
     const title = single.error
       ? `Unreachable: ${single.error}`
       : single.checked_at && !single.healthy
@@ -62,7 +61,7 @@ export function UpstreamChip({
           type="button"
           class="upstream-chip interactive"
           title={title}
-          onClick={() => onSelectUpstream(singleId)}
+          onClick={() => onSelectUpstream(single.id)}
         >
           <span class={`dot ${single.checked_at ? (single.healthy ? 'ok' : 'fail') : ''}`} />
           <span>{label}</span>
@@ -138,14 +137,10 @@ export function UpstreamChip({
           <span class="muted num">{summaryLabel}</span>
         </div>
         <div class="upstream-popover-list">
-          {upstreams.map((u, idx) => {
-            const name = u.name || u.id || 'upstream'
-            const targetId = u.id || u.name || 'default'
-            const modelCount = u.model_count ?? 0
-            const typeLabel = u.type ? upstreamTypeLabel(u.type) : null
-            const groupLabel = showGroups && u.group ? (groupNames?.[u.group] ?? u.group) : null
+          {upstreams.map((u) => {
+            const poolLabel = showPools ? (poolNames[u.pool] ?? u.pool) : null
             const urlLabel = u.url ? compactURL(u.url) : null
-            const subParts = [groupLabel, urlLabel].filter(Boolean) as string[]
+            const subParts = [poolLabel, urlLabel].filter(Boolean) as string[]
             const rowDot = u.checked_at ? (u.healthy ? 'ok' : 'fail') : ''
 
             const inner = (
@@ -153,9 +148,9 @@ export function UpstreamChip({
                 <span class={`upstream-pop-dot ${rowDot}`} />
                 <div class="upstream-popover-meta">
                   <div class="upstream-popover-main">
-                    <span class="upstream-popover-name">{name}</span>
-                    {typeLabel && <span class="upstream-popover-type">{typeLabel}</span>}
-                    <span class="upstream-popover-count muted num">{formatModelCount(modelCount)}</span>
+                    <span class="upstream-popover-name">{u.name}</span>
+                    <span class="upstream-popover-type">{upstreamTypeLabel(u.type)}</span>
+                    <span class="upstream-popover-count muted num">{formatModelCount(u.model_count)}</span>
                   </div>
                   {subParts.length > 0 && (
                     <div class="upstream-popover-sub muted mono">{subParts.join(' · ')}</div>
@@ -186,12 +181,12 @@ export function UpstreamChip({
             if (onSelectUpstream) {
               return (
                 <button
-                  key={u.id ?? `${name}-${idx}`}
+                  key={u.id}
                   type="button"
                   class="upstream-popover-row interactive"
                   onClick={() => {
                     setOpen(false)
-                    onSelectUpstream(targetId)
+                    onSelectUpstream(u.id)
                   }}
                 >
                   {inner}
@@ -200,7 +195,7 @@ export function UpstreamChip({
             }
 
             return (
-              <div key={u.id ?? `${name}-${idx}`} class="upstream-popover-row">
+              <div key={u.id} class="upstream-popover-row">
                 {inner}
               </div>
             )

@@ -31,7 +31,7 @@ jq '
   if (
     tostring |
     gsub("\\$__(range|range_s|rate_interval|interval)"; "") |
-    test("\\$[a-zA-Z{]|price_usd|price_eur|currencyUSD|currencyEUR|openrouter|kapi_user_access_state|kapi_user_energy_kwh"; "i")
+    test("\\$[a-zA-Z{]|price_usd|price_eur|currencyUSD|currencyEUR|openrouter|kapi_pool_user_|kapi_user_energy_kwh"; "i")
   ) then
     error("Shared dashboard leaked a template variable or admin-only cost field")
   else .

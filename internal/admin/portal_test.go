@@ -32,8 +32,8 @@ const (
 	portalUpstreamErrCanary = "canary-dial-tcp-10-0-0-99"
 	portalAlicePauseCanary  = "canary-alice-pause-reason"
 	portalAliceClientCanary = "alice_secret_cli"
-	portalAdminOnlyModelID  = "admin-only-model"
-	portalMemberModelID     = "member-model"
+	portalAdminOnlyModelID  = "mac/admin-only-model"
+	portalMemberModelID     = "mac/member-model"
 	portalTrustedHeaderName = "Tailscale-User-Login"
 	portalBobIdentity       = "bob@example.com"
 	portalAliceIdentity     = "alice@example.com"
@@ -61,41 +61,41 @@ func newPortalFixture(t *testing.T) *portalFixture {
 
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	cfg := config.Default()
-	cfg.Upstream.Name = "studio"
-	cfg.Upstream.Type = "omlx"
-	cfg.Upstream.URL = portalInternalURLCanary
-	cfg.Upstream.APIKey = portalUpstreamKeyCanary
+	cfg.Upstreams = map[string]config.UpstreamConfig{
+		"mac": {Name: "studio", Type: "omlx", URL: portalInternalURLCanary, APIKey: portalUpstreamKeyCanary},
+	}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.TrustedHeader = portalTrustedHeaderName
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessDeny
 	cfg.UI.DashboardURL = "https://grafana.internal.example/d/kapi"
 	cfg.UI.ProxyURL = "https://kapi.example/v1"
 	cfg.Users = map[string]config.UserConfig{
-		"alice": {Name: "Alice", Role: config.RoleAdmin},
-		"bob":   {Name: "Bob", Role: config.RoleMember},
-		"carol": {Name: "Carol", Role: config.RoleMember},
+		"alice": {Name: "Alice", Role: config.RoleAdmin, Identity: portalAliceIdentity},
+		"bob":   {Name: "Bob", Role: config.RoleMember, Identity: portalBobIdentity},
+		"carol": {Name: "Carol", Role: config.RoleMember, Identity: portalCarolIdentity},
 	}
 	cfg.Clients = map[string]config.ClientConfig{
-		portalAliceClientCanary: {User: "alice", Key: "sk-alice", Identity: portalAliceIdentity},
-		"bob_cli":               {User: "bob", Key: "sk-bob", Identity: portalBobIdentity},
-		"carol_cli":             {User: "carol", Key: "sk-carol", Identity: portalCarolIdentity},
+		portalAliceClientCanary: {User: "alice", Key: "sk-alice"},
+		"bob_cli":               {User: "bob", Key: "sk-bob"},
+		"carol_cli":             {User: "carol", Key: "sk-carol"},
 	}
 
 	eng, err := policy.New(cfg, t.TempDir()+"/state.yaml", func() time.Time { return now })
 	require.NoError(t, err)
 	eng.UpdateDiscoveredModelsWithMeta([]policy.DiscoveredModel{
-		{ID: portalMemberModelID, Kind: "chat", Upstream: "default"},
-		{ID: portalAdminOnlyModelID, Kind: "chat", Upstream: "default"},
+		{ID: portalMemberModelID, Kind: "chat"},
+		{ID: portalAdminOnlyModelID, Kind: "chat"},
 	})
 	require.NoError(t, eng.SetModelMemberEnabled(portalMemberModelID, true))
 	require.NoError(t, eng.SetModelMemberEnabled(portalAdminOnlyModelID, false))
-	eng.RecordUpstreamHealth(false, 0, portalUpstreamErrCanary)
+	eng.RecordUpstreamHealth("mac", false, 0, portalUpstreamErrCanary)
 
 	act := activity.NewStore(100, func() time.Time { return now })
 	t.Cleanup(func() { _ = act.Close() })
 
 	aliceEv := act.Record(activity.Record{
 		At:           now.Add(-5 * time.Hour),
-		Upstream:     "default",
+		Upstream:     "mac",
 		Listener:     activity.ListenerTrustedProxy,
 		UserID:       "alice",
 		UserName:     "Alice",
@@ -110,7 +110,7 @@ func newPortalFixture(t *testing.T) *portalFixture {
 	})
 	bobEv := act.Record(activity.Record{
 		At:           now.Add(-1 * time.Hour),
-		Upstream:     "default",
+		Upstream:     "mac",
 		Listener:     activity.ListenerTrustedProxy,
 		UserID:       "bob",
 		UserName:     "Bob",
@@ -125,7 +125,7 @@ func newPortalFixture(t *testing.T) *portalFixture {
 	})
 	act.Record(activity.Record{
 		At:       now.Add(-30 * time.Minute),
-		Upstream: "default",
+		Upstream: "mac",
 		Listener: activity.ListenerTrustedProxy,
 		UserID:   "carol",
 		UserName: "Carol",
@@ -143,13 +143,10 @@ func newPortalFixture(t *testing.T) *portalFixture {
 	col := metrics.New(eng, reg)
 	logger := slog.New(slog.DiscardHandler)
 
-	adminSrv, err := admin.New(eng, &fakeRefresher{}, reg, act, logger)
+	adminSrv, err := admin.New(eng, reg, act, logger)
 	require.NoError(t, err)
 	adminSrv.SetMeta(admin.Meta{
 		Version:      "test",
-		UpstreamName: cfg.Upstream.Name,
-		UpstreamType: cfg.Upstream.Type,
-		UpstreamURL:  cfg.Upstream.URL,
 		DashboardURL: cfg.UI.DashboardURL,
 		ProxyURL:     cfg.UI.ProxyURL,
 		Models:       cfg.Models,
@@ -188,6 +185,13 @@ func newPortalFixture(t *testing.T) *portalFixture {
 		aliceEvID: aliceEv.ID,
 		bobEvID:   bobEv.ID,
 	}
+}
+
+// upstreamName returns the name which a model has on its upstream.
+func upstreamName(modelID string) string {
+	_, name := config.SplitModelID(modelID)
+
+	return name
 }
 
 func doReq(
@@ -366,12 +370,12 @@ func TestPortalIsolationAndZeroLeaks(t *testing.T) {
 	// Neither aggregate memory nor the hidden model should leak in Bob's /me/status response.
 	portalUsed := int64(81 << 30)
 	portalLimit := int64(112 << 30)
-	f.eng.RecordUpstreamRuntime("default", policy.UpstreamRuntime{
+	f.eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{
 		MemoryUsedBytes:  &portalUsed,
 		MemoryLimitBytes: &portalLimit,
 		Models: map[string]policy.ModelRuntime{
-			portalMemberModelID:    {State: policy.ModelStateLoaded},
-			portalAdminOnlyModelID: {State: policy.ModelStateLoaded},
+			upstreamName(portalMemberModelID):    {State: policy.ModelStateLoaded},
+			upstreamName(portalAdminOnlyModelID): {State: policy.ModelStateLoaded},
 		},
 	})
 	// Put an active request in flight for Alice before pausing her so Bob sees her name in active_users
@@ -422,8 +426,7 @@ func TestPortalIsolationAndZeroLeaks(t *testing.T) {
 	require.NotContains(t, body, "memory_used_bytes")
 	require.NotContains(t, body, "memory_limit_bytes")
 	require.NotContains(t, body, "memory_bytes")
-	require.NotNil(t, st.Upstream.ModelCount)
-	require.Equal(t, 1, *st.Upstream.ModelCount)
+	require.Equal(t, 1, st.Upstreams[0].ModelCount)
 
 	// Admin caller sees both models enabled, with admin_only set only on the model turned off for members.
 	adminStRec := doReq(f.trustedH, http.MethodGet, "/api/v1/me/status", portalAliceIdentity, "", nil)
@@ -544,10 +547,10 @@ func TestPortalCancelMyRequestAndLiveStreamProgress(t *testing.T) {
 	require.NotNil(t, st.Requests[0].FirstTokenAt)
 	require.NotNil(t, st.Requests[0].StreamedTokens)
 	require.Equal(t, int64(84), *st.Requests[0].StreamedTokens)
-	require.NotNil(t, st.Concurrency.Streaming)
-	require.Equal(t, 1, *st.Concurrency.Streaming)
-	require.NotNil(t, st.Concurrency.StreamedTokens)
-	require.Equal(t, int64(84), *st.Concurrency.StreamedTokens)
+	require.NotNil(t, st.Pools[0].Concurrency.Streaming)
+	require.Equal(t, 1, *st.Pools[0].Concurrency.Streaming)
+	require.NotNil(t, st.Pools[0].Concurrency.StreamedTokens)
+	require.Equal(t, int64(84), *st.Pools[0].Concurrency.StreamedTokens)
 
 	// Find Alice's request ID via engine snapshot and confirm Bob cannot cancel it.
 	snap := f.eng.Snapshot()
@@ -593,7 +596,7 @@ func TestPortalUsageFiltersAndSharedSelfEnrichment(t *testing.T) {
 
 	f.act.Record(activity.Record{
 		At:              f.now.Add(-2 * time.Hour),
-		Upstream:        "default",
+		Upstream:        "mac",
 		UserID:          "alice",
 		UserName:        "Alice",
 		ClientID:        portalAliceClientCanary,
@@ -612,7 +615,7 @@ func TestPortalUsageFiltersAndSharedSelfEnrichment(t *testing.T) {
 	})
 	f.act.Record(activity.Record{
 		At:              f.now.Add(-1 * time.Hour),
-		Upstream:        "default",
+		Upstream:        "mac",
 		UserID:          "bob",
 		UserName:        "Bob",
 		ClientID:        "bob_cli",
@@ -684,16 +687,18 @@ func FuzzPortalEndpoints(f *testing.F) {
 
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	cfg := config.Default()
-	cfg.Upstream.URL = portalInternalURLCanary
-	cfg.Upstream.APIKey = portalUpstreamKeyCanary
+	cfg.Upstreams = map[string]config.UpstreamConfig{
+		"mac": {URL: portalInternalURLCanary, APIKey: portalUpstreamKeyCanary},
+	}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.TrustedHeader = portalTrustedHeaderName
 	cfg.Users = map[string]config.UserConfig{
-		"alice": {Name: "Alice", Role: config.RoleAdmin},
-		"bob":   {Name: "Bob", Role: config.RoleMember},
+		"alice": {Name: "Alice", Role: config.RoleAdmin, Identity: portalAliceIdentity},
+		"bob":   {Name: "Bob", Role: config.RoleMember, Identity: portalBobIdentity},
 	}
 	cfg.Clients = map[string]config.ClientConfig{
-		portalAliceClientCanary: {User: "alice", Key: "sk-a", Identity: portalAliceIdentity},
-		"bob_cli":               {User: "bob", Key: "sk-b", Identity: portalBobIdentity},
+		portalAliceClientCanary: {User: "alice", Key: "sk-a"},
+		"bob_cli":               {User: "bob", Key: "sk-b"},
 	}
 	eng, err := policy.New(cfg, "", func() time.Time { return now })
 	if err != nil {
@@ -716,11 +721,11 @@ func FuzzPortalEndpoints(f *testing.F) {
 	act.Flush()
 
 	logger := slog.New(slog.DiscardHandler)
-	adminSrv, err := admin.New(eng, &fakeRefresher{}, prometheus.NewRegistry(), act, logger)
+	adminSrv, err := admin.New(eng, prometheus.NewRegistry(), act, logger)
 	if err != nil {
 		f.Fatal(err)
 	}
-	adminSrv.SetMeta(admin.Meta{UpstreamURL: portalInternalURLCanary, Config: &cfg})
+	adminSrv.SetMeta(admin.Meta{Config: &cfg})
 	proxySrv, err := proxy.New(cfg, eng, nil, act, logger)
 	if err != nil {
 		f.Fatal(err)
@@ -789,10 +794,10 @@ func TestPortalModelMetadataAndPrivacy(t *testing.T) {
 	f := newPortalFixture(t)
 
 	// Disabled model must not leak live residency via runtime-derived context_window.
-	f.eng.RecordUpstreamRuntime("default", policy.UpstreamRuntime{
+	f.eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{
 		Models: map[string]policy.ModelRuntime{
-			portalMemberModelID:    {State: policy.ModelStateLoaded, ContextWindow: 4096},
-			portalAdminOnlyModelID: {State: policy.ModelStateUnloaded, ContextWindow: 8192},
+			upstreamName(portalMemberModelID):    {State: policy.ModelStateLoaded, ContextWindow: 4096},
+			upstreamName(portalAdminOnlyModelID): {State: policy.ModelStateUnloaded, ContextWindow: 8192},
 		},
 	})
 	beforeRec := doReq(f.trustedH, http.MethodGet, "/api/v1/me/status", portalBobIdentity, "", nil)
@@ -811,10 +816,10 @@ func TestPortalModelMetadataAndPrivacy(t *testing.T) {
 	}
 	require.Nil(t, beforeDisabled.ContextWindow)
 
-	f.eng.RecordUpstreamRuntime("default", policy.UpstreamRuntime{
+	f.eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{
 		Models: map[string]policy.ModelRuntime{
-			portalMemberModelID:    {State: policy.ModelStateLoaded, ContextWindow: 4096},
-			portalAdminOnlyModelID: {State: policy.ModelStateLoaded, ContextWindow: 2048},
+			upstreamName(portalMemberModelID):    {State: policy.ModelStateLoaded, ContextWindow: 4096},
+			upstreamName(portalAdminOnlyModelID): {State: policy.ModelStateLoaded, ContextWindow: 2048},
 		},
 	})
 	afterRec := doReq(f.trustedH, http.MethodGet, "/api/v1/me/status", portalBobIdentity, "", nil)
@@ -841,13 +846,11 @@ func TestPortalModelMetadataAndPrivacy(t *testing.T) {
 		{
 			ID:           portalMemberModelID,
 			Kind:         "chat",
-			Upstream:     "default",
 			Capabilities: config.ModelCapabilities{Vision: new(true), Tools: new(true)},
 		},
 		{
 			ID:           portalAdminOnlyModelID,
 			Kind:         "chat",
-			Upstream:     "default",
 			Capabilities: config.ModelCapabilities{Vision: new(true)},
 		},
 	})
@@ -882,13 +885,13 @@ func TestPortalContextWindowOfDisabledModel(t *testing.T) {
 
 			f := newPortalFixture(t)
 			f.eng.UpdateDiscoveredModelsWithMeta([]policy.DiscoveredModel{
-				{ID: portalAdminOnlyModelID, Upstream: "default", ContextWindow: 262144, ContextFixed: tc.fixed},
+				{ID: portalAdminOnlyModelID, ContextWindow: 262144, ContextFixed: tc.fixed},
 			})
 
 			for _, state := range []policy.ModelLoadState{policy.ModelStateUnloaded, policy.ModelStateLoaded} {
-				f.eng.RecordUpstreamRuntime("default", policy.UpstreamRuntime{
+				f.eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{
 					Models: map[string]policy.ModelRuntime{
-						portalAdminOnlyModelID: {State: state, ContextWindow: 8192},
+						upstreamName(portalAdminOnlyModelID): {State: state, ContextWindow: 8192},
 					},
 				})
 
@@ -910,12 +913,12 @@ func TestPortalHidesUserWithExclusiveAccessFromMembers(t *testing.T) {
 	t.Parallel()
 
 	f := newPortalFixture(t)
-	require.NoError(t, f.eng.SetAccessLevel("", "alice", policy.AccessLevelExclusive, 0))
+	require.NoError(t, f.eng.SetAccessLevel("mac", "alice", policy.AccessLevelExclusive, 0))
 
 	for _, reason := range []string{"exclusive", "auto_reserve", "reservation"} {
 		f.act.Record(activity.Record{
 			At:           time.Now().UTC(),
-			Upstream:     "default",
+			Upstream:     "mac",
 			Listener:     "trusted_proxy",
 			UserID:       "bob",
 			UserName:     "Bob",
@@ -937,8 +940,8 @@ func TestPortalHidesUserWithExclusiveAccessFromMembers(t *testing.T) {
 
 	var bobSt portalapi.MemberStatus
 	require.NoError(t, json.Unmarshal(statusRec.Body.Bytes(), &bobSt))
-	require.Equal(t, portalapi.MemberCallerAccessWaiting, bobSt.Me.Access)
-	require.Nil(t, bobSt.AccessLevel)
+	require.Equal(t, portalapi.MemberPoolStatusAccessWaiting, bobSt.Pools[0].Access)
+	require.Nil(t, bobSt.Pools[0].AccessLevel)
 
 	actRec := doReq(f.trustedH, http.MethodGet, "/api/v1/me/activity", portalBobIdentity, "", nil)
 	require.Equal(t, http.StatusOK, actRec.Code)
@@ -948,8 +951,8 @@ func TestPortalHidesUserWithExclusiveAccessFromMembers(t *testing.T) {
 	require.Equal(t, http.StatusOK, adminRec.Code)
 	var aliceSt portalapi.MemberStatus
 	require.NoError(t, json.Unmarshal(adminRec.Body.Bytes(), &aliceSt))
-	require.Equal(t, portalapi.MemberAccessLevelLevelExclusive, aliceSt.AccessLevel.Level)
-	require.NotNil(t, aliceSt.AccessLevel.Until)
+	require.Equal(t, portalapi.MemberAccessLevelLevelExclusive, aliceSt.Pools[0].AccessLevel.Level)
+	require.NotNil(t, aliceSt.Pools[0].AccessLevel.Until)
 }
 
 func TestPortalSharedUsageAnonymizesPeers(t *testing.T) {
@@ -959,7 +962,7 @@ func TestPortalSharedUsageAnonymizesPeers(t *testing.T) {
 	now := f.now
 	f.act.Record(activity.Record{
 		At:              now.Add(-10 * time.Minute),
-		Upstream:        "default",
+		Upstream:        "mac",
 		Listener:        "trusted_proxy",
 		UserID:          "alice",
 		UserName:        "Alice",
@@ -1009,7 +1012,7 @@ func TestPortalShowsOnlyOwnWaitingRequests(t *testing.T) {
 	t.Parallel()
 
 	f := newPortalFixture(t)
-	require.NoError(t, f.eng.SetGroupCapacity("default", 1, new(time.Minute)))
+	require.NoError(t, f.eng.SetPoolCapacity("mac", 1, new(time.Minute)))
 	_, lease := f.eng.Admit("alice", portalAliceClientCanary, portalMemberModelID, func() {})
 	defer lease.Release()
 
@@ -1055,17 +1058,19 @@ func TestPortalShowsOnlyOwnWaitingRequests(t *testing.T) {
 
 func TestPortalPreviewClientOfProvisionedUser(t *testing.T) {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:1"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:1"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.TrustedProxyListen = "127.0.0.1:8081"
 	cfg.TrustedHeader = portalTrustedHeaderName
 	cfg.TrustedAutoProvision = config.TrustedAutoProvisionAllow
 	cfg.Policy.MaxUserAPIKeys = 2
-	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
-	cfg.Clients = map[string]config.ClientConfig{"alice_ts": {User: "alice", Identity: "alice@example.com"}}
+	cfg.Users = map[string]config.UserConfig{
+		"alice": {Name: "Alice", Role: config.RoleAdmin, Identity: "alice@example.com"},
+	}
 	eng, err := policy.New(cfg, t.TempDir()+"/state.yaml", time.Now)
 	require.NoError(t, err)
 	log := slog.New(slog.NewTextHandler(t.Output(), nil))
-	as, err := admin.New(eng, nil, nil, nil, log)
+	as, err := admin.New(eng, nil, nil, log)
 	require.NoError(t, err)
 	as.SetMeta(admin.Meta{Config: &cfg})
 	ps, err := proxy.New(cfg, eng, nil, nil, log)

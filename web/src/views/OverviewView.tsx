@@ -86,7 +86,7 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
   const showHolds = pausedUsers.length > 0 || status.stale_models.length > 0
   const queue = status.queue ?? []
   const abortable = abortableRequests(status).length
-  const levels = (status.groups ?? []).flatMap(raisedAccessLevels)
+  const levels = status.pools.flatMap(raisedAccessLevels)
   const abortHint =
     status.maintenance.enabled || levels.length === 0
       ? 'Stops all running requests'
@@ -94,9 +94,9 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
         ? 'Stops all running requests, except those of the user with exclusive access'
         : 'Stops all running requests, except those of users with high or top access'
   const totalLive = status.requests.length + queue.length
-  const groups = status.groups ?? []
-  const isMultiGroup = groups.length > 1
-  const groupNames = Object.fromEntries(groups.map((g) => [g.id, g.name]))
+  const pools = status.pools
+  const isMultiPool = pools.length > 1
+  const poolNames = Object.fromEntries(pools.map((g) => [g.id, g.name]))
 
   const formatWaitBudget = (queuedAt: string, timeoutAt: string) => {
     const startMs = Date.parse(queuedAt)
@@ -204,8 +204,8 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
                       <td class="mono muted cell-ellipsis">{req.client}</td>
                       <td>
                         <div class="mono cell-ellipsis" title={req.model}>{req.model}</div>
-                        {isMultiGroup && req.group && (
-                          <div class="cell-sub">{groupNames[req.group] ?? req.group}</div>
+                        {isMultiPool && req.pool && (
+                          <div class="cell-sub">{poolNames[req.pool] ?? req.pool}</div>
                         )}
                       </td>
                       <td>
@@ -286,8 +286,8 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
                       <td class="mono muted cell-ellipsis">{q.client}</td>
                       <td>
                         <div class="mono cell-ellipsis" title={q.model}>{q.model}</div>
-                        {isMultiGroup && q.group && (
-                          <div class="cell-sub">{groupNames[q.group] ?? q.group}</div>
+                        {isMultiPool && q.pool && (
+                          <div class="cell-sub">{poolNames[q.pool] ?? q.pool}</div>
                         )}
                       </td>
                       <td>
@@ -310,10 +310,10 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
                                   {budget ? ` of ${budget}` : ''}
                                 </span>
                               </div>
-                              {q.group && (
+                              {q.pool && (
                                 <div class="live-hover-row">
-                                  <span class="muted">Group</span>
-                                  <span>{groupNames[q.group] ?? q.group}</span>
+                                  <span class="muted">Pool</span>
+                                  <span>{poolNames[q.pool] ?? q.pool}</span>
                                 </div>
                               )}
                               <div class="live-hover-foot muted">

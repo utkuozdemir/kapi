@@ -57,10 +57,6 @@ type TrustedIdentityInfo struct {
 	Created  bool
 }
 
-func derivedTrustedClientID(userID string) string {
-	return userID + "_trusted"
-}
-
 func shortIdentityHash(normIdent string) string {
 	sum := sha256.Sum256([]byte(normIdent))
 
@@ -70,7 +66,7 @@ func shortIdentityHash(normIdent string) string {
 func (e *Engine) reconcileRuntimeUsers() []string {
 	e.staticUsers = make(map[string]bool, len(e.cfg.Users))
 	staticClients := make(map[string]bool, len(e.cfg.Clients))
-	staticIdentities := make(map[string]string, len(e.cfg.Clients))
+	staticIdentities := make(map[string]string, len(e.cfg.Users))
 	e.provisionedUsers = make(map[string]bool)
 	e.suppressedClientIDs = make(map[string]bool)
 	collidedUsers := make(map[string]bool)
@@ -81,12 +77,12 @@ func (e *Engine) reconcileRuntimeUsers() []string {
 		if name := strings.TrimSpace(u.Name); name != "" {
 			usedNames[name] = true
 		}
-	}
-	for cid, cl := range e.cfg.Clients {
-		staticClients[cid] = true
-		if ident := strings.ToLower(strings.TrimSpace(cl.Identity)); ident != "" {
-			staticIdentities[ident] = cl.User
+		if ident := strings.ToLower(u.Identity); ident != "" {
+			staticIdentities[ident] = uid
 		}
+	}
+	for cid := range e.cfg.Clients {
+		staticClients[cid] = true
 	}
 
 	if len(e.state.RuntimeUsers) == 0 {
@@ -172,7 +168,7 @@ func (e *Engine) reconcileOneRuntimeUser(
 		return fmt.Sprintf("ignoring persisted runtime user %q: identity already claimed by %q", uid, prevUID)
 	}
 
-	cid := derivedTrustedClientID(uid)
+	cid := config.TrustedClientID(uid)
 	if staticClients[cid] {
 		return fmt.Sprintf(
 			"ignoring persisted runtime user %q: derived client ID %q collides with static config",
@@ -189,13 +185,11 @@ func (e *Engine) reconcileOneRuntimeUser(
 	claimedIdents[normIdent] = uid
 
 	e.cfg.Users[uid] = config.UserConfig{
-		Name: displayName,
-		Role: config.RoleMember,
-	}
-	e.cfg.Clients[cid] = config.ClientConfig{
-		User:     uid,
+		Name:     displayName,
+		Role:     config.RoleMember,
 		Identity: rawIdent,
 	}
+	e.cfg.Clients[cid] = config.ClientConfig{User: uid}
 	e.provisionedUsers[uid] = true
 
 	return ""
@@ -216,13 +210,11 @@ func (e *Engine) suppressCollidedClientsLocked(collidedUsers map[string]bool) {
 }
 
 func (e *Engine) lookupTrustedClientLocked(normIdent string) (TrustedIdentityInfo, bool) {
-	for cid, cl := range e.cfg.Clients {
-		if strings.ToLower(strings.TrimSpace(cl.Identity)) == normIdent {
-			u := e.cfg.Users[cl.User]
-
+	for uid, u := range e.cfg.Users {
+		if u.Identity != "" && strings.ToLower(u.Identity) == normIdent {
 			return TrustedIdentityInfo{
-				ClientID: cid,
-				UserID:   cl.User,
+				ClientID: config.TrustedClientID(uid),
+				UserID:   uid,
 				UserName: u.Name,
 				Role:     u.Role,
 				Created:  false,
@@ -277,7 +269,7 @@ func (e *Engine) ResolveTrustedIdentity(rawIdent, rawName string) (TrustedIdenti
 	if _, exists := e.cfg.Users[uid]; exists {
 		return TrustedIdentityInfo{}, ErrUnknownIdentity
 	}
-	cid := derivedTrustedClientID(uid)
+	cid := config.TrustedClientID(uid)
 	if _, exists := e.cfg.Clients[cid]; exists {
 		return TrustedIdentityInfo{}, ErrUnknownIdentity
 	}
@@ -331,13 +323,11 @@ func (e *Engine) ResolveTrustedIdentity(rawIdent, rawName string) (TrustedIdenti
 	}
 
 	e.cfg.Users[uid] = config.UserConfig{
-		Name: displayName,
-		Role: config.RoleMember,
-	}
-	e.cfg.Clients[cid] = config.ClientConfig{
-		User:     uid,
+		Name:     displayName,
+		Role:     config.RoleMember,
 		Identity: ident,
 	}
+	e.cfg.Clients[cid] = config.ClientConfig{User: uid}
 	e.provisionedUsers[uid] = true
 
 	return TrustedIdentityInfo{
@@ -479,7 +469,7 @@ func (e *Engine) DeleteProvisionedUser(userID string) error {
 	}
 
 	delete(e.cfg.Users, userID)
-	delete(e.cfg.Clients, derivedTrustedClientID(userID))
+	delete(e.cfg.Clients, config.TrustedClientID(userID))
 	delete(e.provisionedUsers, userID)
 
 	delete(e.budgetBuckets, userID)

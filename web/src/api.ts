@@ -2,7 +2,7 @@ import type { components } from './api.gen'
 import type { MemberStatus } from './portalApi'
 
 export type Status = components['schemas']['Status']
-export type GroupStatus = components['schemas']['GroupStatus']
+export type PoolStatus = components['schemas']['PoolStatus']
 export type User = components['schemas']['User']
 export type Client = components['schemas']['Client']
 export type Model = components['schemas']['Model']

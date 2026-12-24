@@ -16,11 +16,15 @@ config:
   proxy_listen: ":8080"
   admin_listen: ":9090"
   state_file: /data/state.yaml # on the chart's PersistentVolumeClaim
-  upstream:
-    name: GPU box
-    type: vllm
-    url: http://vllm.ai.svc.cluster.local:8000
-    max_concurrent_requests: 8
+  upstreams:
+    gpu_box:
+      name: GPU box
+      type: vllm
+      url: http://vllm.ai.svc.cluster.local:8000
+  default_upstreams: [gpu_box]
+  pools:
+    gpu_box:
+      max_concurrent_requests: 8
   users:
     alice:
       name: Alice

@@ -26,10 +26,8 @@ export function Header({ status, onNavigate, onRefresh, onNotify, onPreviewUser 
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  const groupNames = status.groups
-    ? Object.fromEntries(status.groups.map((g) => [g.id, g.name]))
-    : undefined
-  const showGroups = (status.groups?.length ?? 0) > 1
+  const poolNames = Object.fromEntries(status.pools.map((g) => [g.id, g.name]))
+  const showPools = status.pools.length > 1
 
   const copyProxyURL = async () => {
     const url = status.ui?.proxy_url
@@ -90,11 +88,9 @@ export function Header({ status, onNavigate, onRefresh, onNotify, onPreviewUser 
           <span>kapi</span>
         </a>
         <UpstreamChip
-          primary={status.upstream}
           upstreams={status.upstreams}
-          fallbackModelCount={status.models.length}
-          groupNames={groupNames}
-          showGroups={showGroups}
+          poolNames={poolNames}
+          showPools={showPools}
           onSelectUpstream={(id) => onNavigate(buildURL('/settings', { upstream: id }))}
         />
         {status.ui?.proxy_url && (

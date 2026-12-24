@@ -19,22 +19,12 @@ import (
 	"github.com/utkuozdemir/kapi/internal/policy"
 )
 
-type fakeRefresher struct {
-	engine *policy.Engine
-}
-
-func (f fakeRefresher) RefreshModels(_ context.Context) ([]string, error) {
-	models := []string{"org/model-a", "model-b"}
-	f.engine.UpdateDiscoveredModels(models)
-
-	return models, nil
-}
-
 func newTestAdminServer(t *testing.T) (*httptest.Server, *policy.Engine) {
 	t.Helper()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Policy.MaxUserAPIKeys = 5
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Policy.Budgets = map[string]config.BudgetConfig{
@@ -51,7 +41,7 @@ func newTestAdminServer(t *testing.T) (*httptest.Server, *policy.Engine) {
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"org/model-a", "model-b"})
+	eng.UpdateDiscoveredModels([]string{"mac/org/model-a", "mac/model-b"})
 
 	store, err := activity.Open(activity.Options{Path: ":memory:", Capacity: 100})
 	require.NoError(t, err)
@@ -60,12 +50,12 @@ func newTestAdminServer(t *testing.T) (*httptest.Server, *policy.Engine) {
 		UserID:   "alice",
 		UserName: "Alice",
 		ClientID: "alice_cli",
-		Model:    "org/model-a",
+		Model:    "mac/org/model-a",
 		Endpoint: "/v1/chat/completions",
 		Status:   200,
 	})
 
-	srv, err := admin.New(eng, fakeRefresher{engine: eng}, nil, store, nil)
+	srv, err := admin.New(eng, nil, store, nil)
 	require.NoError(t, err)
 	srv.SetMeta(admin.Meta{Version: "test", Config: &cfg})
 
@@ -91,7 +81,7 @@ func TestCTLCommandsAndExitCodes(t *testing.T) {
 	code, out, errOut := runCTL(t, "status")
 	require.Equal(t, 0, code, errOut)
 	require.Contains(t, out, "kapi test")
-	require.Contains(t, out, "org/model-a")
+	require.Contains(t, out, "mac/org/model-a")
 
 	code, out, errOut = runCTL(t, "--json", "status")
 	require.Equal(t, 0, code, errOut)
@@ -104,19 +94,19 @@ func TestCTLCommandsAndExitCodes(t *testing.T) {
 	require.Contains(t, out, "admin_cli")
 
 	// Access levels.
-	code, out, errOut = runCTL(t, "user", "access", "alice", "exclusive", "--duration", "30m")
+	code, out, errOut = runCTL(t, "user", "access", "alice", "exclusive", "--pool", "mac", "--duration", "30m")
 	require.Equal(t, 0, code, errOut)
 	require.Empty(t, out)
 	code, out, errOut = runCTL(t, "status")
 	require.Equal(t, 0, code, errOut)
 	require.Contains(t, out, "exclusive for Alice (until ")
-	code, _, errOut = runCTL(t, "user", "access", "alice", "top", "--indefinite")
+	code, _, errOut = runCTL(t, "user", "access", "alice", "top", "--pool", "mac", "--indefinite")
 	require.Equal(t, 0, code, errOut)
-	require.Equal(t, policy.AccessLevelTop, eng.Snapshot().AccessLevels[0].Level)
-	require.Zero(t, eng.Snapshot().AccessLevels[0].Until)
-	code, _, errOut = runCTL(t, "user", "access", "alice", "normal", "--group", "default")
+	require.Equal(t, policy.AccessLevelTop, eng.Snapshot().Pools[0].AccessLevels[0].Level)
+	require.Zero(t, eng.Snapshot().Pools[0].AccessLevels[0].Until)
+	code, _, errOut = runCTL(t, "user", "access", "alice", "normal", "--pool", "mac")
 	require.Equal(t, 0, code, errOut)
-	require.Empty(t, eng.Snapshot().AccessLevels)
+	require.Empty(t, eng.Snapshot().Pools[0].AccessLevels)
 
 	// Maintenance.
 	code, _, errOut = runCTL(t, "maintenance", "on", "--reason", "upgrade")
@@ -142,15 +132,12 @@ func TestCTLCommandsAndExitCodes(t *testing.T) {
 	require.Equal(t, 1, code)
 
 	// Model ID containing slash works cleanly.
-	code, _, errOut = runCTL(t, "model", "deny", "org/model-a", "--clear-overrides")
+	code, _, errOut = runCTL(t, "model", "deny", "mac/org/model-a", "--clear-overrides")
 	require.Equal(t, 0, code, errOut)
-	code, _, errOut = runCTL(t, "model", "allow", "org/model-a")
+	code, _, errOut = runCTL(t, "model", "allow", "mac/org/model-a")
 	require.Equal(t, 0, code, errOut)
-	code, _, errOut = runCTL(t, "model", "access", "alice", "org/model-a", "deny")
+	code, _, errOut = runCTL(t, "model", "access", "alice", "mac/org/model-a", "deny")
 	require.Equal(t, 0, code, errOut)
-	code, out, errOut = runCTL(t, "model", "refresh")
-	require.Equal(t, 0, code, errOut)
-	require.Contains(t, out, "Discovered 2 models")
 
 	// Request abort.
 	code, out, errOut = runCTL(t, "request", "abort")
@@ -160,7 +147,7 @@ func TestCTLCommandsAndExitCodes(t *testing.T) {
 	// Activity & usage.
 	code, out, errOut = runCTL(t, "activity", "--limit", "5")
 	require.Equal(t, 0, code, errOut)
-	require.Contains(t, out, "org/model-a")
+	require.Contains(t, out, "mac/org/model-a")
 
 	code, out, errOut = runCTL(t, "activity", "get", "1")
 	require.Equal(t, 0, code, errOut)
@@ -197,8 +184,9 @@ func TestCTLCommandsAndExitCodes(t *testing.T) {
 	for _, args := range [][]string{
 		{"user", "access"},
 		{"user", "access", "alice"},
-		{"user", "access", "alice", "highest"},
-		{"user", "access", "alice", "high", "--duration", "soon"},
+		{"user", "access", "alice", "high"}, // without a pool
+		{"user", "access", "alice", "highest", "--pool", "mac"},
+		{"user", "access", "alice", "high", "--pool", "mac", "--duration", "soon"},
 	} {
 		code, _, _ = runCTL(t, args...)
 		require.Equal(t, 2, code, args)

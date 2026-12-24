@@ -19,10 +19,12 @@ func TestLoadLayeredConfigAndEnv(t *testing.T) {
 	secretPath := filepath.Join(dir, "secrets.yaml")
 
 	baseYAML := `
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 policy:
   default_member_access: deny
+storage:
   activity_buffer_size: 77
 users:
   alice:
@@ -47,7 +49,7 @@ clients:
 	require.NoError(t, os.WriteFile(secretPath, []byte(overlayYAML), 0o600))
 
 	t.Setenv("KAPI_CLIENTS__ALICE_CLI__KEY", "sk-alice-env")
-	t.Setenv("KAPI_UPSTREAM__RETRY_ON_STATUS", "507,503")
+	t.Setenv("KAPI_UPSTREAMS__MAC__RETRY_ON_STATUS", "507,503")
 	t.Setenv("KAPI_SERVICE_HOST", "10.96.0.1")
 	t.Setenv("KAPI_PORT_8080_TCP_ADDR", "10.96.0.1")
 	t.Setenv("KAPI_ADMIN_SERVICE_PORT", "9090")
@@ -65,9 +67,9 @@ clients:
 
 	require.Equal(t, ":8080", cfg.ProxyListen)
 	require.Equal(t, ":9999", cfg.AdminListen)
-	require.Equal(t, 77, cfg.Policy.ActivityBufferSize)
-	require.Equal(t, []int{507, 503}, cfg.Upstream.RetryOnStatus)
-	require.Empty(t, cfg.Upstream.APIKey)
+	require.Equal(t, 77, cfg.Storage.ActivityBufferSize)
+	require.Equal(t, []int{507, 503}, cfg.Upstreams["mac"].RetryOnStatus)
+	require.Empty(t, cfg.Upstreams["mac"].APIKey)
 
 	require.Equal(t, "sk-alice-env", cfg.Clients["alice_cli"].Key)
 	require.Equal(t, "alice", cfg.Clients["alice_cli"].User)
@@ -83,8 +85,9 @@ func TestValidateRejectsInvalidConfigs(t *testing.T) {
 		{
 			name: "uppercase user id",
 			yaml: `
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   Alice:
     name: Alice
@@ -98,8 +101,9 @@ clients:
 		{
 			name: "duplicate client keys",
 			yaml: `
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -116,9 +120,10 @@ clients:
 		{
 			name: "unknown yaml field",
 			yaml: `
-upstream:
-  url: http://127.0.0.1:8000
-  typo_field: true
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
+    typo_field: true
 users:
   alice:
     name: Alice
@@ -134,8 +139,9 @@ clients:
 			yaml: `
 proxy_listen: ":8080"
 admin_listen: ":8080"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -157,27 +163,23 @@ clients:
 }
 
 func TestLoadTrustedHeaderConfig(t *testing.T) {
-	t.Run("valid yaml with key, identity, and dual clients", func(t *testing.T) {
+	t.Run("valid yaml with a user who has an identity and a client", func(t *testing.T) {
 		raw := `
 trusted_proxy_listen: "127.0.0.1:8081"
 trusted_header: "Tailscale-User-Login"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
     role: admin
+    identity: alice@example.com
   bob:
     name: Bob
     role: member
-clients:
-  alice_cli:
-    user: alice
-    key: sk-alice
-    identity: alice@example.com
-  bob_ts:
-    user: bob
     identity: bob@example.com
+clients:
   bob_key:
     user: bob
     key: sk-bob
@@ -186,15 +188,16 @@ clients:
 		require.NoError(t, err)
 		require.Equal(t, "127.0.0.1:8081", cfg.TrustedProxyListen)
 		require.Equal(t, "Tailscale-User-Login", cfg.TrustedHeader)
-		require.Equal(t, "bob@example.com", cfg.Clients["bob_ts"].Identity)
+		require.Equal(t, "bob@example.com", cfg.Users["bob"].Identity)
 	})
 
 	t.Run("whitespace-only trusted listen is normalized to empty", func(t *testing.T) {
 		raw := `
 trusted_proxy_listen: "   "
 trusted_header: "   "
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -212,14 +215,15 @@ clients:
 
 	t.Run("upstream metadata and model links", func(t *testing.T) {
 		raw := `
-upstream:
-  name: mac-studio
-  type: OMLX
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    name: mac-studio
+    type: OMLX
+    url: http://127.0.0.1:8000
 ui:
   model_url_template: "https://huggingface.co/models?search={{.ID}}"
 models:
-  local-model:
+  mac/local-model:
     url: https://example.com/models/local
 users:
   alice:
@@ -232,9 +236,9 @@ clients:
 `
 		cfg, err := config.LoadBytes([]byte(raw))
 		require.NoError(t, err)
-		require.Equal(t, "mac-studio", cfg.Upstream.Name)
-		require.Equal(t, "omlx", cfg.Upstream.Type)
-		require.Equal(t, "https://example.com/models/local", cfg.Models["local-model"].URL)
+		require.Equal(t, "mac-studio", cfg.Upstreams["mac"].Name)
+		require.Equal(t, "omlx", cfg.Upstreams["mac"].Type)
+		require.Equal(t, "https://example.com/models/local", cfg.Models["mac/local-model"].URL)
 
 		badType := strings.ReplaceAll(raw, "type: OMLX", "type: unknown-engine")
 		_, err = config.LoadBytes([]byte(badType))
@@ -249,18 +253,16 @@ clients:
 		dir := t.TempDir()
 		cfgPath := filepath.Join(dir, "config.yaml")
 		require.NoError(t, os.WriteFile(cfgPath, []byte(`
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
     role: admin
-clients:
-  alice_cli:
-    user: alice
 `), 0o600))
 
-		t.Setenv("KAPI_CLIENTS__ALICE_CLI__IDENTITY", "alice@example.com")
+		t.Setenv("KAPI_USERS__ALICE__IDENTITY", "alice@example.com")
 
 		flags := pflag.NewFlagSet("kapi", pflag.ContinueOnError)
 		flags.String("trusted-proxy-listen", "", "")
@@ -274,7 +276,7 @@ clients:
 		require.NoError(t, err)
 		require.Equal(t, "127.0.0.1:8081", cfg.TrustedProxyListen)
 		require.Equal(t, "Tailscale-User-Login", cfg.TrustedHeader)
-		require.Equal(t, "alice@example.com", cfg.Clients["alice_cli"].Identity)
+		require.Equal(t, "alice@example.com", cfg.Users["alice"].Identity)
 	})
 
 	invalidCases := []struct {
@@ -285,8 +287,9 @@ clients:
 			name: "listen without header",
 			yaml: `
 trusted_proxy_listen: "127.0.0.1:8081"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -301,8 +304,9 @@ clients:
 			name: "header without listen",
 			yaml: `
 trusted_header: "Tailscale-User-Login"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -319,8 +323,9 @@ clients:
 proxy_listen: ":8080"
 trusted_proxy_listen: ":8080"
 trusted_header: "Tailscale-User-Login"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -337,8 +342,9 @@ clients:
 admin_listen: ":9090"
 trusted_proxy_listen: ":9090"
 trusted_header: "Tailscale-User-Login"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -354,8 +360,9 @@ clients:
 			yaml: `
 trusted_proxy_listen: ":8081"
 trusted_header: "Bad Header"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -371,8 +378,9 @@ clients:
 			yaml: `
 trusted_proxy_listen: ":8081"
 trusted_header: "Authorization"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -388,8 +396,9 @@ clients:
 			yaml: `
 trusted_proxy_listen: ":8081"
 trusted_header: "Cookie"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -401,27 +410,26 @@ clients:
 `,
 		},
 		{
-			name: "identity-only client without trusted listener",
+			name: "identity without trusted listener",
 			yaml: `
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
     role: admin
-clients:
-  c1:
-    user: alice
     identity: alice@example.com
 `,
 		},
 		{
-			name: "client with neither key nor identity",
+			name: "client without key",
 			yaml: `
 trusted_proxy_listen: ":8081"
 trusted_header: "Tailscale-User-Login"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -436,8 +444,28 @@ clients:
 			yaml: `
 trusted_proxy_listen: ":8081"
 trusted_header: "Tailscale-User-Login"
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
+users:
+  alice:
+    name: Alice
+    role: admin
+    identity: Alice@Example.com
+  alice2:
+    name: Alice
+    role: member
+    identity: alice@example.com
+`,
+		},
+		{
+			name: "identity of a client",
+			yaml: `
+trusted_proxy_listen: ":8081"
+trusted_header: "Tailscale-User-Login"
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -445,10 +473,27 @@ users:
 clients:
   c1:
     user: alice
-    identity: Alice@Example.com
-  c2:
-    user: alice
+    key: k1
     identity: alice@example.com
+`,
+		},
+		{
+			name: "client with the ID of a derived client",
+			yaml: `
+trusted_proxy_listen: ":8081"
+trusted_header: "Tailscale-User-Login"
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
+users:
+  alice:
+    name: Alice
+    role: admin
+    identity: alice@example.com
+clients:
+  alice_trusted:
+    user: alice
+    key: k1
 `,
 		},
 	}
@@ -462,26 +507,26 @@ clients:
 }
 
 func TestActivityBufferSizeValidation(t *testing.T) {
-	base := "upstream:\n  url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n"
+	base := "upstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n"
 	defaultCfg, err := config.LoadBytes([]byte(base))
 	require.NoError(t, err)
-	require.Equal(t, 1000, defaultCfg.Policy.ActivityBufferSize)
+	require.Equal(t, 1000, defaultCfg.Storage.ActivityBufferSize)
 
-	cfg, err := config.LoadBytes([]byte(base + "policy:\n  activity_buffer_size: 500\n"))
+	cfg, err := config.LoadBytes([]byte(base + "storage:\n  activity_buffer_size: 500\n"))
 	require.NoError(t, err)
-	require.Equal(t, 500, cfg.Policy.ActivityBufferSize)
+	require.Equal(t, 500, cfg.Storage.ActivityBufferSize)
 
-	_, err = config.LoadBytes([]byte(base + "policy:\n  activity_buffer_size: -1\n"))
+	_, err = config.LoadBytes([]byte(base + "storage:\n  activity_buffer_size: -1\n"))
 	require.Error(t, err)
 
-	_, err = config.LoadBytes([]byte(base + "policy:\n  activity_buffer_size: 10001\n"))
+	_, err = config.LoadBytes([]byte(base + "storage:\n  activity_buffer_size: 10001\n"))
 	require.Error(t, err)
 }
 
 func TestModelScoresAndTagsValidation(t *testing.T) {
-	base := "upstream:\n  url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n"
+	base := "upstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n"
 	valid := base + `models:
-  m1:
+  mac/m1:
     url: https://huggingface.co/org/m1
     tags: ["coding", "128k"]
     scores:
@@ -493,52 +538,44 @@ func TestModelScoresAndTagsValidation(t *testing.T) {
 `
 	cfg, err := config.LoadBytes([]byte(valid))
 	require.NoError(t, err)
-	require.Equal(t, []string{"coding", "128k"}, cfg.Models["m1"].Tags)
-	require.NotNil(t, cfg.Models["m1"].Scores.Overall)
-	require.Equal(t, 84, *cfg.Models["m1"].Scores.Overall)
-	require.Equal(t, "https://artificialanalysis.ai/models/m1", cfg.Models["m1"].Scores.URL)
+	require.Equal(t, []string{"coding", "128k"}, cfg.Models["mac/m1"].Tags)
+	require.NotNil(t, cfg.Models["mac/m1"].Scores.Overall)
+	require.Equal(t, 84, *cfg.Models["mac/m1"].Scores.Overall)
+	require.Equal(t, "https://artificialanalysis.ai/models/m1", cfg.Models["mac/m1"].Scores.URL)
 
 	// Non-HTTP score URL rejected.
-	_, err = config.LoadBytes([]byte(base + "models:\n  m1:\n    scores:\n      url: javascript:alert(1)\n"))
+	_, err = config.LoadBytes([]byte(base + "models:\n  mac/m1:\n    scores:\n      url: javascript:alert(1)\n"))
 	require.Error(t, err)
-	_, err = config.LoadBytes([]byte(base + "models:\n  m1:\n    scores:\n      url: ftp://example.com/m1\n"))
+	_, err = config.LoadBytes([]byte(base + "models:\n  mac/m1:\n    scores:\n      url: ftp://example.com/m1\n"))
 	require.Error(t, err)
 
 	// Out-of-range score rejected.
-	_, err = config.LoadBytes([]byte(base + "models:\n  m1:\n    scores:\n      overall: 101\n"))
+	_, err = config.LoadBytes([]byte(base + "models:\n  mac/m1:\n    scores:\n      overall: 101\n"))
 	require.Error(t, err)
-	_, err = config.LoadBytes([]byte(base + "models:\n  m1:\n    scores:\n      coding: -1\n"))
+	_, err = config.LoadBytes([]byte(base + "models:\n  mac/m1:\n    scores:\n      coding: -1\n"))
 	require.Error(t, err)
 
 	// Too many tags rejected.
-	_, err = config.LoadBytes([]byte(base + "models:\n  m1:\n    tags: [a, b, c, d, e, f, g]\n"))
+	_, err = config.LoadBytes([]byte(base + "models:\n  mac/m1:\n    tags: [a, b, c, d, e, f, g]\n"))
 	require.Error(t, err)
 }
 
 func TestMaxConcurrentRequestsValidation(t *testing.T) {
-	base := "upstream:\n  url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n"
+	base := "upstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n"
 	cfg, err := config.LoadBytes([]byte(base))
 	require.NoError(t, err)
-	require.Equal(t, 0, cfg.Upstream.MaxConcurrentRequests)
+	require.Zero(t, cfg.ResolvedPools()[0].MaxConcurrentRequests)
 
-	cfg, err = config.LoadBytes(
-		[]byte(
-			"upstream:\n  url: http://127.0.0.1:8000\n  max_concurrent_requests: 6\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n",
-		),
-	)
+	cfg, err = config.LoadBytes([]byte(base + "pools:\n  mac:\n    max_concurrent_requests: 6\n"))
 	require.NoError(t, err)
-	require.Equal(t, 6, cfg.Upstream.MaxConcurrentRequests)
+	require.Equal(t, 6, cfg.ResolvedPools()[0].MaxConcurrentRequests)
 
-	_, err = config.LoadBytes(
-		[]byte(
-			"upstream:\n  url: http://127.0.0.1:8000\n  max_concurrent_requests: -1\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n",
-		),
-	)
+	_, err = config.LoadBytes([]byte(base + "pools:\n  mac:\n    max_concurrent_requests: -1\n"))
 	require.Error(t, err)
 }
 
 func TestRemovedKeysAreRejected(t *testing.T) {
-	raw := "upstream:\n  url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: member\nclients:\n  c1:\n    user: a\n    key: k1\n"
+	raw := "upstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: member\nclients:\n  c1:\n    user: a\n    key: k1\n"
 	_, err := config.LoadBytes([]byte(raw))
 	require.NoError(t, err)
 
@@ -546,6 +583,10 @@ func TestRemovedKeysAreRejected(t *testing.T) {
 		"auto_reserve":          "    auto_reserve: true\n",
 		"auto_reserve_cooldown": "policy:\n  auto_reserve_cooldown: 10m\n",
 		"drain_retry_timeout":   "policy:\n  drain_retry_timeout: 1m\n",
+		"upstream":              "upstream:\n  url: http://127.0.0.1:8001\n",
+		"groups":                "groups:\n  mac:\n    name: Mac\n",
+		"identity":              "    identity: a@example.com\n",
+		"activity_buffer_size":  "policy:\n  activity_buffer_size: 10\n",
 	} {
 		_, err := config.LoadBytes([]byte(raw + extra))
 		require.ErrorContains(t, err, key)
@@ -555,33 +596,33 @@ func TestRemovedKeysAreRejected(t *testing.T) {
 func FuzzLoadBytes(f *testing.F) {
 	f.Add(
 		[]byte(
-			"upstream:\n  url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n",
+			"upstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n",
 		),
 	)
 	f.Add(
 		[]byte(
-			"trusted_proxy_listen: \"127.0.0.1:8081\"\ntrusted_header: \"Tailscale-User-Login\"\nupstream:\n  url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    identity: a@example.com\n",
+			"trusted_proxy_listen: \"127.0.0.1:8081\"\ntrusted_header: \"Tailscale-User-Login\"\nupstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\n    identity: a@example.com\n",
 		),
 	)
 	f.Add([]byte("not: [valid: yaml"))
 	f.Add(
 		[]byte(
-			"upstream:\n  url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\nmodels:\n  m1:\n    tags: [fast]\n    scores:\n      overall: 80\n",
+			"upstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\ndefault_upstreams: [mac]\nstrip_model_prefixes: [\"local/\"]\npools:\n  mac:\n    memory: 96GiB\nmodels:\n  mac/m1:\n    tags: [fast]\n    scores:\n      overall: 80\n",
 		),
 	)
 	f.Add(
 		[]byte(
-			"upstream:\n  url: http://127.0.0.1:8000\n  default_model_kind: chat\nupstreams:\n  images:\n    url: http://127.0.0.1:8001\n    default_model_kind: image\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\nmodels:\n  m1:\n    kind: decision\n    tags: [fast]\n    scores:\n      overall: 80\n",
+			"upstreams:\n  mac:\n    url: http://127.0.0.1:8000\n    default_model_kind: chat\n  images:\n    url: http://127.0.0.1:8001\n    default_model_kind: image\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\ndefault_upstreams: [mac]\nstrip_model_prefixes: [\"local/\"]\npools:\n  mac:\n    memory: 96GiB\nmodels:\n  mac/m1:\n    kind: decision\n    tags: [fast]\n    scores:\n      overall: 80\n",
 		),
 	)
 	f.Add(
 		[]byte(
-			"upstream:\n  url: http://127.0.0.1:8000\n  default_model_kind: chat\nupstreams:\n  images:\n    url: http://127.0.0.1:8001\n    default_model_kind: image\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n    model_kinds: [VLM, chat, stt, tts]\nmodels:\n  m1:\n    kind: decision\n    tags: [fast]\n    scores:\n      overall: 80\n",
+			"upstreams:\n  mac:\n    url: http://127.0.0.1:8000\n    default_model_kind: chat\n  images:\n    url: http://127.0.0.1:8001\n    default_model_kind: image\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n    model_kinds: [VLM, chat, stt, tts]\nmodels:\n  mac/m1:\n    kind: decision\n    tags: [fast]\n    scores:\n      overall: 80\n",
 		),
 	)
 	f.Add(
 		[]byte(
-			"upstream:\n  url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n    model_kinds: [bogus]\n",
+			"upstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n    model_kinds: [bogus]\n",
 		),
 	)
 	f.Add([]byte(""))
@@ -612,15 +653,28 @@ func FuzzNormalizeModelKind(f *testing.F) {
 	})
 }
 
-func TestMultipleUpstreamsConfig(t *testing.T) {
+func TestUpstreamsConfig(t *testing.T) {
+	people := `
+users:
+  a:
+    name: A
+    role: admin
+clients:
+  c:
+    user: a
+    key: k
+`
 	cfg, err := config.LoadBytes([]byte(`
-upstream:
-  name: llm
-  type: omlx
-  url: http://127.0.0.1:8000
-  strip_model_prefixes: [local/]
-  header_timeout: 2m
+max_body_bytes: 1024
+strip_model_prefixes: [local/]
+default_upstreams: [mac, img_b]
 upstreams:
+  mac:
+    name: llm
+    type: omlx
+    url: http://127.0.0.1:8000
+    header_timeout: 2m
+    inject_stream_usage: false
   img_b:
     url: http://127.0.0.1:8002
     api_key: sk-img
@@ -629,116 +683,63 @@ upstreams:
     name: image-a
     url: http://127.0.0.1:8001
     default_model_kind: IMAGE
-users:
-  a:
-    name: A
-    role: admin
-clients:
-  c:
-    user: a
-    key: k
-`))
+models:
+  mac/org/model:
+    memory: 57.5GiB
+` + people))
 	require.NoError(t, err)
+	require.Equal(t, int64(1024), cfg.MaxBodyBytes)
+	require.Equal(t, []string{"local/"}, cfg.StripModelPrefixes)
+	require.Equal(t, []string{"mac", "img_b"}, cfg.DefaultUpstreams)
+	require.EqualValues(t, 115<<29, cfg.Models["mac/org/model"].Memory) // 57.5 GiB
+
 	resolved := cfg.ResolvedUpstreams()
 	require.Len(t, resolved, 3)
-	require.Equal(t, "default", resolved[0].ID)
-	require.Equal(t, "img_a", resolved[1].ID)
-	require.Equal(t, "image-a", resolved[1].Config.Name)
-	require.Equal(t, "image", resolved[1].Config.DefaultModelKind)
-	require.Equal(t, 2*time.Minute, resolved[1].Config.HeaderTimeout)
-	require.Equal(t, []string{"local/"}, resolved[1].Config.StripModelPrefixes)
-	require.Equal(t, "img_b", resolved[2].ID)
-	require.Equal(t, "img_b", resolved[2].Config.Name)
 
-	// Invalid upstream ID rejected.
-	_, err = config.LoadBytes([]byte(`
-upstreams:
-  Bad-ID:
-    url: http://127.0.0.1:8001
-users:
-  a:
-    name: A
-    role: admin
-clients:
-  c:
-    user: a
-    key: k
-`))
-	require.Error(t, err)
+	require.Equal(t, "img_a", resolved[0].ID)
+	require.Equal(t, "image-a", resolved[0].Config.Name)
+	require.Equal(t, "image", resolved[0].Config.DefaultModelKind)
 
-	// Duplicate "default" ID rejected when upstream.url is set.
-	_, err = config.LoadBytes([]byte(`
-upstream:
-  url: http://127.0.0.1:8000
-upstreams:
-  default:
-    url: http://127.0.0.1:8001
-users:
-  a:
-    name: A
-    role: admin
-clients:
-  c:
-    user: a
-    key: k
-`))
-	require.Error(t, err)
+	// The settings of one upstream are not the defaults of another one.
+	require.Equal(t, "img_b", resolved[1].ID)
+	require.Equal(t, "img_b", resolved[1].Config.Name)
+	require.Equal(t, "img_b", resolved[1].Config.Pool)
+	require.Equal(t, 5*time.Minute, resolved[1].Config.HeaderTimeout)
+	require.Equal(t, []int{507}, resolved[1].Config.RetryOnStatus)
+	require.True(t, *resolved[1].Config.InjectStreamUsage)
 
-	// Invalid retry_on_status rejected on named upstream.
-	_, err = config.LoadBytes([]byte(`
-upstreams:
-  img:
-    url: http://127.0.0.1:8001
-    retry_on_status: [200]
-users:
-  a:
-    name: A
-    role: admin
-clients:
-  c:
-    user: a
-    key: k
-`))
-	require.Error(t, err)
+	require.Equal(t, "mac", resolved[2].ID)
+	require.Equal(t, 2*time.Minute, resolved[2].Config.HeaderTimeout)
+	require.False(t, *resolved[2].Config.InjectStreamUsage)
 
-	// Global-only key rejected on named upstream.
-	_, err = config.LoadBytes([]byte(`
-upstreams:
-  img:
-    url: http://127.0.0.1:8001
-    max_concurrent_requests: 1
-users:
-  a:
-    name: A
-    role: admin
-clients:
-  c:
-    user: a
-    key: k
-`))
-	require.Error(t, err)
-
-	// Invalid default_model_kind rejected.
-	_, err = config.LoadBytes([]byte(`
-upstream:
-  url: http://127.0.0.1:8000
-  default_model_kind: teleport
-users:
-  a:
-    name: A
-    role: admin
-clients:
-  c:
-    user: a
-    key: k
-`))
-	require.Error(t, err)
+	const mac = "upstreams:\n  mac:\n    url: http://127.0.0.1:8000\n"
+	for _, tt := range []struct {
+		name, yaml, wantErr string
+	}{
+		{"no upstream", "", "upstreams must have at least one entry"},
+		{"invalid ID", "upstreams:\n  Bad-ID:\n    url: http://127.0.0.1:8001\n", "id must match"},
+		{"no URL", "upstreams:\n  mac:\n    type: omlx\n", "upstreams.mac.url is required"},
+		{"invalid status", mac + "    retry_on_status: [200]\n", "retry_on_status"},
+		{"invalid kind", mac + "    default_model_kind: teleport\n", "default_model_kind"},
+		{"key of a pool", mac + "    max_concurrent_requests: 1\n", "max_concurrent_requests"},
+		{"key of the top level", mac + "    strip_model_prefixes: [local/]\n", "strip_model_prefixes"},
+		{"unknown default upstream", mac + "default_upstreams: [other]\n", `"other" is not in upstreams`},
+		{"default upstream twice", mac + "default_upstreams: [mac, mac]\n", "listed twice"},
+		{"model without upstream", mac + "models:\n  org/model:\n    kind: chat\n", "org/model"},
+		{"model with upstream key", mac + "models:\n  mac/model:\n    upstream: mac\n", "upstream"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := config.LoadBytes([]byte(tt.yaml + people))
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestStorageConfigAndParseDuration(t *testing.T) {
 	base := `
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   a:
     name: A
@@ -804,8 +805,9 @@ func FuzzParseDuration(f *testing.F) {
 
 func TestModelCapabilitiesAndLimitsConfig(t *testing.T) {
 	base := `
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -817,7 +819,7 @@ clients:
 `
 	valid := base + `
 models:
-  coder:
+  mac/coder:
     context_window: 131072
     max_output_tokens: 32768
     capabilities:
@@ -827,7 +829,7 @@ models:
 `
 	cfg, err := config.LoadBytes([]byte(valid))
 	require.NoError(t, err)
-	mc := cfg.Models["coder"]
+	mc := cfg.Models["mac/coder"]
 	require.NotNil(t, mc.ContextWindow)
 	require.Equal(t, 131072, *mc.ContextWindow)
 	require.NotNil(t, mc.MaxOutputTokens)
@@ -867,17 +869,17 @@ models:
 	}{
 		{
 			name: "non-positive context_window",
-			yaml: base + "models:\n  m:\n    context_window: 0\n",
+			yaml: base + "models:\n  mac/m:\n    context_window: 0\n",
 			want: "context_window must be positive",
 		},
 		{
 			name: "non-positive max_output_tokens",
-			yaml: base + "models:\n  m:\n    max_output_tokens: -1\n",
+			yaml: base + "models:\n  mac/m:\n    max_output_tokens: -1\n",
 			want: "max_output_tokens must be positive",
 		},
 		{
 			name: "output exceeds context",
-			yaml: base + "models:\n  m:\n    context_window: 8192\n    max_output_tokens: 16384\n",
+			yaml: base + "models:\n  mac/m:\n    context_window: 8192\n    max_output_tokens: 16384\n",
 			want: "must not exceed context_window",
 		},
 	} {
@@ -890,8 +892,9 @@ models:
 
 func TestPolicyBudgetsConfig(t *testing.T) {
 	base := `
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -988,8 +991,9 @@ func TestRedactURL(t *testing.T) {
 
 func TestTrustedAutoProvisionAndNameHeaderConfig(t *testing.T) {
 	base := `
-upstream:
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
 users:
   alice:
     name: Alice
@@ -1063,7 +1067,7 @@ trusted_header: Tailscale-User-Login
 }
 
 func TestClientModelKindsValidationAndNormalization(t *testing.T) {
-	base := "upstream:\n  url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n"
+	base := "upstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: admin\nclients:\n  c:\n    user: a\n    key: k\n"
 
 	t.Run("omitted stays nil", func(t *testing.T) {
 		cfg, err := config.LoadBytes([]byte(base))

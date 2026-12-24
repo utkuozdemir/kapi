@@ -16,7 +16,7 @@ import (
 	"github.com/utkuozdemir/kapi/internal/config"
 )
 
-// turnsTest runs requests against one group with a memory limit of 100 bytes. Models can fill 90 of them.
+// turnsTest runs requests against one pool with a memory limit of 100 bytes. Models can fill 90 of them.
 type turnsTest struct {
 	*testing.T
 
@@ -41,8 +41,8 @@ func (r *testRequest) running() bool { return r.isDone() && r.lease != nil }
 
 func turnsTestConfig(maxConc int) config.Config {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
-	cfg.Groups = map[string]config.GroupConfig{"default": {MaxConcurrentRequests: &maxConc, Memory: 100}}
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.Pools = map[string]config.PoolConfig{"mac": {MaxConcurrentRequests: maxConc, Memory: 100}}
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Users = make(map[string]config.UserConfig)
 	cfg.Clients = make(map[string]config.ClientConfig)
@@ -51,16 +51,16 @@ func turnsTestConfig(maxConc int) config.Config {
 		cfg.Clients[u+"_cli"] = config.ClientConfig{User: u, Key: "key-" + u}
 	}
 	cfg.Models = map[string]config.ModelConfig{
-		"big-a": {
+		"mac/big-a": {
 			Memory: 60,
 		},
-		"big-b":   {Memory: 60},
-		"small":   {Memory: 20},
-		"tiny":    {Memory: 5},
-		"huge":    {Memory: 150},
-		"mid-a":   {Memory: 35},
-		"mid-b":   {Memory: 40},
-		"unknown": {},
+		"mac/big-b":   {Memory: 60},
+		"mac/small":   {Memory: 20},
+		"mac/tiny":    {Memory: 5},
+		"mac/huge":    {Memory: 150},
+		"mac/mid-a":   {Memory: 35},
+		"mac/mid-b":   {Memory: 40},
+		"mac/unknown": {},
 	}
 
 	return cfg
@@ -77,7 +77,18 @@ func newTurnsTest(t *testing.T, cfg config.Config, stateFile string) *turnsTest 
 	t.Helper()
 	eng, err := New(cfg, stateFile, time.Now)
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"big-a", "big-b", "small", "tiny", "huge", "mid-a", "mid-b", "unknown"})
+	eng.UpdateDiscoveredModels(
+		[]string{
+			"mac/big-a",
+			"mac/big-b",
+			"mac/small",
+			"mac/tiny",
+			"mac/huge",
+			"mac/mid-a",
+			"mac/mid-b",
+			"mac/unknown",
+		},
+	)
 
 	return &turnsTest{T: t, eng: eng}
 }
@@ -124,12 +135,12 @@ func (t *turnsTest) reason(r *testRequest) WaitReason {
 
 func TestRequestsStartWhenTheirModelsFit(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		require.True(t, t.send("alice", "big-a").running())
-		require.True(t, t.send("bob", "big-a").running(), "the same model needs memory once")
-		require.True(t, t.send("bob", "small").running())
-		require.True(t, t.send("carol", "unknown").running(), "the upstream decides when the size is unknown")
+		require.True(t, t.send("alice", "mac/big-a").running())
+		require.True(t, t.send("bob", "mac/big-a").running(), "the same model needs memory once")
+		require.True(t, t.send("bob", "mac/small").running())
+		require.True(t, t.send("carol", "mac/unknown").running(), "the upstream decides when the size is unknown")
 
-		big := t.send("carol", "big-b")
+		big := t.send("carol", "mac/big-b")
 		require.False(t, big.isDone())
 		require.Equal(t, WaitForMemory, t.reason(big))
 	})
@@ -137,8 +148,8 @@ func TestRequestsStartWhenTheirModelsFit(t *testing.T) {
 
 func TestModelAboveTheLimitRunsAlone(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		small := t.send("bob", "small")
-		huge := t.send("alice", "huge")
+		small := t.send("bob", "mac/small")
+		huge := t.send("alice", "mac/huge")
 		require.False(t, huge.isDone())
 
 		t.finish(small)
@@ -150,39 +161,73 @@ func TestModelAboveTheLimitRunsAlone(t *testing.T) {
 func TestSizesAndLimitOfTheUpstream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := turnsTestConfig(0)
-		cfg.Groups = nil
+		cfg.Pools = nil
 		cfg.Models = nil
 		tt := newTurnsTest(t, cfg, "")
 		limit := int64(100)
-		tt.eng.RecordUpstreamRuntime("default", UpstreamRuntime{
+		tt.eng.RecordUpstreamRuntime("mac", UpstreamRuntime{
 			MemoryLimitBytes: &limit,
 			Models: map[string]ModelRuntime{
 				"big-a": {SizeBytes: new(int64(60))},
 				"big-b": {SizeBytes: new(int64(60))},
 			},
 		})
-		opts := AdmitOptions{Upstream: "default"}
-		require.True(t, tt.sendWith("alice", "big-a", opts).running())
-		require.False(t, tt.sendWith("bob", "big-b", opts).isDone())
+		require.True(t, tt.send("alice", "mac/big-a").running())
+		require.False(t, tt.send("bob", "mac/big-b").isDone())
 
 		// The last known sizes stay in use when the upstream cannot be polled.
-		tt.eng.RecordUpstreamRuntimeError("default", "timeout")
-		require.False(t, tt.sendWith("carol", "big-b", opts).isDone())
+		tt.eng.RecordUpstreamRuntimeError("mac", "timeout")
+		require.False(t, tt.send("carol", "mac/big-b").isDone())
+	})
+}
+
+func TestLimitsOfThePoolAndTheUpstream(t *testing.T) {
+	newTest := func(t *testing.T) *turnsTest {
+		t.Helper()
+		cfg := turnsTestConfig(0) // the pool has 100 bytes
+		cfg.Upstreams["images"] = config.UpstreamConfig{URL: "http://127.0.0.1:8001", Pool: "mac"}
+		cfg.Models["images/mid"] = config.ModelConfig{Memory: 35}
+		cfg.Models["images/big"] = config.ModelConfig{Memory: 80}
+		tt := newTurnsTest(t, cfg, "")
+		tt.eng.RecordUpstreamRuntime("mac", UpstreamRuntime{MemoryLimitBytes: new(int64(70))})
+
+		return tt
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		tt := newTest(t)
+		require.True(t, tt.send("alice", "mac/mid-a").running())
+		require.False(t, tt.send("bob", "mac/mid-b").isDone(), "the upstream has only 70 bytes")
+		require.True(t, tt.send("carol", "images/mid").running(), "the limit of the other upstream does not count")
+		require.False(t, tt.send("dave", "images/big").isDone(), "the models of both upstreams are in the pool")
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		tt := newTest(t)
+		require.True(t, tt.send("alice", "mac/small").running())
+		require.False(t, tt.send("bob", "images/big").isDone(), "it is alone on its upstream, but not in the pool")
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		tt := newTest(t)
+		tt.eng.RecordUpstreamRuntime("mac", UpstreamRuntime{MemoryLimitBytes: new(int64(30))})
+		require.True(t, tt.send("alice", "images/mid").running())
+		require.True(t, tt.send("bob", "mac/mid-b").running(), "it is alone on its upstream and fits into the pool")
 	})
 }
 
 func TestTurnEndsAfterItsDuration(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		// Alice keeps two sessions busy.
-		first := t.send("alice", "big-a")
+		first := t.send("alice", "mac/big-a")
 		t.wait(3 * time.Second)
-		second := t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
+		second := t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
 		require.False(t, waiting.isDone())
 
 		for time.Since(waiting.sentAt) < 26*time.Second {
 			t.finish(first)
-			first = t.send("alice", "big-a")
+			first = t.send("alice", "mac/big-a")
 			require.True(t, first.running(), "alice has the turn")
 			first, second = second, first
 			t.wait(2 * time.Second)
@@ -190,7 +235,7 @@ func TestTurnEndsAfterItsDuration(t *testing.T) {
 
 		t.wait(2 * time.Second) // the turn of alice is over
 		t.finish(first)
-		late := t.send("alice", "big-a")
+		late := t.send("alice", "mac/big-a")
 		require.False(t, late.isDone(), "a new request must not keep the model in memory")
 		require.False(t, waiting.isDone(), "the running request of alice is not interrupted")
 		require.False(t, second.aborted.Load())
@@ -207,15 +252,15 @@ func TestTurnEndsAfterItsDuration(t *testing.T) {
 func TestNothingHappensAfterATurnWithoutCompetition(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		for range 30 {
-			r := t.send("alice", "big-a")
+			r := t.send("alice", "mac/big-a")
 			require.True(t, r.running())
 			t.wait(5 * time.Second)
 			t.finish(r)
 		}
 
 		// The turn of alice is long over, so bob waits only for the running request.
-		r := t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
+		r := t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
 		require.False(t, waiting.isDone())
 		t.finish(r)
 		require.True(t, waiting.running())
@@ -224,14 +269,14 @@ func TestNothingHappensAfterATurnWithoutCompetition(t *testing.T) {
 
 func TestShortPauseKeepsTheTurn(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		r := t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
+		r := t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
 		t.wait(time.Second)
 		t.finish(r)
 		t.wait(recentUse - time.Second)
 		require.False(t, waiting.isDone())
 
-		r = t.send("alice", "big-a")
+		r = t.send("alice", "mac/big-a")
 		require.True(t, r.running())
 		t.finish(r)
 		t.wait(recentUse)
@@ -241,13 +286,13 @@ func TestShortPauseKeepsTheTurn(t *testing.T) {
 
 func TestPauseBetweenModelsOfTheSameUser(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		r := t.send("alice", "big-a")
-		waiting := t.send("alice", "big-b")
+		r := t.send("alice", "mac/big-a")
+		waiting := t.send("alice", "mac/big-b")
 		for range 5 {
 			t.finish(r)
 			t.wait(time.Second)
 			require.False(t, waiting.isDone(), "another agent of alice does not replace the model right away")
-			r = t.send("alice", "big-a")
+			r = t.send("alice", "mac/big-a")
 			require.True(t, r.running())
 			t.wait(time.Second)
 		}
@@ -259,7 +304,7 @@ func TestPauseBetweenModelsOfTheSameUser(t *testing.T) {
 
 func TestEveryUserGetsATurn(t *testing.T) {
 	runTurnsTest(t, 8, func(t *turnsTest) {
-		models := map[string]string{"alice": "big-a", "bob": "big-a", "carol": "big-a", "dave": "big-b"}
+		models := map[string]string{"alice": "mac/big-a", "bob": "mac/big-a", "carol": "mac/big-a", "dave": "mac/big-b"}
 		users := []string{"alice", "bob", "carol", "dave"}
 		current := make(map[string]*testRequest)
 		startedAt := make(map[string]time.Time)
@@ -297,12 +342,12 @@ func TestEveryUserGetsATurn(t *testing.T) {
 
 func TestSmallModelRunsBesideTheOneWhichIsNext(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		r := t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
+		r := t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
 		t.wait(31 * time.Second) // it is the turn of bob now, but alice is not finished
 
-		require.True(t, t.send("carol", "small").running())
-		require.False(t, t.send("carol", "big-a").isDone())
+		require.True(t, t.send("carol", "mac/small").running())
+		require.False(t, t.send("carol", "mac/big-a").isDone())
 		require.False(t, waiting.isDone())
 		t.finish(r)
 		require.True(t, waiting.running(), "small must not keep bob waiting")
@@ -313,14 +358,14 @@ func TestActiveUsersShareTheSlots(t *testing.T) {
 	runTurnsTest(t, 4, func(t *turnsTest) {
 		alice := make([]*testRequest, 0, 5)
 		for range 5 {
-			alice = append(alice, t.send("alice", "big-a"))
+			alice = append(alice, t.send("alice", "mac/big-a"))
 		}
 		require.True(t, alice[3].running(), "alice is alone and can use every slot")
 		require.False(t, alice[4].isDone())
 		require.Equal(t, WaitForSlot, t.reason(alice[4]))
-		require.True(t, t.sendWith("alice", "tiny", AdmitOptions{ExemptConcurrency: true}).running())
+		require.True(t, t.sendWith("alice", "mac/tiny", AdmitOptions{ExemptConcurrency: true}).running())
 
-		bob := []*testRequest{t.send("bob", "big-a"), t.send("bob", "big-a"), t.send("bob", "big-a")}
+		bob := []*testRequest{t.send("bob", "mac/big-a"), t.send("bob", "mac/big-a"), t.send("bob", "mac/big-a")}
 		t.finish(alice[0])
 		require.True(t, bob[0].running())
 		t.finish(alice[1])
@@ -347,8 +392,8 @@ func (t *turnsTest) reject(r *testRequest) *testRequest {
 
 func TestRejectedRequestRunsAlone(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		other := t.send("bob", "unknown")
-		r := t.send("alice", "big-a")
+		other := t.send("bob", "mac/unknown")
+		r := t.send("alice", "mac/big-a")
 		require.True(t, r.running())
 		again := t.reject(r)
 		require.False(t, again.isDone())
@@ -358,7 +403,7 @@ func TestRejectedRequestRunsAlone(t *testing.T) {
 		t.wait(recentUse)
 		require.True(t, again.running())
 		require.False(t, again.lease.CanRequeue(), "a second rejection goes to the client")
-		beside := t.send("bob", "tiny")
+		beside := t.send("bob", "mac/tiny")
 		require.False(t, beside.isDone(), "nothing else starts while it runs")
 		t.finish(again)
 		require.True(t, beside.running())
@@ -367,12 +412,12 @@ func TestRejectedRequestRunsAlone(t *testing.T) {
 
 func TestRejectedRequestDoesNotUseUpTheTurn(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		first := t.send("bob", "big-a")
-		r := t.send("alice", "big-b")
-		later := t.send("carol", "big-a")
+		first := t.send("bob", "mac/big-a")
+		r := t.send("alice", "mac/big-b")
+		later := t.send("carol", "mac/big-a")
 		require.True(t, later.running())
 		t.wait(31 * time.Second)
-		third := t.send("carol", "big-a")
+		third := t.send("carol", "mac/big-a")
 		require.False(t, third.isDone())
 		t.finish(first)
 		t.finish(later)
@@ -385,9 +430,9 @@ func TestRejectedRequestDoesNotUseUpTheTurn(t *testing.T) {
 
 func TestQueueTimeoutTellsTheReason(t *testing.T) {
 	runTurnsTest(t, 1, func(t *turnsTest) {
-		r := t.send("alice", "big-a")
-		memory := t.send("bob", "big-b")
-		slot := t.send("carol", "big-a")
+		r := t.send("alice", "mac/big-a")
+		memory := t.send("bob", "mac/big-b")
+		slot := t.send("carol", "mac/big-a")
 		t.wait(4*time.Minute - time.Second)
 		require.False(t, memory.isDone())
 		t.wait(time.Second)
@@ -407,10 +452,10 @@ func TestQueueTimeoutTellsTheReason(t *testing.T) {
 
 func TestDisconnectedClientLeavesTheQueue(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		_ = t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
+		_ = t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
 		t.wait(31 * time.Second)
-		behind := t.send("alice", "big-a")
+		behind := t.send("alice", "mac/big-a")
 		require.False(t, behind.isDone())
 
 		waiting.cancel()
@@ -422,8 +467,8 @@ func TestDisconnectedClientLeavesTheQueue(t *testing.T) {
 
 func TestUsersCancelTheirOwnWaitingRequests(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		_ = t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
+		_ = t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
 		id := t.eng.Snapshot().QueuedRequests[0].ID
 		require.False(t, t.eng.CancelUserRequest("carol", id))
 		require.True(t, t.eng.CancelUserRequest("bob", id))
@@ -434,13 +479,13 @@ func TestUsersCancelTheirOwnWaitingRequests(t *testing.T) {
 
 func (t *turnsTest) setLevel(user string, level AccessLevel) {
 	t.Helper()
-	require.NoError(t, t.eng.SetAccessLevel("default", user, level, 0))
+	require.NoError(t, t.eng.SetAccessLevel("mac", user, level, 0))
 	synctest.Wait()
 }
 
 func (t *turnsTest) levels() map[string]AccessLevel {
 	out := make(map[string]AccessLevel)
-	for _, al := range t.eng.Snapshot().AccessLevels {
+	for _, al := range t.eng.Snapshot().Pools[0].AccessLevels {
 		out[al.UserID] = al.Level
 	}
 
@@ -452,10 +497,10 @@ func TestHigherLevelGoesFirst(t *testing.T) {
 		t.setLevel("alice", AccessLevelTop)
 		t.setLevel("bob", AccessLevelHigh)
 		t.setLevel("dave", AccessLevelLow)
-		running := t.send("carol", "big-a")
-		low := t.send("dave", "big-b")
-		high := t.send("bob", "big-b")
-		top := t.send("alice", "huge")
+		running := t.send("carol", "mac/big-a")
+		low := t.send("dave", "mac/big-b")
+		high := t.send("bob", "mac/big-b")
+		top := t.send("alice", "mac/huge")
 		for _, r := range []*testRequest{low, high, top} {
 			require.False(t, r.isDone())
 		}
@@ -474,16 +519,16 @@ func TestHigherLevelGoesFirst(t *testing.T) {
 func TestHigherLevelKeepsItsModelsDuringPauses(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		t.setLevel("alice", AccessLevelHigh)
-		t.finish(t.send("alice", "big-a"))
+		t.finish(t.send("alice", "mac/big-a"))
 		t.wait(time.Minute)
 
-		normal := t.send("bob", "big-b")
+		normal := t.send("bob", "mac/big-b")
 		require.False(t, normal.isDone())
 		require.Equal(t, WaitForMemory, t.reason(normal))
-		require.True(t, t.send("bob", "small").running(), "it fits beside the model of alice")
+		require.True(t, t.send("bob", "mac/small").running(), "it fits beside the model of alice")
 
 		t.setLevel("carol", AccessLevelHigh)
-		require.True(t, t.send("carol", "big-b").running(), "a long pause does not count for the same level")
+		require.True(t, t.send("carol", "mac/big-b").running(), "a long pause does not count for the same level")
 		require.True(t, normal.running())
 	})
 }
@@ -491,45 +536,45 @@ func TestHigherLevelKeepsItsModelsDuringPauses(t *testing.T) {
 func TestLongWaitGoesBeforeHigherLevels(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		t.setLevel("alice", AccessLevelTop)
-		current := t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
+		current := t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
 		for time.Since(waiting.sentAt) < 2*time.Minute {
 			require.False(t, waiting.isDone())
 			t.finish(current)
-			current = t.send("alice", "big-a")
+			current = t.send("alice", "mac/big-a")
 			require.True(t, current.running())
 			t.wait(5 * time.Second)
 		}
-		next := t.send("alice", "big-a")
+		next := t.send("alice", "mac/big-a")
 		require.False(t, next.isDone(), "bob is next after half of the queue timeout")
 		t.finish(current)
 		require.True(t, waiting.running())
 
 		t.finish(waiting)
-		again := t.send("bob", "big-b")
+		again := t.send("bob", "mac/big-b")
 		require.True(t, again.running(), "the turn of bob holds for its whole duration")
 		t.wait(31 * time.Second)
-		require.False(t, t.send("bob", "big-b").isDone())
+		require.False(t, t.send("bob", "mac/big-b").isDone())
 		t.finish(again)
 		require.True(t, next.running())
-		require.False(t, t.send("bob", "big-b").isDone(), "the time starts again after the turn")
+		require.False(t, t.send("bob", "mac/big-b").isDone(), "the time starts again after the turn")
 	})
 }
 
 func TestLongWaitForASlot(t *testing.T) {
 	runTurnsTest(t, 2, func(t *turnsTest) {
 		t.setLevel("alice", AccessLevelTop)
-		running := []*testRequest{t.send("alice", "big-a"), t.send("alice", "big-a")}
-		waiting := []*testRequest{t.send("bob", "big-a"), t.send("bob", "big-a")}
+		running := []*testRequest{t.send("alice", "mac/big-a"), t.send("alice", "mac/big-a")}
+		waiting := []*testRequest{t.send("bob", "mac/big-a"), t.send("bob", "mac/big-a")}
 		for time.Since(waiting[0].sentAt) < 2*time.Minute {
-			next := t.send("alice", "big-a")
+			next := t.send("alice", "mac/big-a")
 			t.finish(running[0])
 			require.True(t, next.running())
 			require.False(t, waiting[0].isDone())
 			running = []*testRequest{running[1], next}
 			t.wait(5 * time.Second)
 		}
-		next := t.send("alice", "big-a")
+		next := t.send("alice", "mac/big-a")
 		t.finish(running[0])
 		require.True(t, waiting[0].running())
 		t.finish(running[1])
@@ -542,11 +587,11 @@ func TestLongWaitForASlot(t *testing.T) {
 func TestSlotsAreSharedWithTheSameOrAHigherLevel(t *testing.T) {
 	runTurnsTest(t, 4, func(t *turnsTest) {
 		t.setLevel("alice", AccessLevelHigh)
-		bob := t.send("bob", "big-a")
+		bob := t.send("bob", "mac/big-a")
 		for range 3 {
-			require.True(t, t.send("alice", "big-a").running(), "bob does not reduce the share of alice")
+			require.True(t, t.send("alice", "mac/big-a").running(), "bob does not reduce the share of alice")
 		}
-		require.False(t, t.send("bob", "big-a").isDone())
+		require.False(t, t.send("bob", "mac/big-a").isDone())
 		t.finish(bob)
 	})
 }
@@ -554,20 +599,20 @@ func TestSlotsAreSharedWithTheSameOrAHigherLevel(t *testing.T) {
 func TestModelOfAHigherLevelStaysInMemory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := turnsTestConfig(0)
-		cfg.Models["top"] = config.ModelConfig{Memory: 40}
-		cfg.Models["other"] = config.ModelConfig{Memory: 35}
-		cfg.Models["wanted"] = config.ModelConfig{Memory: 35}
+		cfg.Models["mac/top"] = config.ModelConfig{Memory: 40}
+		cfg.Models["mac/other"] = config.ModelConfig{Memory: 35}
+		cfg.Models["mac/wanted"] = config.ModelConfig{Memory: 35}
 		tt := newTurnsTest(t, cfg, "")
 		tt.setLevel("alice", AccessLevelTop)
-		_ = tt.send("alice", "top")
-		other := tt.send("bob", "other")
-		wanted := tt.send("carol", "wanted")
+		_ = tt.send("alice", "mac/top")
+		other := tt.send("bob", "mac/other")
+		wanted := tt.send("carol", "mac/wanted")
 		tt.wait(31 * time.Second)
-		second := tt.send("bob", "other")
+		second := tt.send("bob", "mac/other")
 		require.True(t, second.running(), "bob sent the first request, so their turn comes first")
 		tt.wait(31 * time.Second)
-		require.True(t, tt.send("alice", "top").running(), "only the model of bob has to leave")
-		require.False(t, tt.send("bob", "other").isDone())
+		require.True(t, tt.send("alice", "mac/top").running(), "only the model of bob has to leave")
+		require.False(t, tt.send("bob", "mac/other").isDone())
 		tt.finish(other)
 		require.False(t, wanted.isDone())
 		tt.finish(second)
@@ -579,11 +624,11 @@ func TestUserTakesTurnsWithTheirOwnModels(t *testing.T) {
 	for _, level := range []AccessLevel{AccessLevelLow, AccessLevelNormal, AccessLevelTop, AccessLevelExclusive} {
 		runTurnsTest(t, 0, func(t *turnsTest) {
 			t.setLevel("alice", level)
-			first := t.send("alice", "big-a")
-			second := t.send("alice", "big-b")
-			require.True(t, t.send("alice", "big-a").running())
+			first := t.send("alice", "mac/big-a")
+			second := t.send("alice", "mac/big-b")
+			require.True(t, t.send("alice", "mac/big-a").running())
 			t.wait(31 * time.Second)
-			require.False(t, t.send("alice", "big-a").isDone(), "the turn is over, so the other session is next")
+			require.False(t, t.send("alice", "mac/big-a").isDone(), "the turn is over, so the other session is next")
 			require.False(t, second.isDone())
 			require.Positive(t, t.eng.AbortRequests()+1)
 			_ = first
@@ -594,22 +639,22 @@ func TestUserTakesTurnsWithTheirOwnModels(t *testing.T) {
 func TestExclusive(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		set := t.eng.SetAccessLevel
-		require.ErrorIs(t, set("default", "nobody", AccessLevelHigh, 0), ErrUnknownUser)
-		require.ErrorIs(t, set("default", "alice", "highest", 0), ErrInvalidAccessLevel)
-		require.ErrorIs(t, set("default", "alice", AccessLevelLow, time.Hour), ErrInvalidAccessLevel)
-		require.ErrorIs(t, set("missing", "alice", AccessLevelExclusive, 0), ErrGroupNotFound)
+		require.ErrorIs(t, set("mac", "nobody", AccessLevelHigh, 0), ErrUnknownUser)
+		require.ErrorIs(t, set("mac", "alice", "highest", 0), ErrInvalidAccessLevel)
+		require.ErrorIs(t, set("mac", "alice", AccessLevelLow, time.Hour), ErrInvalidAccessLevel)
+		require.ErrorIs(t, set("missing", "alice", AccessLevelExclusive, 0), ErrPoolNotFound)
 
-		bob := t.send("bob", "big-b")
-		require.NoError(t, set("default", "alice", AccessLevelExclusive, 3*time.Minute))
+		bob := t.send("bob", "mac/big-b")
+		require.NoError(t, set("mac", "alice", AccessLevelExclusive, 3*time.Minute))
 		require.False(t, bob.aborted.Load())
 
-		waiting := t.send("carol", "small")
+		waiting := t.send("carol", "mac/small")
 		require.False(t, waiting.isDone(), "the end is near enough to wait")
 		require.Equal(t, WaitForExclusive, t.reason(waiting))
-		alice := t.send("alice", "big-b")
+		alice := t.send("alice", "mac/big-b")
 		require.True(t, alice.running())
 
-		require.NoError(t, set("default", "alice", AccessLevelExclusive, time.Hour))
+		require.NoError(t, set("mac", "alice", AccessLevelExclusive, time.Hour))
 		synctest.Wait()
 		require.True(t, waiting.isDone())
 		require.Equal(t, "exclusive", waiting.dec.Reason)
@@ -618,7 +663,7 @@ func TestExclusive(t *testing.T) {
 		require.Contains(t, waiting.dec.AdminMessage, "alice")
 
 		t.setLevel("alice", AccessLevelNormal)
-		require.True(t, t.send("carol", "small").running())
+		require.True(t, t.send("carol", "mac/small").running())
 	})
 }
 
@@ -631,7 +676,7 @@ func TestOnlyExclusiveIsForOneUser(t *testing.T) {
 		require.Equal(t, map[string]AccessLevel{
 			"bob": AccessLevelTop, "carol": AccessLevelTop, "dave": AccessLevelExclusive,
 		}, t.levels())
-		require.Equal(t, "dave", t.eng.Snapshot().AccessLevels[0].UserID, "the highest level comes first")
+		require.Equal(t, "dave", t.eng.Snapshot().Pools[0].AccessLevels[0].UserID, "the highest level comes first")
 	})
 }
 
@@ -639,7 +684,7 @@ func TestAbortKeepsTheRequestsOfHigherLevels(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		requests := make(map[string]*testRequest)
 		for _, u := range []string{"alice", "bob", "carol"} {
-			requests[u] = t.send(u, "big-a")
+			requests[u] = t.send(u, "mac/big-a")
 		}
 		t.setLevel("alice", AccessLevelTop)
 		t.setLevel("bob", AccessLevelHigh)
@@ -659,13 +704,13 @@ func TestAccessLevelEnds(t *testing.T) {
 		t.setLevel("alice", AccessLevelExclusive)
 		t.setLevel("dave", AccessLevelLow)
 		end := time.Now().Add(DefaultAccessLevelDuration)
-		r := t.send("alice", "big-a")
+		r := t.send("alice", "mac/big-a")
 		t.wait(time.Hour)
 		t.finish(r)
-		require.Equal(t, end, t.eng.Snapshot().AccessLevels[0].Until)
+		require.Equal(t, end, t.eng.Snapshot().Pools[0].AccessLevels[0].Until)
 
 		t.wait(12 * time.Minute)
-		waiting := t.send("bob", "big-a")
+		waiting := t.send("bob", "mac/big-a")
 		require.False(t, waiting.isDone())
 		t.wait(3 * time.Minute)
 		require.True(t, waiting.running(), "alice was idle for 15 minutes")
@@ -675,15 +720,15 @@ func TestAccessLevelEnds(t *testing.T) {
 
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		t.setLevel("alice", AccessLevelExclusive)
-		_ = t.send("alice", "big-a")
+		_ = t.send("alice", "mac/big-a")
 		t.wait(2 * time.Hour)
-		require.True(t, t.send("bob", "big-a").running(), "the level also ends while alice is active")
+		require.True(t, t.send("bob", "mac/big-a").running(), "the level also ends while alice is active")
 	})
 
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		t.setLevel("alice", AccessLevelTop)
 		t.wait(16 * time.Minute)
-		_ = t.send("alice", "big-a")
+		_ = t.send("alice", "mac/big-a")
 		require.Empty(t, t.levels(), "a request after the end does not bring the level back")
 	})
 }
@@ -693,28 +738,28 @@ func TestIndefiniteAccessLevel(t *testing.T) {
 		statePath := filepath.Join(t.TempDir(), "state.yaml")
 		first := newTurnsTest(t, turnsTestConfig(0), statePath)
 		for user, level := range map[string]AccessLevel{"alice": AccessLevelTop, "bob": AccessLevelHigh} {
-			require.NoError(t, first.eng.SetAccessLevel("default", user, level, Indefinitely))
+			require.NoError(t, first.eng.SetAccessLevel("mac", user, level, Indefinitely))
 		}
 		for _, level := range []AccessLevel{AccessLevelLow, AccessLevelNormal, AccessLevelExclusive} {
-			require.ErrorIs(t, first.eng.SetAccessLevel("default", "carol", level, Indefinitely), ErrInvalidAccessLevel)
+			require.ErrorIs(t, first.eng.SetAccessLevel("mac", "carol", level, Indefinitely), ErrInvalidAccessLevel)
 		}
 		require.ErrorIs(
 			t,
-			first.eng.SetAccessLevel("default", "carol", AccessLevelTop, -time.Hour),
+			first.eng.SetAccessLevel("mac", "carol", AccessLevelTop, -time.Hour),
 			ErrInvalidAccessLevel,
 		)
 
 		want := map[string]AccessLevel{"alice": AccessLevelTop, "bob": AccessLevelHigh}
-		first.finish(first.send("alice", "big-a"))
+		first.finish(first.send("alice", "mac/big-a"))
 		first.wait(14 * time.Minute)
-		waiting := first.send("dave", "big-b")
+		waiting := first.send("dave", "mac/big-b")
 		require.False(t, waiting.running(), "the model of alice stays in memory")
 		first.wait(time.Minute)
 		require.True(t, waiting.running(), "the model is not kept for longer than 15 minutes")
 		first.finish(waiting)
 		first.wait(30 * 24 * time.Hour)
 		require.Equal(t, want, first.levels())
-		require.Zero(t, first.eng.Snapshot().AccessLevels[0].Until)
+		require.Zero(t, first.eng.Snapshot().Pools[0].AccessLevels[0].Until)
 
 		second := newTurnsTest(t, turnsTestConfig(0), statePath)
 		require.Empty(t, second.eng.StartupWarnings())
@@ -733,8 +778,8 @@ func TestPausedUserHasNoLevelAboveNormal(t *testing.T) {
 			require.NoError(t, t.eng.SetUserPauseWithReason(u, 0, "", ""))
 		}
 		require.Equal(t, map[string]AccessLevel{"dave": AccessLevelLow}, t.levels())
-		require.True(t, t.send("bob", "big-a").running())
-		require.ErrorIs(t, t.eng.SetAccessLevel("default", "alice", AccessLevelHigh, 0), ErrInvalidAccessLevel)
+		require.True(t, t.send("bob", "mac/big-a").running())
+		require.ErrorIs(t, t.eng.SetAccessLevel("mac", "alice", AccessLevelHigh, 0), ErrInvalidAccessLevel)
 	})
 }
 
@@ -742,7 +787,7 @@ func TestAccessLevelsSurviveRestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		statePath := filepath.Join(t.TempDir(), "state.yaml")
 		first := newTurnsTest(t, turnsTestConfig(0), statePath)
-		require.NoError(t, first.eng.SetAccessLevel("default", "alice", AccessLevelExclusive, 30*time.Minute))
+		require.NoError(t, first.eng.SetAccessLevel("mac", "alice", AccessLevelExclusive, 30*time.Minute))
 		first.setLevel("bob", AccessLevelLow)
 		first.wait(14 * time.Minute)
 
@@ -766,12 +811,12 @@ func TestAccessLevelsSurviveRestart(t *testing.T) {
 
 func TestTurnStartsAgainAfterAnIdleTime(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		t.finish(t.send("alice", "big-a"))
+		t.finish(t.send("alice", "mac/big-a"))
 		t.wait(time.Hour)
-		first := t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
+		first := t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
 		t.wait(5 * time.Second)
-		second := t.send("alice", "big-a")
+		second := t.send("alice", "mac/big-a")
 		require.True(t, second.running(), "the turn of alice started with the first request")
 		t.finish(first)
 		t.finish(second)
@@ -781,9 +826,9 @@ func TestTurnStartsAgainAfterAnIdleTime(t *testing.T) {
 
 func TestPolicyChangesReachWaitingRequests(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		_ = t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
-		require.NoError(t, t.eng.SetModelMemberEnabled("big-b", false))
+		_ = t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
+		require.NoError(t, t.eng.SetModelMemberEnabled("mac/big-b", false))
 		synctest.Wait()
 		require.Equal(t, "model_disabled", waiting.dec.Reason)
 	})
@@ -795,8 +840,8 @@ func TestPolicyChangesReachWaitingRequests(t *testing.T) {
 		}
 		tt := newTurnsTest(t, cfg, "")
 		tt.eng.RecordBudgetUsage("bob", time.Now(), 2*time.Minute)
-		_ = tt.send("alice", "big-a")
-		waiting := tt.send("bob", "big-b")
+		_ = tt.send("alice", "mac/big-a")
+		waiting := tt.send("bob", "mac/big-b")
 		require.False(t, waiting.isDone())
 		require.NoError(t, tt.eng.SetBudgetEnforced("bob", "session", true))
 		synctest.Wait()
@@ -805,11 +850,11 @@ func TestPolicyChangesReachWaitingRequests(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		cfg := turnsTestConfig(0)
-		cfg.Groups = nil
+		cfg.Pools = nil
 		cfg.Models = nil
 		tt := newTurnsTest(t, cfg, "")
 		record := func(limit int64) {
-			tt.eng.RecordUpstreamRuntime("default", UpstreamRuntime{
+			tt.eng.RecordUpstreamRuntime("mac", UpstreamRuntime{
 				MemoryLimitBytes: &limit,
 				Models: map[string]ModelRuntime{
 					"big-a": {SizeBytes: new(int64(0)), MemoryBytes: new(int64(60))},
@@ -818,9 +863,8 @@ func TestPolicyChangesReachWaitingRequests(t *testing.T) {
 			})
 		}
 		record(100)
-		opts := AdmitOptions{Upstream: "default"}
-		_ = tt.sendWith("alice", "big-a", opts)
-		waiting := tt.sendWith("bob", "big-b", opts)
+		_ = tt.send("alice", "mac/big-a")
+		waiting := tt.send("bob", "mac/big-b")
 		require.False(t, waiting.isDone())
 		record(200)
 		synctest.Wait()
@@ -830,11 +874,11 @@ func TestPolicyChangesReachWaitingRequests(t *testing.T) {
 
 func TestLongWaitForASlotGoesBeforeATurn(t *testing.T) {
 	runTurnsTest(t, 1, func(t *turnsTest) {
-		running := t.send("alice", "mid-a")
-		slot := t.send("bob", "tiny")
+		running := t.send("alice", "mac/mid-a")
+		slot := t.send("bob", "mac/tiny")
 		require.Equal(t, WaitForSlot, t.reason(slot))
 		t.wait(time.Minute)
-		memory := t.send("carol", "big-a")
+		memory := t.send("carol", "mac/big-a")
 		require.Equal(t, WaitForMemory, t.reason(memory))
 		t.wait(65 * time.Second)
 		t.finish(running)
@@ -847,12 +891,12 @@ func TestLongWaitForASlotGoesBeforeATurn(t *testing.T) {
 func TestTurnDoesNotGoBeforeAHigherLevelWhichWaitsForASlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := turnsTestConfig(1)
-		cfg.Models["top"] = config.ModelConfig{Memory: 55}
+		cfg.Models["mac/top"] = config.ModelConfig{Memory: 55}
 		tt := newTurnsTest(t, cfg, "")
 		tt.setLevel("alice", AccessLevelTop)
-		running := tt.send("carol", "mid-a")
-		normal := tt.send("bob", "big-b")
-		top := tt.send("alice", "top")
+		running := tt.send("carol", "mac/mid-a")
+		normal := tt.send("bob", "mac/big-b")
+		top := tt.send("alice", "mac/top")
 		tt.wait(31 * time.Second)
 		require.Equal(t, WaitForSlot, tt.reason(top))
 		tt.finish(running)
@@ -863,12 +907,12 @@ func TestTurnDoesNotGoBeforeAHigherLevelWhichWaitsForASlot(t *testing.T) {
 
 func TestTurnDoesNotRunOutWhileItsUserWaitsForASlot(t *testing.T) {
 	runTurnsTest(t, 2, func(t *turnsTest) {
-		first, second := t.send("dave", "big-a"), t.send("dave", "big-a")
+		first, second := t.send("dave", "mac/big-a"), t.send("dave", "mac/big-a")
 		t.wait(10 * time.Second)
-		alice := t.send("alice", "big-a")
+		alice := t.send("alice", "mac/big-a")
 		require.Equal(t, WaitForSlot, t.reason(alice))
 		t.wait(5 * time.Second)
-		bob := t.send("bob", "big-b")
+		bob := t.send("bob", "mac/big-b")
 		t.wait(50 * time.Second)
 		t.finish(first)
 		require.True(t, alice.running(), "alice waited first")
@@ -876,7 +920,7 @@ func TestTurnDoesNotRunOutWhileItsUserWaitsForASlot(t *testing.T) {
 		require.False(t, bob.isDone())
 		t.wait(25 * time.Second)
 		t.finish(alice)
-		again := t.send("alice", "big-a")
+		again := t.send("alice", "mac/big-a")
 		require.True(t, again.running(), "the turn started with the first request of alice")
 	})
 }
@@ -884,14 +928,14 @@ func TestTurnDoesNotRunOutWhileItsUserWaitsForASlot(t *testing.T) {
 func TestUserWithoutAFreeShareDoesNotHoldTheTurn(t *testing.T) {
 	runTurnsTest(t, 4, func(t *turnsTest) {
 		t.setLevel("carol", AccessLevelHigh)
-		t.finish(t.send("carol", "big-a"))
+		t.finish(t.send("carol", "mac/big-a"))
 		small := make([]*testRequest, 0, 4)
 		for range 4 {
-			small = append(small, t.send("alice", "small"))
+			small = append(small, t.send("alice", "mac/small"))
 		}
-		big := t.send("alice", "big-b")
+		big := t.send("alice", "mac/big-b")
 		t.wait(2*time.Minute + time.Second)
-		carol := t.send("carol", "big-a")
+		carol := t.send("carol", "mac/big-a")
 		require.Equal(t, WaitForSlot, t.reason(carol))
 		t.finish(small[0])
 		require.True(t, carol.running(), "alice uses more than her share of the slots")
@@ -907,38 +951,38 @@ func TestUserWithoutAFreeShareDoesNotHoldTheTurn(t *testing.T) {
 func TestProtectedTurnHoldsAgainstManyKeptModels(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := turnsTestConfig(0)
-		cfg.Models["small-2"] = config.ModelConfig{Memory: 20}
+		cfg.Models["mac/small-2"] = config.ModelConfig{Memory: 20}
 		tt := newTurnsTest(t, cfg, "")
 		tt.setLevel("alice", AccessLevelTop)
-		tt.finish(tt.send("alice", "small"))
-		tt.finish(tt.send("alice", "small-2"))
-		bob := tt.send("bob", "big-b")
+		tt.finish(tt.send("alice", "mac/small"))
+		tt.finish(tt.send("alice", "mac/small-2"))
+		bob := tt.send("bob", "mac/big-b")
 		require.False(t, bob.isDone())
 		tt.wait(2 * time.Minute)
 		require.True(t, bob.running())
 		tt.wait(time.Second)
 		tt.finish(bob)
-		require.True(t, tt.send("bob", "big-b").running())
+		require.True(t, tt.send("bob", "mac/big-b").running())
 	})
 }
 
 func TestKeptModelsHaveAnAgeLimit(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		t.setLevel("alice", AccessLevelTop)
-		t.finish(t.send("alice", "big-a"))
+		t.finish(t.send("alice", "mac/big-a"))
 		for range 8 {
 			t.wait(2 * time.Minute)
-			t.finish(t.send("alice", "tiny"))
+			t.finish(t.send("alice", "mac/tiny"))
 		}
-		require.True(t, t.send("bob", "big-b").running())
+		require.True(t, t.send("bob", "mac/big-b").running())
 	})
 }
 
 func TestUnservedRequestDoesNotKeepItsModel(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		t.setLevel("alice", AccessLevelTop)
-		r := t.send("alice", "big-a")
-		waiting := t.send("bob", "big-b")
+		r := t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
 		require.False(t, waiting.isDone())
 		r.lease.ReleaseUnserved()
 		synctest.Wait()
@@ -948,10 +992,10 @@ func TestUnservedRequestDoesNotKeepItsModel(t *testing.T) {
 
 func TestRaisedLevelDoesNotBringBackAnOldModel(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		t.finish(t.send("alice", "big-a"))
+		t.finish(t.send("alice", "mac/big-a"))
 		t.wait(10 * time.Minute)
 		t.setLevel("alice", AccessLevelTop)
-		require.True(t, t.send("bob", "big-b").running())
+		require.True(t, t.send("bob", "mac/big-b").running())
 	})
 }
 
@@ -959,14 +1003,14 @@ func TestLongWaitIsNextAfterTheTurnOfALowerLevelThanAnother(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		t.setLevel("alice", AccessLevelTop)
 		t.setLevel("bob", AccessLevelHigh)
-		first := t.send("bob", "big-a")
-		carol := t.send("carol", "big-b")
+		first := t.send("bob", "mac/big-a")
+		carol := t.send("carol", "mac/big-b")
 		t.wait(110 * time.Second)
 		t.eng.mu.Lock()
-		t.eng.turns["default"].give("bob", false, time.Now())
+		t.eng.turns["mac"].give("bob", false, time.Now())
 		t.eng.mu.Unlock()
 		t.wait(11 * time.Second)
-		alice := t.send("alice", "huge")
+		alice := t.send("alice", "mac/huge")
 		t.finish(first)
 		require.False(t, alice.isDone())
 		t.wait(20 * time.Second)
@@ -981,17 +1025,17 @@ func TestExpiredLevelIsSavedWithoutTraffic(t *testing.T) {
 		t.wait(16 * time.Minute)
 		t.eng.mu.Lock()
 		defer t.eng.mu.Unlock()
-		require.Empty(t, t.eng.state.AccessLevels["default"])
+		require.Empty(t, t.eng.state.AccessLevels["mac"])
 	})
 }
 
 func TestRejectedRequestKeepsItsPlace(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
-		other := t.send("bob", "tiny")
-		r := t.send("alice", "big-a")
+		other := t.send("bob", "mac/tiny")
+		r := t.send("alice", "mac/big-a")
 		t.wait(5 * time.Second)
 		again := t.reject(r)
-		third := t.send("carol", "huge")
+		third := t.send("carol", "mac/huge")
 		t.wait(time.Minute)
 		t.finish(other)
 		t.wait(recentUse)
@@ -1003,14 +1047,22 @@ func TestRejectedRequestKeepsItsPlace(t *testing.T) {
 func (t *turnsTest) requireSaneState() {
 	t.Helper()
 	snap := t.eng.Snapshot()
-	sizes := map[string]int{"big-a": 60, "big-b": 60, "mid-a": 35, "mid-b": 40, "small": 20, "tiny": 5, "huge": 150}
+	sizes := map[string]int{
+		"mac/big-a": 60,
+		"mac/big-b": 60,
+		"mac/mid-a": 35,
+		"mac/mid-b": 40,
+		"mac/small": 20,
+		"mac/tiny":  5,
+		"mac/huge":  150,
+	}
 	models := make(map[string]bool)
 	for _, r := range snap.ActiveRequestList {
 		models[r.Model] = true
 	}
 	t.eng.mu.Lock()
-	for k := range t.eng.turns["default"].recentModels {
-		models[k.model.model] = true
+	for k := range t.eng.turns["mac"].recentModels {
+		models[k.model] = true
 	}
 	t.eng.mu.Unlock()
 	total := 0
@@ -1018,8 +1070,8 @@ func (t *turnsTest) requireSaneState() {
 		total += sizes[m]
 	}
 	require.True(t, total <= 90 || len(models) == 1, "models %v do not fit", models)
-	counted := snap.Groups[0].CountedActiveInFlight
-	if limit := snap.Groups[0].MaxConcurrentRequests; limit > 0 {
+	counted := snap.Pools[0].CountedActiveInFlight
+	if limit := snap.Pools[0].MaxConcurrentRequests; limit > 0 {
 		require.LessOrEqual(t, counted, max(limit, t.counted), "a lower limit does not end running requests")
 	}
 	t.counted = counted
@@ -1029,8 +1081,8 @@ func (t *turnsTest) requireSaneState() {
 	if waitsForOthers && len(snap.ActiveRequestList) == 0 {
 		// Only the pause after the last request can keep everybody waiting.
 		t.eng.mu.Lock()
-		require.NotEmpty(t, t.eng.turns["default"].recentModels)
-		require.NotNil(t, t.eng.turns["default"].timer)
+		require.NotEmpty(t, t.eng.turns["mac"].recentModels)
+		require.NotNil(t, t.eng.turns["mac"].timer)
 		t.eng.mu.Unlock()
 	}
 }
@@ -1044,10 +1096,10 @@ func FuzzTurns(f *testing.F) { //nolint:gocognit // one simulation loop
 		runTurnsTest(t, int(maxConc%9), func(t *turnsTest) {
 			// Half of it must be enough for a turn of every user.
 			const queueTimeout = 10 * time.Minute
-			require.NoError(t, t.eng.SetGroupCapacity("default", int(maxConc%9), new(queueTimeout)))
+			require.NoError(t, t.eng.SetPoolCapacity("mac", int(maxConc%9), new(queueTimeout)))
 			rng := rand.New(rand.NewPCG(seed, 0)) //nolint:gosec // test data
 			users := []string{"alice", "bob", "carol", "dave"}
-			models := []string{"big-a", "big-b", "mid-a", "mid-b", "small", "tiny", "huge"}
+			models := []string{"mac/big-a", "mac/big-b", "mac/mid-a", "mac/mid-b", "mac/small", "mac/tiny", "mac/huge"}
 			busy := 1 + rng.IntN(6) // a small number sends many requests
 			longest := 1 + rng.IntN(75)
 			var requests []*testRequest
@@ -1063,11 +1115,11 @@ func FuzzTurns(f *testing.F) { //nolint:gocognit // one simulation loop
 				case 0:
 					require.NoError(t, t.eng.SetUserPauseWithReason(user, time.Minute, "", ""))
 				case 1:
-					require.NoError(t, t.eng.SetGroupCapacity("default", rng.IntN(9), new(queueTimeout)))
+					require.NoError(t, t.eng.SetPoolCapacity("mac", rng.IntN(9), new(queueTimeout)))
 				default:
 					level := accessLevels[rng.IntN(len(accessLevels))]
 					duration := []time.Duration{0, Indefinitely}[rng.IntN(2)]
-					if err := t.eng.SetAccessLevel("default", user, level, duration); err != nil {
+					if err := t.eng.SetAccessLevel("mac", user, level, duration); err != nil {
 						require.ErrorIs(t, err, ErrInvalidAccessLevel, "paused, or a level which cannot be indefinite")
 					}
 				}
@@ -1083,8 +1135,8 @@ func FuzzTurns(f *testing.F) { //nolint:gocognit // one simulation loop
 					requests[rng.IntN(len(requests))].cancel()
 				}
 				t.wait(time.Second)
-				if t.eng.Snapshot().GroupUserAccess["default"]["alice"] == AccessDeniedExclusive ||
-					t.eng.Snapshot().GroupUserAccess["default"]["bob"] == AccessDeniedExclusive {
+				if t.eng.Snapshot().PoolUserAccess["mac"]["alice"].State == AccessDeniedExclusive ||
+					t.eng.Snapshot().PoolUserAccess["mac"]["bob"].State == AccessDeniedExclusive {
 					lastExclusive = time.Now()
 				}
 				for i, r := range requests {

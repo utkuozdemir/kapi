@@ -6,6 +6,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"github.com/utkuozdemir/kapi/internal/config"
 )
 
 const (
@@ -29,15 +31,9 @@ const (
 	WaitForExclusive WaitReason = "exclusive"
 )
 
-// modelRef identifies a model in memory. The same model on two upstreams needs memory twice.
-type modelRef struct {
-	upstream string
-	model    string
-}
-
 type userModel struct {
 	user  string
-	model modelRef
+	model string
 }
 
 // turn is the time in which the models of a user stay in memory although a request of another user waits for it.
@@ -55,7 +51,7 @@ type userHistory struct {
 	startAt  time.Time
 }
 
-type groupTurns struct {
+type poolTurns struct {
 	turn         turn
 	seq          uint64
 	users        map[string]userHistory
@@ -64,21 +60,21 @@ type groupTurns struct {
 	timer        *time.Timer
 }
 
-func (e *Engine) groupTurnsLocked(groupID string) *groupTurns {
-	t := e.turns[groupID]
+func (e *Engine) poolTurnsLocked(poolID string) *poolTurns {
+	t := e.turns[poolID]
 	if t == nil {
-		t = &groupTurns{
+		t = &poolTurns{
 			users:        make(map[string]userHistory),
 			recentModels: make(map[userModel]time.Time),
 			recentSlots:  make(map[string]time.Time),
 		}
-		e.turns[groupID] = t
+		e.turns[poolID] = t
 	}
 
 	return t
 }
 
-func (t *groupTurns) give(userID string, protected bool, now time.Time) {
+func (t *poolTurns) give(userID string, protected bool, now time.Time) {
 	t.seq++
 	h := t.users[userID]
 	h.turnSeq, h.turnAt = t.seq, now
@@ -86,7 +82,7 @@ func (t *groupTurns) give(userID string, protected bool, now time.Time) {
 	t.turn = turn{user: userID, startedAt: now, protected: protected}
 }
 
-func (t *groupTurns) recordStart(userID string, now time.Time) {
+func (t *poolTurns) recordStart(userID string, now time.Time) {
 	t.seq++
 	h := t.users[userID]
 	h.startSeq, h.startAt = t.seq, now
@@ -94,11 +90,11 @@ func (t *groupTurns) recordStart(userID string, now time.Time) {
 }
 
 // updateTurnsLocked forgets the pauses which are over, and ends the turn of a user who has stopped.
-func (e *Engine) updateTurnsLocked(groupID string, now time.Time) *groupTurns {
-	t := e.groupTurnsLocked(groupID)
+func (e *Engine) updateTurnsLocked(poolID string, now time.Time) *poolTurns {
+	t := e.poolTurnsLocked(poolID)
 	for k, at := range t.recentModels {
 		keepFor := recentUse
-		if e.userLevelLocked(groupID, k.user).aboveNormal() {
+		if e.userLevelLocked(poolID, k.user).aboveNormal() {
 			keepFor = AccessLevelIdleTimeout
 		}
 		if now.Sub(at) >= keepFor {
@@ -112,8 +108,8 @@ func (e *Engine) updateTurnsLocked(groupID string, now time.Time) *groupTurns {
 	}
 
 	if u := t.turn.user; u != "" {
-		_, _, excluded := e.exclusiveOfOtherLocked(groupID, u)
-		if excluded || (!e.hasRequestsLocked(groupID, u) && !t.paused(u, now)) {
+		_, _, excluded := e.exclusiveOfOtherLocked(poolID, u)
+		if excluded || (!e.hasRequestsLocked(poolID, u) && !t.paused(u, now)) {
 			t.turn = turn{}
 		}
 	}
@@ -122,7 +118,7 @@ func (e *Engine) updateTurnsLocked(groupID string, now time.Time) *groupTurns {
 }
 
 // paused reports whether the last request of the user ended a short time ago.
-func (t *groupTurns) paused(userID string, now time.Time) bool {
+func (t *poolTurns) paused(userID string, now time.Time) bool {
 	for k, at := range t.recentModels {
 		if k.user == userID && now.Sub(at) < recentUse {
 			return true
@@ -132,23 +128,31 @@ func (t *groupTurns) paused(userID string, now time.Time) bool {
 	return false
 }
 
-func (e *Engine) modelSizeLocked(m modelRef) int64 {
-	if size := e.cfg.Models[m.model].Memory; size > 0 {
+func (e *Engine) modelSizeLocked(m string) int64 {
+	if size := e.cfg.Models[m].Memory; size > 0 {
 		return int64(size)
 	}
 
 	return e.modelSizes[m]
 }
 
-// fitsLocked reports whether a model fits into memory beside the others. When its size or the limit is unknown,
-// it fits, because then only the upstream can decide.
-func (e *Engine) fitsLocked(groupID string, model modelRef, others map[modelRef]bool) bool {
-	limit := int64(e.groupMap[groupID].Memory)
-	sameUpstreamOnly := limit == 0
-	if limit == 0 {
-		limit = e.memoryLimits[model.upstream]
+// fitsLocked reports whether a model fits into memory beside the others. The limit of the pool and the limit which
+// the upstream reports both apply.
+func (e *Engine) fitsLocked(poolID, model string, others map[string]bool) bool {
+	upstreamID, _ := config.SplitModelID(model)
+	onSameUpstream := func(m string) bool {
+		id, _ := config.SplitModelID(m)
+
+		return id == upstreamID
 	}
 
+	return e.fitsLimitLocked(int64(e.poolMap[poolID].Memory), model, others, func(string) bool { return true }) &&
+		e.fitsLimitLocked(e.memoryLimits[upstreamID], model, others, onSameUpstream)
+}
+
+// fitsLimitLocked checks one limit against the models which it applies to. When the size of the model or the limit
+// is unknown, the model fits, because then only the upstream can decide. A model which is alone always fits.
+func (e *Engine) fitsLimitLocked(limit int64, model string, others map[string]bool, applies func(string) bool) bool {
 	total := e.modelSizeLocked(model)
 	if total == 0 || limit <= 0 {
 		return true
@@ -156,7 +160,7 @@ func (e *Engine) fitsLocked(groupID string, model modelRef, others map[modelRef]
 
 	alone := true
 	for m := range others {
-		if m == model || (sameUpstreamOnly && m.upstream != model.upstream) {
+		if m == model || !applies(m) {
 			continue
 		}
 		if size := e.modelSizeLocked(m); size > 0 {
@@ -168,16 +172,16 @@ func (e *Engine) fitsLocked(groupID string, model modelRef, others map[modelRef]
 	return alone || float64(total) <= memoryShare*float64(limit)
 }
 
-// schedule is the view of one group during one dispatch.
+// schedule is the view of one pool during one dispatch.
 type schedule struct {
 	e       *Engine
-	group   string
+	pool    string
 	now     time.Time
-	turns   *groupTurns
+	turns   *poolTurns
 	maxConc int
 
-	running    map[modelRef]bool
-	runningBy  map[string]map[modelRef]bool
+	running    map[string]bool
+	runningBy  map[string]map[string]bool
 	aloneRuns  bool           // a request which the upstream rejected before is running
 	slots      map[string]int // running requests which count against the cap
 	slotsTotal int
@@ -185,15 +189,15 @@ type schedule struct {
 	slotUsers  map[string]bool   // active users who share the cap
 }
 
-func (e *Engine) newScheduleLocked(groupID string, now time.Time) *schedule {
+func (e *Engine) newScheduleLocked(poolID string, now time.Time) *schedule {
 	s := &schedule{
 		e:         e,
-		group:     groupID,
+		pool:      poolID,
 		now:       now,
-		turns:     e.updateTurnsLocked(groupID, now),
-		maxConc:   e.groupMaxConcurrentLocked(groupID),
-		running:   make(map[modelRef]bool),
-		runningBy: make(map[string]map[modelRef]bool),
+		turns:     e.updateTurnsLocked(poolID, now),
+		maxConc:   e.poolMaxConcurrentLocked(poolID),
+		running:   make(map[string]bool),
+		runningBy: make(map[string]map[string]bool),
 		slots:     make(map[string]int),
 		active:    make(map[string]uint64),
 		slotUsers: make(map[string]bool),
@@ -209,14 +213,14 @@ func (e *Engine) newScheduleLocked(groupID string, now time.Time) *schedule {
 	}
 
 	for _, req := range e.active {
-		if req.groupID != groupID {
+		if req.poolID != poolID {
 			continue
 		}
-		s.running[req.memory] = true
+		s.running[req.model] = true
 		if s.runningBy[req.userID] == nil {
-			s.runningBy[req.userID] = make(map[modelRef]bool)
+			s.runningBy[req.userID] = make(map[string]bool)
 		}
-		s.runningBy[req.userID][req.memory] = true
+		s.runningBy[req.userID][req.model] = true
 		s.aloneRuns = s.aloneRuns || req.runAlone
 		if !req.exemptConcurrency {
 			s.slots[req.userID]++
@@ -224,8 +228,8 @@ func (e *Engine) newScheduleLocked(groupID string, now time.Time) *schedule {
 		}
 		addActive(req.userID, req.id, !req.exemptConcurrency)
 	}
-	for _, w := range e.waiters[groupID] {
-		if _, _, excluded := e.exclusiveOfOtherLocked(groupID, w.userID); !excluded {
+	for _, w := range e.waiters[poolID] {
+		if _, _, excluded := e.exclusiveOfOtherLocked(poolID, w.userID); !excluded {
 			addActive(w.userID, w.id, !w.opts.ExemptConcurrency)
 		}
 	}
@@ -241,13 +245,13 @@ func (e *Engine) newScheduleLocked(groupID string, now time.Time) *schedule {
 	return s
 }
 
-func (s *schedule) level(userID string) int { return s.e.userLevelLocked(s.group, userID).rank() }
+func (s *schedule) level(userID string) int { return s.e.userLevelLocked(s.pool, userID).rank() }
 
 // inUseFor returns the models which a request of the user must fit beside, each with the highest level of its
 // users. A model also stays in use during the pause between two requests, and against lower levels for longer.
-func (s *schedule) inUseFor(userID string) map[modelRef]int {
-	inUse := make(map[modelRef]int, len(s.running)+len(s.turns.recentModels))
-	add := func(user string, m modelRef) {
+func (s *schedule) inUseFor(userID string) map[string]int {
+	inUse := make(map[string]int, len(s.running)+len(s.turns.recentModels))
+	add := func(user string, m string) {
 		if old, ok := inUse[m]; !ok || s.level(user) > old {
 			inUse[m] = s.level(user)
 		}
@@ -270,8 +274,8 @@ func (s *schedule) inUseFor(userID string) map[modelRef]int {
 	return inUse
 }
 
-func keys[V any](models map[modelRef]V) map[modelRef]bool {
-	out := make(map[modelRef]bool, len(models))
+func keys[V any](models map[string]V) map[string]bool {
+	out := make(map[string]bool, len(models))
 	for m := range models {
 		out[m] = true
 	}
@@ -279,32 +283,31 @@ func keys[V any](models map[modelRef]V) map[modelRef]bool {
 	return out
 }
 
-func (s *schedule) fitsNow(w *queueWaiter, inUse map[modelRef]int) bool {
+func (s *schedule) fitsNow(w *queueWaiter, inUse map[string]int) bool {
 	if w.runAlone {
 		return len(inUse) == 0
 	}
 
-	return s.running[w.memory] || s.e.fitsLocked(s.group, w.memory, keys(inUse))
+	return s.running[w.model] || s.e.fitsLocked(s.pool, w.model, keys(inUse))
 }
 
 // blockers returns those of the models in use which have to leave before the waiting request can start. Models
 // of higher levels stay when possible, and then as many as possible.
-func (s *schedule) blockers(w *queueWaiter, inUse map[modelRef]int) map[modelRef]bool {
+func (s *schedule) blockers(w *queueWaiter, inUse map[string]int) map[string]bool {
 	if w.runAlone {
 		return keys(inUse)
 	}
 
-	leave := make(map[modelRef]bool)
-	keep := map[modelRef]bool{w.memory: true}
-	for _, m := range slices.SortedFunc(maps.Keys(inUse), func(a, b modelRef) int {
+	leave := make(map[string]bool)
+	keep := map[string]bool{w.model: true}
+	for _, m := range slices.SortedFunc(maps.Keys(inUse), func(a, b string) int {
 		return cmp.Or(
 			cmp.Compare(inUse[b], inUse[a]),
 			cmp.Compare(s.e.modelSizeLocked(a), s.e.modelSizeLocked(b)),
-			cmp.Compare(a.model, b.model),
-			cmp.Compare(a.upstream, b.upstream),
+			cmp.Compare(a, b),
 		)
 	}) {
-		if s.e.fitsLocked(s.group, m, keep) {
+		if s.e.fitsLocked(s.pool, m, keep) {
 			keep[m] = true
 		} else {
 			leave[m] = true
@@ -338,7 +341,7 @@ func (s *schedule) slotOverdue(w *queueWaiter) bool {
 func (s *schedule) turnRunsAgainst(level int) bool {
 	t := s.turns.turn
 
-	return t.user != "" && s.now.Sub(t.startedAt) < s.e.groupMap[s.group].TurnDuration &&
+	return t.user != "" && s.now.Sub(t.startedAt) < s.e.poolMap[s.pool].TurnDuration &&
 		(t.protected || s.level(t.user) >= level)
 }
 
@@ -347,7 +350,7 @@ type head struct {
 	*queueWaiter
 
 	overdue bool
-	leave   map[modelRef]bool // running models which have to finish first
+	leave   map[string]bool // running models which have to finish first
 }
 
 // blockedRequest is a request which does not fit into memory.
@@ -355,8 +358,8 @@ type blockedRequest struct {
 	*queueWaiter
 
 	overdue bool
-	leave   map[modelRef]bool // models in use which have to leave
-	level   int               // the highest level of their users
+	leave   map[string]bool // models in use which have to leave
+	level   int             // the highest level of their users
 }
 
 // splitByMemory returns the requests of each user which do not fit into memory, and those which do.
@@ -383,7 +386,7 @@ func (s *schedule) splitByMemory(waiters []*queueWaiter) (
 }
 
 // uses reports whether the user has one of the models in use.
-func (s *schedule) uses(userID string, models map[modelRef]bool) bool {
+func (s *schedule) uses(userID string, models map[string]bool) bool {
 	for m := range models {
 		at, ok := s.turns.recentModels[userModel{user: userID, model: m}]
 		if s.runningBy[userID][m] || (ok && s.now.Sub(at) < recentUse) {
@@ -447,7 +450,7 @@ func (s *schedule) firstOf(requests []blockedRequest, earlier []*queueWaiter) (f
 		}
 
 		leave := maps.Clone(b.leave)
-		maps.DeleteFunc(leave, func(m modelRef, _ bool) bool { return !s.running[m] })
+		maps.DeleteFunc(leave, func(m string, _ bool) bool { return !s.running[m] })
 		first = &head{queueWaiter: b.queueWaiter, overdue: b.overdue, leave: leave}
 		if b.overdue ||
 			!slices.ContainsFunc(earlier, func(w *queueWaiter) bool { return !s.fitsBesideHead(w, first) }) {
@@ -544,9 +547,9 @@ func (s *schedule) hasShare(w *queueWaiter) bool {
 // the reason of the requests which wait.
 func (s *schedule) pick() (picked *queueWaiter, first *head) {
 	var waiters []*queueWaiter
-	for _, w := range s.e.waiters[s.group] {
+	for _, w := range s.e.waiters[s.pool] {
 		w.reason = WaitForMemory
-		if _, _, excluded := s.e.exclusiveOfOtherLocked(s.group, w.userID); excluded {
+		if _, _, excluded := s.e.exclusiveOfOtherLocked(s.pool, w.userID); excluded {
 			w.reason = WaitForExclusive
 		} else {
 			waiters = append(waiters, w)
@@ -592,33 +595,33 @@ func (s *schedule) fitsBesideHead(w *queueWaiter, first *head) bool {
 		return false
 	}
 
-	staying := map[modelRef]bool{first.memory: true}
+	staying := map[string]bool{first.model: true}
 	for m := range s.running {
 		if !first.leave[m] {
 			staying[m] = true
 		}
 	}
 
-	return !first.leave[w.memory] && (staying[w.memory] || s.e.fitsLocked(s.group, w.memory, staying))
+	return !first.leave[w.model] && (staying[w.model] || s.e.fitsLocked(s.pool, w.model, staying))
 }
 
-// dispatchLocked starts every waiting request of the group which can start now.
-func (e *Engine) dispatchLocked(groupID string, now time.Time) {
+// dispatchLocked starts every waiting request of the pool which can start now.
+func (e *Engine) dispatchLocked(poolID string, now time.Time) {
 	e.expireLocked(now)
 
-	for _, w := range slices.Clone(e.waiters[groupID]) {
-		dec, denied := e.checkPolicyLocked(groupID, w, now)
+	for _, w := range slices.Clone(e.waiters[poolID]) {
+		dec, denied := e.checkPolicyLocked(poolID, w, now)
 		if !denied && !now.Before(w.timeoutAt) {
-			dec, denied = e.busyDecisionLocked(groupID, w.reason, now), true
+			dec, denied = e.busyDecisionLocked(poolID, w.reason, now), true
 		}
 		if denied {
-			e.removeWaiterLocked(groupID, w)
+			e.removeWaiterLocked(poolID, w)
 			w.ch <- admitResult{dec: dec}
 		}
 	}
 
-	for len(e.waiters[groupID]) > 0 {
-		s := e.newScheduleLocked(groupID, now)
+	for len(e.waiters[poolID]) > 0 {
+		s := e.newScheduleLocked(poolID, now)
 		w, first := s.pick()
 		if w == nil {
 			break
@@ -631,24 +634,24 @@ func (e *Engine) dispatchLocked(groupID string, now time.Time) {
 		}
 		s.forgetReplacedModels(w)
 
-		e.removeWaiterLocked(groupID, w)
-		dec, lease := e.startLocked(groupID, w, now)
+		e.removeWaiterLocked(poolID, w)
+		dec, lease := e.startLocked(poolID, w, now)
 		w.ch <- admitResult{dec: dec, lease: lease}
 	}
 
-	e.scheduleWakeUpLocked(groupID, now)
+	e.scheduleWakeUpLocked(poolID, now)
 }
 
 // forgetReplacedModels ends the pauses of models which cannot stay in memory when the request starts. The models
 // which were used last stay when possible.
 func (s *schedule) forgetReplacedModels(w *queueWaiter) {
 	inMemory := maps.Clone(s.running)
-	inMemory[w.memory] = true
+	inMemory[w.model] = true
 	recent := s.turns.recentModels
 	for _, k := range slices.SortedFunc(maps.Keys(recent), func(a, b userModel) int {
-		return cmp.Or(recent[b].Compare(recent[a]), cmp.Compare(a.model.model, b.model.model))
+		return cmp.Or(recent[b].Compare(recent[a]), cmp.Compare(a.model, b.model))
 	}) {
-		if inMemory[k.model] || (!w.runAlone && s.e.fitsLocked(s.group, k.model, inMemory)) {
+		if inMemory[k.model] || (!w.runAlone && s.e.fitsLocked(s.pool, k.model, inMemory)) {
 			inMemory[k.model] = true
 		} else {
 			delete(recent, k)
@@ -658,8 +661,8 @@ func (s *schedule) forgetReplacedModels(w *queueWaiter) {
 
 // scheduleWakeUpLocked sets the timer for the next moment at which a waiting request can start without
 // another request starting or ending, or at which an access level ends.
-func (e *Engine) scheduleWakeUpLocked(groupID string, now time.Time) {
-	t := e.groupTurnsLocked(groupID)
+func (e *Engine) scheduleWakeUpLocked(poolID string, now time.Time) {
+	t := e.poolTurnsLocked(poolID)
 	if t.timer != nil {
 		t.timer.Stop()
 		t.timer = nil
@@ -672,7 +675,7 @@ func (e *Engine) scheduleWakeUpLocked(groupID string, now time.Time) {
 		}
 	}
 	if t.turn.user != "" {
-		consider(t.turn.startedAt.Add(e.groupMap[groupID].TurnDuration))
+		consider(t.turn.startedAt.Add(e.poolMap[poolID].TurnDuration))
 	}
 	for _, usedAt := range t.recentModels {
 		consider(usedAt.Add(recentUse))
@@ -682,12 +685,12 @@ func (e *Engine) scheduleWakeUpLocked(groupID string, now time.Time) {
 	for _, usedAt := range t.recentSlots {
 		consider(usedAt.Add(recentUse))
 	}
-	for _, w := range e.waiters[groupID] {
+	for _, w := range e.waiters[poolID] {
 		consider(w.overdueAt(t.users[w.userID].turnAt))
 		consider(w.overdueAt(t.users[w.userID].startAt))
 	}
-	for uid, al := range e.state.AccessLevels[groupID] {
-		consider(e.accessLevelEndLocked(groupID, uid, al))
+	for uid, al := range e.state.AccessLevels[poolID] {
+		consider(e.accessLevelEndLocked(poolID, uid, al))
 	}
 	if at.IsZero() {
 		return
@@ -696,6 +699,6 @@ func (e *Engine) scheduleWakeUpLocked(groupID string, now time.Time) {
 	t.timer = time.AfterFunc(at.Sub(now), func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		e.dispatchLocked(groupID, e.now())
+		e.dispatchLocked(poolID, e.now())
 	})
 }

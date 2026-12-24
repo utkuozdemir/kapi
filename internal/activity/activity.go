@@ -24,7 +24,7 @@ const (
 	defaultFlushInterval = 100 * time.Millisecond
 	defaultPruneInterval = 10 * time.Minute
 	flushWaitTimeout     = 2 * time.Second
-	latestSchemaVersion  = 4
+	latestSchemaVersion  = 5
 	maxReasonDetailRunes = 256
 )
 
@@ -135,6 +135,9 @@ type Options struct {
 	OnError       func(op string)
 	FlushInterval time.Duration
 	PruneInterval time.Duration
+
+	// OldUpstreamID replaces the upstream "default" in events from before schema version 5.
+	OldUpstreamID string
 }
 
 // Store persists request events in embedded pure-Go SQLite outside policy.Engine.
@@ -217,7 +220,7 @@ func Open(opts Options) (*Store, error) {
 		return nil, err
 	}
 
-	if err = migrate(ctx, db); err != nil {
+	if err = migrate(ctx, db, opts.OldUpstreamID); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -290,7 +293,7 @@ func configurePragmas(ctx context.Context, db *sql.DB, isDisk bool) error {
 	return nil
 }
 
-func migrate(ctx context.Context, db *sql.DB) error {
+func migrate(ctx context.Context, db *sql.DB, oldUpstreamID string) error {
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
@@ -324,7 +327,40 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		}
 	}
 
+	if version < 5 {
+		if err := applyMigrationV5(ctx, db, oldUpstreamID); err != nil {
+			return fmt.Errorf("apply migration v5: %w", err)
+		}
+	}
+
 	return nil
+}
+
+// applyMigrationV5 changes the models to their full names (ADR 0018).
+func applyMigrationV5(ctx context.Context, db *sql.DB, oldUpstreamID string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if oldUpstreamID != "" {
+		if _, err = tx.ExecContext(
+			ctx, `UPDATE request_events SET upstream = ? WHERE upstream = 'default'`, oldUpstreamID,
+		); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range []string{
+		`UPDATE request_events SET model = upstream || '/' || model WHERE model NOT IN ('', 'unknown')`,
+		`PRAGMA user_version = 5`,
+	} {
+		if _, err = tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 func applyMigrationV4(ctx context.Context, db *sql.DB) error {
@@ -437,10 +473,6 @@ func (s *Store) Record(rec Record) Record {
 		rec.At = s.now().UTC()
 	} else {
 		rec.At = rec.At.UTC()
-	}
-
-	if rec.Upstream == "" {
-		rec.Upstream = "default"
 	}
 
 	if rec.Kind == "" {

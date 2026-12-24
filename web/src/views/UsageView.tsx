@@ -111,14 +111,14 @@ function parseParams(search: string, isPortal: boolean): ParsedUsageParams {
   const rawRange = p.get('range')
   const range: UsageRange =
     rawRange === '6h' || rawRange === '24h' || rawRange === '30d' ? rawRange : '7d'
-  const rawGroup = p.get('group_by')
-  const defaultGroup: UsageGroupBy = isPortal ? 'model' : 'user'
+  const rawGroupBy = p.get('group_by')
+  const defaultGroupBy: UsageGroupBy = isPortal ? 'model' : 'user'
   const groupBy: UsageGroupBy =
-    rawGroup === 'model' || rawGroup === 'client' || rawGroup === 'kind' || rawGroup === 'endpoint'
-      ? rawGroup
-      : !isPortal && rawGroup === 'user'
+    rawGroupBy === 'model' || rawGroupBy === 'client' || rawGroupBy === 'kind' || rawGroupBy === 'endpoint'
+      ? rawGroupBy
+      : !isPortal && rawGroupBy === 'user'
         ? 'user'
-        : defaultGroup
+        : defaultGroupBy
   const rawStream = p.get('stream')
   const stream: '' | 'true' | 'false' =
     rawStream === 'true' || rawStream === 'false' ? rawStream : ''
@@ -157,9 +157,9 @@ function parseParams(search: string, isPortal: boolean): ParsedUsageParams {
 
 function buildUsageSearch(params: ParsedUsageParams, isPortal: boolean): string {
   const p = new URLSearchParams()
-  const defaultGroup: UsageGroupBy = isPortal ? 'model' : 'user'
+  const defaultGroupBy: UsageGroupBy = isPortal ? 'model' : 'user'
   if (params.range !== '7d') p.set('range', params.range)
-  if (params.groupBy !== defaultGroup) p.set('group_by', params.groupBy)
+  if (params.groupBy !== defaultGroupBy) p.set('group_by', params.groupBy)
   if (!isPortal && params.user) p.set('user', params.user)
   if (params.client) p.set('client', params.client)
   if (params.model) p.set('model', params.model)

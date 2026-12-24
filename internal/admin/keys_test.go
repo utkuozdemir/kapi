@@ -31,24 +31,21 @@ func TestPortalAPIKeyEndpointsAndIsolation(t *testing.T) {
 
 	// Enabled with max_user_api_keys: 1.
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.TrustedHeader = portalTrustedHeaderName
 	cfg.Policy.MaxUserAPIKeys = 1
 	cfg.UI.ProxyURL = "https://proxy.example/v1"
 	cfg.Users = map[string]config.UserConfig{
-		"alice": {Name: "Alice", Role: config.RoleMember},
-		"bob":   {Name: "Bob", Role: config.RoleMember},
-	}
-	cfg.Clients = map[string]config.ClientConfig{
-		"alice_web": {User: "alice", Identity: "alice@example.com"},
-		"bob_web":   {User: "bob", Identity: "bob@example.com"},
+		"alice": {Name: "Alice", Role: config.RoleMember, Identity: "alice@example.com"},
+		"bob":   {Name: "Bob", Role: config.RoleMember, Identity: "bob@example.com"},
 	}
 
 	eng, err := policy.New(cfg, t.TempDir()+"/state.yaml", func() time.Time { return now })
 	require.NoError(t, err)
 	proxySrv, err := proxy.New(cfg, eng, nil, nil, nil)
 	require.NoError(t, err)
-	adminSrv, err := admin.New(eng, nil, nil, nil, nil)
+	adminSrv, err := admin.New(eng, nil, nil, nil)
 	require.NoError(t, err)
 	adminSrv.SetMeta(admin.Meta{Version: "test", ProxyURL: cfg.UI.ProxyURL, Config: &cfg})
 	proxySrv.SetPortalHandler(func(w http.ResponseWriter, r *http.Request, id proxy.TrustedIdentity) {

@@ -1,12 +1,12 @@
 import { useState } from 'preact/hooks'
 
-import { apiRequest, type GroupStatus } from '../api'
+import { apiRequest, type PoolStatus } from '../api'
 import { InfoTip } from './InfoTip'
 import { Popover } from './Popover'
 
 interface CapacityPopoverProps {
-  group: GroupStatus
-  isMultiGroup: boolean
+  pool: PoolStatus
+  isMultiPool: boolean
   align?: 'left' | 'right'
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
@@ -17,9 +17,9 @@ const QUEUE_PLACES = 32
 
 const TIMEOUT_PRESETS = ['2m', '4m', '8m']
 
-export function formatCapacityTriggerLabel(group: GroupStatus): string {
-  const { in_flight: inFlight, counted, max } = group.concurrency
-  const queued = group.queued_requests ?? 0
+export function formatCapacityTriggerLabel(pool: PoolStatus): string {
+  const { in_flight: inFlight, counted, max } = pool.concurrency
+  const queued = pool.queued_requests ?? 0
 
   let base: string
   if (max === 0) {
@@ -31,32 +31,32 @@ export function formatCapacityTriggerLabel(group: GroupStatus): string {
   }
 
   if (queued > 0) {
-    return !group.queue_timeout ? `${base} · ${queued} queued (draining)` : `${base} · ${queued} queued`
+    return !pool.queue_timeout ? `${base} · ${queued} queued (draining)` : `${base} · ${queued} queued`
   }
 
   return base
 }
 
 export function CapacityPopover({
-  group,
-  isMultiGroup,
+  pool,
+  isMultiPool,
   align = 'right',
   onRefresh,
   onNotify,
 }: CapacityPopoverProps) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [unlimited, setUnlimited] = useState(group.concurrency.max === 0)
-  const [maxConc, setMaxConc] = useState(group.concurrency.max > 0 ? group.concurrency.max : 2)
-  const [queueEnabled, setQueueEnabled] = useState(Boolean(group.queue_timeout))
-  const [queueTimeout, setQueueTimeout] = useState(group.queue_timeout || '4m')
+  const [unlimited, setUnlimited] = useState(pool.concurrency.max === 0)
+  const [maxConc, setMaxConc] = useState(pool.concurrency.max > 0 ? pool.concurrency.max : 2)
+  const [queueEnabled, setQueueEnabled] = useState(Boolean(pool.queue_timeout))
+  const [queueTimeout, setQueueTimeout] = useState(pool.queue_timeout || '4m')
 
   const syncDraft = () => {
-    const curMax = group.concurrency.max
+    const curMax = pool.concurrency.max
     setUnlimited(curMax === 0)
     setMaxConc(curMax > 0 ? curMax : 2)
-    setQueueEnabled(Boolean(group.queue_timeout))
-    setQueueTimeout(group.queue_timeout || '4m')
+    setQueueEnabled(Boolean(pool.queue_timeout))
+    setQueueTimeout(pool.queue_timeout || '4m')
   }
 
   const toggleOpen = () => {
@@ -83,9 +83,9 @@ export function CapacityPopover({
 
     setBusy(true)
     try {
-      await apiRequest('PUT', `/groups/${encodeURIComponent(group.id)}/capacity`, payload)
+      await apiRequest('PUT', `/pools/${encodeURIComponent(pool.id)}/capacity`, payload)
       setOpen(false)
-      onNotify('ok', isMultiGroup ? `Updated capacity for ${group.name}` : 'Capacity limits updated')
+      onNotify('ok', isMultiPool ? `Updated capacity for ${pool.name}` : 'Capacity limits updated')
       await onRefresh()
     } catch (err: unknown) {
       onNotify('err', err instanceof Error ? err.message : String(err))
@@ -97,9 +97,9 @@ export function CapacityPopover({
   const resetLimits = async () => {
     setBusy(true)
     try {
-      await apiRequest('DELETE', `/groups/${encodeURIComponent(group.id)}/capacity`)
+      await apiRequest('DELETE', `/pools/${encodeURIComponent(pool.id)}/capacity`)
       setOpen(false)
-      onNotify('info', isMultiGroup ? `Restored configured limits for ${group.name}` : 'Restored configured limits')
+      onNotify('info', isMultiPool ? `Restored configured limits for ${pool.name}` : 'Restored configured limits')
       await onRefresh()
     } catch (err: unknown) {
       onNotify('err', err instanceof Error ? err.message : String(err))
@@ -108,17 +108,17 @@ export function CapacityPopover({
     }
   }
 
-  const label = formatCapacityTriggerLabel(group)
-  const hasActive = group.concurrency.in_flight > 0
-  const hasQueued = (group.queued_requests ?? 0) > 0
-  const queued = group.queued_requests ?? 0
+  const label = formatCapacityTriggerLabel(pool)
+  const hasActive = pool.concurrency.in_flight > 0
+  const hasQueued = (pool.queued_requests ?? 0) > 0
+  const queued = pool.queued_requests ?? 0
   const runningText =
-    group.concurrency.max > 0
-      ? `${group.concurrency.counted} of ${group.concurrency.max} running`
-      : `${group.concurrency.in_flight} running, no limit`
+    pool.concurrency.max > 0
+      ? `${pool.concurrency.counted} of ${pool.concurrency.max} running`
+      : `${pool.concurrency.in_flight} running, no limit`
   const nowText = `Right now: ${runningText}${queued > 0 ? `, ${queued} waiting` : ''}`
   const draftMax = Math.max(1, Math.round(maxConc) || 1)
-  const title = isMultiGroup ? `Capacity · ${group.name}` : 'Capacity'
+  const title = isMultiPool ? `Capacity · ${pool.name}` : 'Capacity'
 
   return (
     <Popover
@@ -222,7 +222,7 @@ export function CapacityPopover({
               <span class="capacity-label">Queue</span>
               <InfoTip
                 label="About the queue"
-                text={`A request waits here when its model does not fit into RAM beside the models in use, or when the limit is reached. Users take turns of ${group.turn_duration} while models compete for RAM. The next free slot goes to the user with the fewest running requests. Users with a higher access level go first. Up to ${QUEUE_PLACES} requests can wait. Some clients time out after five minutes.`}
+                text={`A request waits here when its model does not fit into RAM beside the models in use, or when the limit is reached. Users take turns of ${pool.turn_duration} while models compete for RAM. The next free slot goes to the user with the fewest running requests. Users with a higher access level go first. Up to ${QUEUE_PLACES} requests can wait. Some clients time out after five minutes.`}
               />
             </div>
             <button
@@ -247,9 +247,9 @@ export function CapacityPopover({
           {queueEnabled && (
             <div class="capacity-queue-grid">
               <div>
-                <label htmlFor={`cap-qwait-${group.id}`}>Longest wait</label>
+                <label htmlFor={`cap-qwait-${pool.id}`}>Longest wait</label>
                 <select
-                  id={`cap-qwait-${group.id}`}
+                  id={`cap-qwait-${pool.id}`}
                   class="select"
                   value={queueTimeout}
                   onChange={(e) => setQueueTimeout((e.currentTarget as HTMLSelectElement).value)}
@@ -267,7 +267,7 @@ export function CapacityPopover({
 
         <div class="capacity-note">
           <p>
-            {group.capacity_overridden
+            {pool.capacity_overridden
               ? 'These limits were changed here. They replace the ones in the config file and survive restarts.'
               : 'These limits come from the config file. Changes you apply here replace them and survive restarts.'}
           </p>
@@ -275,7 +275,7 @@ export function CapacityPopover({
 
         <div class="capacity-actions">
           <div>
-            {group.capacity_overridden && (
+            {pool.capacity_overridden && (
               <button type="button" class="btn sm" disabled={busy} onClick={() => void resetLimits()}>
                 Use config file limits
               </button>

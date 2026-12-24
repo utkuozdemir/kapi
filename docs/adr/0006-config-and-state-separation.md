@@ -28,3 +28,7 @@ Administrators can adjust each contention group's `max_concurrent_requests` and 
 ## Addendum (2026-12-22, Budget enforcement per User)
 
 `policy.budgets.<id>.enforce` in the config file is the default. Changes for one **User** persist in `state.yaml` under `budget_enforced` ([ADR 0011](0011-rolling-active-time-budgets.md)).
+
+## Addendum (2026-12-24, ADR 0018)
+
+[ADR 0018](0018-pools-upstreams-models-and-names.md) changes the shape of the config and adds a `version` to `state.yaml`. A file without the expected version stops the startup. `group_capacity_overrides` is now `pool_capacity_overrides`, and the API path is `/api/v1/pools/{pool}/capacity`. The keys in `state.yaml` which contain a **Model** use its full name.

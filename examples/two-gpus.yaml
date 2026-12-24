@@ -1,0 +1,41 @@
+# One machine with two GPUs, and one server for each of them.
+#
+# The GPUs do not share memory, so each server gets its own pool and its own queue.
+
+admin_listen: 127.0.0.1:9090 # the admin UI has no login
+state_file: /var/lib/kapi/state.yaml
+
+upstreams:
+  gpu0: # for example started with CUDA_VISIBLE_DEVICES=0
+    type: vllm
+    url: http://127.0.0.1:8000
+  gpu1: # for example started with CUDA_VISIBLE_DEVICES=1
+    type: vllm
+    url: http://127.0.0.1:8001
+
+pools:
+  gpu0:
+    max_concurrent_requests: 8
+  gpu1:
+    max_concurrent_requests: 8
+
+default_upstreams: [gpu0, gpu1]
+
+policy:
+  default_member_access: allow
+
+users:
+  alice:
+    name: Alice
+    role: admin
+  bob:
+    name: Bob
+    role: member
+
+clients:
+  alice_cli:
+    user: alice
+    key: replace-with-alice-key
+  bob_cli:
+    user: bob
+    key: replace-with-bob-key

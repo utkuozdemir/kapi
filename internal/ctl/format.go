@@ -59,41 +59,37 @@ func formatAccessLevels(levels *[]api.UserAccessLevel) string {
 	return strings.Join(parts, ", ")
 }
 
-func writeStatusGroups(w io.Writer, st *api.Status) {
-	if st.Groups != nil && len(*st.Groups) > 1 {
-		_, _ = fmt.Fprintln(w, "Groups:")
-		for _, g := range *st.Groups {
-			slots := fmt.Sprintf("%d active", g.Concurrency.InFlight)
-			if g.Concurrency.Max > 0 {
-				slots = fmt.Sprintf(
-					"%d active (counted %d / %d)",
-					g.Concurrency.InFlight,
-					g.Concurrency.Counted,
-					g.Concurrency.Max,
-				)
-			}
-			if g.QueuedRequests != nil && *g.QueuedRequests > 0 {
-				slots = fmt.Sprintf("%s, %d queued", slots, *g.QueuedRequests)
-			}
-			_, _ = fmt.Fprintf(w, "  - %s (%s): %s, %s\n", g.Name, g.Id, formatAccessLevels(g.AccessLevels), slots)
+func writeStatusPools(w io.Writer, st *api.Status) {
+	_, _ = fmt.Fprintln(w, "Pools:")
+	for _, p := range st.Pools {
+		slots := fmt.Sprintf("%d active", p.Concurrency.InFlight)
+		if p.Concurrency.Max > 0 {
+			slots = fmt.Sprintf(
+				"%d active (counted %d / %d)",
+				p.Concurrency.InFlight,
+				p.Concurrency.Counted,
+				p.Concurrency.Max,
+			)
 		}
+		if p.QueuedRequests != nil && *p.QueuedRequests > 0 {
+			slots = fmt.Sprintf("%s, %d queued", slots, *p.QueuedRequests)
+		}
+		_, _ = fmt.Fprintf(w, "  - %s (%s): %s, %s\n", p.Name, p.Id, formatAccessLevels(p.AccessLevels), slots)
+	}
+}
 
-		return
+// formatUserAccess returns the access of a user, with the pool when there are several.
+func formatUserAccess(pools []api.UserPoolAccess) string {
+	if len(pools) == 1 {
+		return string(pools[0].Access)
 	}
 
-	var accessLevels *[]api.UserAccessLevel
-	if st.Groups != nil && len(*st.Groups) == 1 {
-		accessLevels = (*st.Groups)[0].AccessLevels
+	parts := make([]string, 0, len(pools))
+	for _, p := range pools {
+		parts = append(parts, fmt.Sprintf("%s: %s", p.Pool, p.Access))
 	}
-	_, _ = fmt.Fprintf(w, "Access:      %s\n", formatAccessLevels(accessLevels))
-	_, _ = fmt.Fprintf(w, "In-flight:   %d", st.Concurrency.InFlight)
-	if st.Concurrency.Max > 0 {
-		_, _ = fmt.Fprintf(w, " (counted %d / %d)", st.Concurrency.Counted, st.Concurrency.Max)
-	}
-	if st.Queue != nil && len(*st.Queue) > 0 {
-		_, _ = fmt.Fprintf(w, ", %d queued", len(*st.Queue))
-	}
-	_, _ = fmt.Fprintln(w)
+
+	return strings.Join(parts, ", ")
 }
 
 func writeStatusTable(w io.Writer, st *api.Status) error {
@@ -108,16 +104,12 @@ func writeStatusTable(w io.Writer, st *api.Status) error {
 		_, _ = fmt.Fprintln(w, "Maintenance: off")
 	}
 
-	writeStatusGroups(w, st)
+	writeStatusPools(w, st)
 
-	upstreams := []api.Upstream{st.Upstream}
-	if st.Upstreams != nil && len(*st.Upstreams) > 0 {
-		upstreams = *st.Upstreams
-	}
 	_, _ = fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "UPSTREAM\tTYPE\tHEALTH\tMODELS\tMEMORY")
-	if err := writeUpstreamsRows(tw, upstreams); err != nil {
+	_, _ = fmt.Fprintln(tw, "UPSTREAM\tPOOL\tTYPE\tHEALTH\tMODELS\tMEMORY")
+	if err := writeUpstreamsRows(tw, st.Upstreams); err != nil {
 		return err
 	}
 
@@ -125,7 +117,15 @@ func writeStatusTable(w io.Writer, st *api.Status) error {
 	tw = tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "USER\tROLE\tACCESS\tCLIENTS\tREQUESTS")
 	for _, u := range st.Users {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\n", u.Id, u.Role, u.Access, len(u.Clients), u.SessionRequests)
+		_, _ = fmt.Fprintf(
+			tw,
+			"%s\t%s\t%s\t%d\t%d\n",
+			u.Id,
+			u.Role,
+			formatUserAccess(u.Pools),
+			len(u.Clients),
+			u.SessionRequests,
+		)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -155,17 +155,6 @@ func writeStatusTable(w io.Writer, st *api.Status) error {
 
 func writeUpstreamsRows(tw *tabwriter.Writer, upstreams []api.Upstream) error {
 	for _, u := range upstreams {
-		name := ""
-		if u.Name != nil {
-			name = *u.Name
-		}
-		if name == "" && u.Id != nil {
-			name = *u.Id
-		}
-		uType := ""
-		if u.Type != nil {
-			uType = *u.Type
-		}
 		health := "offline"
 		if u.Healthy {
 			health = "healthy"
@@ -174,7 +163,16 @@ func writeUpstreamsRows(tw *tabwriter.Writer, upstreams []api.Upstream) error {
 		if u.ModelCount != nil {
 			models = strconv.Itoa(*u.ModelCount)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", name, uType, health, models, formatUpstreamMem(u.Runtime))
+		_, _ = fmt.Fprintf(
+			tw,
+			"%s\t%s\t%s\t%s\t%s\t%s\n",
+			u.Id,
+			u.Pool,
+			u.Type,
+			health,
+			models,
+			formatUpstreamMem(u.Runtime),
+		)
 	}
 
 	return tw.Flush()

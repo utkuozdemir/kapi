@@ -63,7 +63,7 @@ async function liveRequests(page) {
 
 async function modelInMemory(page, model) {
   const memory = await page.locator('.card, section', { hasText: 'Upstream runtime' }).last().innerText()
-  return memory.includes(model.slice(0, 12)) // long names are cut off
+  return memory.includes(model.split('/').pop().slice(0, 12)) // long names are cut off
 }
 
 async function record(page, dir) {

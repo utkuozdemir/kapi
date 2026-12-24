@@ -7,16 +7,19 @@ config:
   storage:
     path: "/data/events.db"
     retention: 30d
-  upstream:
-    url: "http://llm.internal:8000"
+  upstreams:
+    mac:
+      url: "http://llm.internal:8000"
+  default_upstreams: [mac]
   users:
     alice:
       name: Alice
       role: admin
+      identity: alice@example.com
   clients:
     alice_cli:
       user: alice
-      identity: alice@example.com
+      key: test-key
 networkPolicy:
   enabled: true
   trustedProxy:

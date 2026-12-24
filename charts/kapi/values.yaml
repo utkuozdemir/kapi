@@ -47,7 +47,7 @@ runtimeClassName: ""
 extraArgs: []
 # -- Extra environment variables added to the `kapi` container.
 env: []
-# -- Extra `envFrom` entries (for example Secrets holding API keys like `KAPI_UPSTREAM__API_KEY`).
+# -- Extra `envFrom` entries (for example Secrets holding API keys like `KAPI_UPSTREAMS__<id>__API_KEY`).
 envFrom: []
 # -- Extra volumes added to the pod.
 extraVolumes: []
@@ -72,9 +72,11 @@ config:
   storage:
     path: "/data/events.db"
     retention: 30d
-  # Required, either `upstream` or `upstreams`.
-  # upstream:
-  #   url: "http://ai-server:8000"
+  # Required, at least one AI server.
+  # upstreams:
+  #   mac:
+  #     url: "http://ai-server:8000"
+  # default_upstreams: [mac]
   policy:
     default_member_access: deny
   users: {}

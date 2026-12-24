@@ -15,16 +15,12 @@ import (
 
 func testKeyConfig(maxKeys int) config.Config {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
 	cfg.Policy.MaxUserAPIKeys = maxKeys
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Users = map[string]config.UserConfig{
-		"alice": {Name: "Alice", Role: config.RoleMember},
-		"bob":   {Name: "Bob", Role: config.RoleMember},
-	}
-	cfg.Clients = map[string]config.ClientConfig{
-		"alice_web": {User: "alice", Identity: "alice@example.com"},
-		"bob_web":   {User: "bob", Identity: "bob@example.com"},
+		"alice": {Name: "Alice", Role: config.RoleMember, Identity: "alice@example.com"},
+		"bob":   {Name: "Bob", Role: config.RoleMember, Identity: "bob@example.com"},
 	}
 
 	return cfg
@@ -83,9 +79,9 @@ func TestRuntimeAPIKeysLifecycle(t *testing.T) {
 	require.NoError(t, err)
 
 	// Admission succeeds for runtime client and maps Prometheus label to _portal.
-	eng.UpdateDiscoveredModels([]string{"m1"})
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 	canceled := false
-	dec, lease := eng.Admit("alice", cl1.ID, "m1", func() { canceled = true })
+	dec, lease := eng.Admit("alice", cl1.ID, "mac/m1", func() { canceled = true })
 	require.True(t, dec.Allowed)
 	require.NotNil(t, lease)
 
@@ -93,7 +89,7 @@ func TestRuntimeAPIKeysLifecycle(t *testing.T) {
 	require.Equal(
 		t,
 		1,
-		snap.ActiveRequests[policy.ActiveKey{User: "alice", Client: policy.PortalMetricsClientLabel, Model: "m1"}],
+		snap.ActiveRequests[policy.ActiveKey{User: "alice", Client: policy.PortalMetricsClientLabel, Model: "mac/m1"}],
 	)
 	require.Equal(t, cl1.ID, snap.ActiveRequestList[0].ClientID)
 
@@ -128,13 +124,14 @@ func TestRuntimeAPIKeysLifecycle(t *testing.T) {
 	require.True(t, foundCl2)
 
 	// Reconcile removes orphaned keys (removed user), static ID collisions, and bad hashes.
-	badState := `runtime_clients:
+	badState := `version: 1
+runtime_clients:
   ghost_key_00000001:
     user: deleted_user
     name: ghost
     prefix: kapi_12345678
     key_sha256: ` + strings.Repeat("a", 64) + `
-  alice_web:
+  alice_trusted:
     user: alice
     name: collide
     prefix: kapi_12345678

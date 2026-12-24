@@ -154,6 +154,12 @@ export function ModelDetailDrawer({
                     : 'Enabled for admins only'
                   : 'Enabled'}
             </dd>
+            {model.short_name && (
+              <>
+                <dt>Short name</dt>
+                <dd class="mono">{model.short_name}</dd>
+              </>
+            )}
             <dt>Context window</dt>
             <dd class="mono num">
               {model.context_window

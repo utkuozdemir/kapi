@@ -58,39 +58,6 @@ func (e MemberAccessLevelLevel) Valid() bool {
 	}
 }
 
-// Defines values for MemberCallerAccess.
-const (
-	MemberCallerAccessAllowed   MemberCallerAccess = "allowed"
-	MemberCallerAccessExclusive MemberCallerAccess = "exclusive"
-	MemberCallerAccessHigh      MemberCallerAccess = "high"
-	MemberCallerAccessLow       MemberCallerAccess = "low"
-	MemberCallerAccessPaused    MemberCallerAccess = "paused"
-	MemberCallerAccessTop       MemberCallerAccess = "top"
-	MemberCallerAccessWaiting   MemberCallerAccess = "waiting"
-)
-
-// Valid indicates whether the value is a known member of the MemberCallerAccess enum.
-func (e MemberCallerAccess) Valid() bool {
-	switch e {
-	case MemberCallerAccessAllowed:
-		return true
-	case MemberCallerAccessExclusive:
-		return true
-	case MemberCallerAccessHigh:
-		return true
-	case MemberCallerAccessLow:
-		return true
-	case MemberCallerAccessPaused:
-		return true
-	case MemberCallerAccessTop:
-		return true
-	case MemberCallerAccessWaiting:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for MemberCallerRole.
 const (
 	Admin  MemberCallerRole = "admin"
@@ -109,33 +76,33 @@ func (e MemberCallerRole) Valid() bool {
 	}
 }
 
-// Defines values for MemberGroupStatusAccess.
+// Defines values for MemberPoolStatusAccess.
 const (
-	MemberGroupStatusAccessAllowed   MemberGroupStatusAccess = "allowed"
-	MemberGroupStatusAccessExclusive MemberGroupStatusAccess = "exclusive"
-	MemberGroupStatusAccessHigh      MemberGroupStatusAccess = "high"
-	MemberGroupStatusAccessLow       MemberGroupStatusAccess = "low"
-	MemberGroupStatusAccessPaused    MemberGroupStatusAccess = "paused"
-	MemberGroupStatusAccessTop       MemberGroupStatusAccess = "top"
-	MemberGroupStatusAccessWaiting   MemberGroupStatusAccess = "waiting"
+	MemberPoolStatusAccessAllowed   MemberPoolStatusAccess = "allowed"
+	MemberPoolStatusAccessExclusive MemberPoolStatusAccess = "exclusive"
+	MemberPoolStatusAccessHigh      MemberPoolStatusAccess = "high"
+	MemberPoolStatusAccessLow       MemberPoolStatusAccess = "low"
+	MemberPoolStatusAccessPaused    MemberPoolStatusAccess = "paused"
+	MemberPoolStatusAccessTop       MemberPoolStatusAccess = "top"
+	MemberPoolStatusAccessWaiting   MemberPoolStatusAccess = "waiting"
 )
 
-// Valid indicates whether the value is a known member of the MemberGroupStatusAccess enum.
-func (e MemberGroupStatusAccess) Valid() bool {
+// Valid indicates whether the value is a known member of the MemberPoolStatusAccess enum.
+func (e MemberPoolStatusAccess) Valid() bool {
 	switch e {
-	case MemberGroupStatusAccessAllowed:
+	case MemberPoolStatusAccessAllowed:
 		return true
-	case MemberGroupStatusAccessExclusive:
+	case MemberPoolStatusAccessExclusive:
 		return true
-	case MemberGroupStatusAccessHigh:
+	case MemberPoolStatusAccessHigh:
 		return true
-	case MemberGroupStatusAccessLow:
+	case MemberPoolStatusAccessLow:
 		return true
-	case MemberGroupStatusAccessPaused:
+	case MemberPoolStatusAccessPaused:
 		return true
-	case MemberGroupStatusAccessTop:
+	case MemberPoolStatusAccessTop:
 		return true
-	case MemberGroupStatusAccessWaiting:
+	case MemberPoolStatusAccessWaiting:
 		return true
 	default:
 		return false
@@ -518,48 +485,19 @@ type MemberAccessLevelLevel string
 
 // MemberCaller defines model for MemberCaller.
 type MemberCaller struct {
-	Access          MemberCallerAccess `json:"access"`
-	AvailableAt     *time.Time         `json:"available_at,omitempty"`
-	Budgets         *[]UserBudget      `json:"budgets,omitempty"`
-	Client          string             `json:"client"`
-	Clients         []Client           `json:"clients"`
-	Id              ID                 `json:"id"`
-	Indefinite      *bool              `json:"indefinite,omitempty"`
-	Name            string             `json:"name"`
-	Pause           *Pause             `json:"pause,omitempty"`
-	Role            MemberCallerRole   `json:"role"`
-	SessionRequests int64              `json:"session_requests"`
-	SessionTokens   int64              `json:"session_tokens"`
+	Budgets         *[]UserBudget    `json:"budgets,omitempty"`
+	Client          string           `json:"client"`
+	Clients         []Client         `json:"clients"`
+	Id              ID               `json:"id"`
+	Name            string           `json:"name"`
+	Pause           *Pause           `json:"pause,omitempty"`
+	Role            MemberCallerRole `json:"role"`
+	SessionRequests int64            `json:"session_requests"`
+	SessionTokens   int64            `json:"session_tokens"`
 }
-
-// MemberCallerAccess defines model for MemberCaller.Access.
-type MemberCallerAccess string
 
 // MemberCallerRole defines model for MemberCaller.Role.
 type MemberCallerRole string
-
-// MemberGroupStatus defines model for MemberGroupStatus.
-type MemberGroupStatus struct {
-	Access MemberGroupStatusAccess `json:"access"`
-
-	// AccessLevel The caller's own access level. Omitted for normal access.
-	AccessLevel *MemberAccessLevel `json:"access_level,omitempty"`
-	Available   bool               `json:"available"`
-	AvailableAt *time.Time         `json:"available_at,omitempty"`
-	Concurrency Concurrency        `json:"concurrency"`
-	Holder      *string            `json:"holder,omitempty"`
-	Id          ID                 `json:"id"`
-	Indefinite  *bool              `json:"indefinite,omitempty"`
-	Name        string             `json:"name"`
-
-	// QueuedRequests Number of requests which wait in the queue of this group.
-	QueuedRequests *int    `json:"queued_requests,omitempty"`
-	Reason         *string `json:"reason,omitempty"`
-	Status         *string `json:"status,omitempty"`
-}
-
-// MemberGroupStatusAccess defines model for MemberGroupStatus.Access.
-type MemberGroupStatusAccess string
 
 // MemberModel defines model for MemberModel.
 type MemberModel struct {
@@ -572,17 +510,21 @@ type MemberModel struct {
 	DisabledSince *time.Time `json:"disabled_since,omitempty"`
 
 	// Enabled Whether the authenticated caller is currently allowed to call this model. False when disabled by admin.
-	Enabled         bool                `json:"enabled"`
-	Group           *string             `json:"group,omitempty"`
+	Enabled bool `json:"enabled"`
+
+	// Id The full name, `<upstream>/<model>`.
 	Id              string              `json:"id"`
 	Kind            *ModelKind          `json:"kind,omitempty"`
 	MaxOutputTokens *int                `json:"max_output_tokens,omitempty"`
+	Pool            string              `json:"pool"`
 	Runtime         *MemberModelRuntime `json:"runtime,omitempty"`
 	Scores          *ModelScores        `json:"scores,omitempty"`
-	Tags            *[]string           `json:"tags,omitempty"`
-	Upstream        *string             `json:"upstream,omitempty"`
-	Upstreams       *[]string           `json:"upstreams,omitempty"`
-	Url             *string             `json:"url,omitempty"`
+
+	// ShortName The name without the upstream. Present only when this name leads to this model.
+	ShortName *string   `json:"short_name,omitempty"`
+	Tags      *[]string `json:"tags,omitempty"`
+	Upstream  string    `json:"upstream"`
+	Url       *string   `json:"url,omitempty"`
 }
 
 // MemberModelRuntime defines model for MemberModelRuntime.
@@ -590,12 +532,35 @@ type MemberModelRuntime struct {
 	State ModelLoadState `json:"state"`
 }
 
+// MemberPoolStatus defines model for MemberPoolStatus.
+type MemberPoolStatus struct {
+	Access MemberPoolStatusAccess `json:"access"`
+
+	// AccessLevel The caller's own access level. Omitted for normal access.
+	AccessLevel *MemberAccessLevel `json:"access_level,omitempty"`
+	Available   bool               `json:"available"`
+	AvailableAt *time.Time         `json:"available_at,omitempty"`
+	Concurrency Concurrency        `json:"concurrency"`
+	Holder      *string            `json:"holder,omitempty"`
+	Id          ID                 `json:"id"`
+	Indefinite  *bool              `json:"indefinite,omitempty"`
+	Name        string             `json:"name"`
+
+	// QueuedRequests Number of requests which wait in the queue of this pool.
+	QueuedRequests *int    `json:"queued_requests,omitempty"`
+	Reason         *string `json:"reason,omitempty"`
+	Status         *string `json:"status,omitempty"`
+}
+
+// MemberPoolStatusAccess defines model for MemberPoolStatus.Access.
+type MemberPoolStatusAccess string
+
 // MemberQueuedRequest defines model for MemberQueuedRequest.
 type MemberQueuedRequest struct {
 	Client   string    `json:"client"`
-	Group    ID        `json:"group"`
 	Id       int64     `json:"id"`
 	Model    string    `json:"model"`
+	Pool     ID        `json:"pool"`
 	QueuedAt time.Time `json:"queued_at"`
 
 	// Reason `memory` means that the model does not fit into memory beside the models in use, `slot` that all slots for
@@ -612,14 +577,8 @@ type MemberQueuedRequestReason string
 
 // MemberStatus defines model for MemberStatus.
 type MemberStatus struct {
-	// AccessLevel The caller's own access level. Omitted for normal access.
-	AccessLevel *MemberAccessLevel `json:"access_level,omitempty"`
-	ActiveUsers []string           `json:"active_users"`
-	Concurrency Concurrency        `json:"concurrency"`
-
-	// Groups Per-group availability and access level when multiple groups are configured.
-	Groups      *[]MemberGroupStatus `json:"groups,omitempty"`
-	Maintenance Maintenance          `json:"maintenance"`
+	ActiveUsers []string    `json:"active_users"`
+	Maintenance Maintenance `json:"maintenance"`
 
 	// MaxApiKeys Maximum number of self-service API keys a user may hold. Zero disables creating new keys.
 	MaxApiKeys int           `json:"max_api_keys"`
@@ -627,26 +586,28 @@ type MemberStatus struct {
 	Models     []MemberModel `json:"models"`
 	Now        time.Time     `json:"now"`
 
+	// Pools The pools in which the caller can use a model, each with the caller's access. Admins get all pools.
+	Pools []MemberPoolStatus `json:"pools"`
+
 	// ProxyUrl Public API-key inference proxy URL (from ui.proxy_url) when configured.
 	ProxyUrl *string `json:"proxy_url,omitempty"`
 
 	// Queue The caller's own requests which wait in the queue.
 	Queue     *[]MemberQueuedRequest `json:"queue,omitempty"`
 	Requests  []ActiveRequest        `json:"requests"`
-	Upstream  MemberUpstream         `json:"upstream"`
-	Upstreams *[]MemberUpstream      `json:"upstreams,omitempty"`
+	Upstreams []MemberUpstream       `json:"upstreams"`
 	Version   string                 `json:"version"`
 }
 
 // MemberUpstream defines model for MemberUpstream.
 type MemberUpstream struct {
 	CheckedAt  *time.Time `json:"checked_at,omitempty"`
-	Group      *string    `json:"group,omitempty"`
 	Healthy    bool       `json:"healthy"`
-	Id         *string    `json:"id,omitempty"`
-	ModelCount *int       `json:"model_count,omitempty"`
-	Name       *string    `json:"name,omitempty"`
-	Type       *string    `json:"type,omitempty"`
+	Id         string     `json:"id"`
+	ModelCount int        `json:"model_count"`
+	Name       string     `json:"name"`
+	Pool       string     `json:"pool"`
+	Type       string     `json:"type"`
 }
 
 // ModelCapabilities defines model for ModelCapabilities.

@@ -1,8 +1,6 @@
 package config_test
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,54 +10,39 @@ import (
 )
 
 func TestConfigQueueValidation(t *testing.T) {
-	t.Run("valid group override inherits upstream defaults", func(t *testing.T) {
+	newConfig := func(pool config.PoolConfig) config.Config {
 		cfg := config.Default()
-		cfg.Upstream.URL = "http://127.0.0.1:8000"
-		cfg.Upstream.MaxConcurrentRequests = 2
-		cfg.Upstream.QueueTimeout = 15 * time.Second
+		cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+		cfg.Pools = map[string]config.PoolConfig{"mac": pool}
 		cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 		cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "k-alice"}}
+
+		return cfg
+	}
+
+	t.Run("defaults", func(t *testing.T) {
+		cfg := newConfig(config.PoolConfig{})
 		require.NoError(t, cfg.Validate())
-
-		groups := cfg.ResolvedGroups()
-		require.Len(t, groups, 1)
-		require.Equal(t, 15*time.Second, groups[0].QueueTimeout)
+		require.Equal(t, 4*time.Minute, cfg.ResolvedPools()[0].QueueTimeout)
+		require.Equal(t, 30*time.Second, cfg.ResolvedPools()[0].TurnDuration)
 	})
 
-	t.Run("queue works without concurrency cap", func(t *testing.T) {
-		p := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(p, []byte(`
-upstream:
-  url: http://127.0.0.1:8000
-  max_concurrent_requests: 0
-users:
-  alice:
-    name: Alice
-    role: admin
-clients:
-  alice_cli:
-    user: alice
-    key: k-alice
-`), 0o600))
-		cfg, err := config.Load([]string{p}, nil)
-		require.NoError(t, err)
-		require.Equal(t, 4*time.Minute, cfg.ResolvedGroups()[0].QueueTimeout)
-		require.Equal(t, 30*time.Second, cfg.ResolvedGroups()[0].TurnDuration)
+	t.Run("a timeout of zero turns the queue off", func(t *testing.T) {
+		cfg := newConfig(config.PoolConfig{QueueTimeout: new(time.Duration(0))})
+		require.NoError(t, cfg.Validate())
+		require.Zero(t, cfg.ResolvedPools()[0].QueueTimeout)
 	})
 
-	t.Run("turn duration must be positive", func(t *testing.T) {
-		cfg := config.Default()
-		cfg.Upstream.URL = "http://127.0.0.1:8000"
-		cfg.Groups = map[string]config.GroupConfig{"default": {TurnDuration: new(time.Duration(0))}}
-		cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
-		require.ErrorContains(t, cfg.Validate(), "turn_duration")
-	})
-
-	t.Run("negative queue values fail", func(t *testing.T) {
-		cfg := config.Default()
-		cfg.Upstream.URL = "http://127.0.0.1:8000"
-		cfg.Upstream.QueueTimeout = -1 * time.Second
-		cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
-		require.Error(t, cfg.Validate())
+	t.Run("invalid values", func(t *testing.T) {
+		require.ErrorContains(
+			t,
+			newConfig(config.PoolConfig{TurnDuration: new(time.Duration(0))}).Validate(),
+			"turn_duration",
+		)
+		require.ErrorContains(
+			t,
+			newConfig(config.PoolConfig{QueueTimeout: new(-time.Second)}).Validate(),
+			"queue_timeout",
+		)
 	})
 }

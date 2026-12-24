@@ -19,11 +19,17 @@ storage:
   path: /var/lib/kapi/events.db # omit or set to :memory: for stateless in-memory history
   retention: 30d
 
-upstream:
-  name: Workstation
-  type: ollama
-  url: http://127.0.0.1:11434
-  max_concurrent_requests: 4
+upstreams:
+  workstation: # the ID of the server, part of the full name of its models
+    name: Workstation
+    type: ollama
+    url: http://127.0.0.1:11434
+
+default_upstreams: [workstation] # model names work without "workstation/"
+
+pools:
+  workstation:
+    max_concurrent_requests: 4
 
 policy:
   default_member_access: deny # new models stay hidden from members until enabled in the UI
@@ -54,7 +60,7 @@ clients:
     user: bob
 
 models:
-  qwen3-coder-30b:
+  workstation/qwen3-coder-30b:
     tags: [coding, fast]
     context_window: 131072
     max_output_tokens: 32768

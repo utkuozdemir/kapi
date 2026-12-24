@@ -1,9 +1,12 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -62,23 +65,25 @@ const (
 
 // Config holds the full declarative configuration for kapi.
 type Config struct {
-	ProxyListen          string                         `koanf:"proxy_listen"`
-	TrustedProxyListen   string                         `koanf:"trusted_proxy_listen"`
-	TrustedHeader        string                         `koanf:"trusted_header"`
-	TrustedNameHeader    string                         `koanf:"trusted_name_header"`
-	TrustedAutoProvision string                         `koanf:"trusted_auto_provision"`
-	AdminListen          string                         `koanf:"admin_listen"`
-	StateFile            string                         `koanf:"state_file"`
-	Storage              StorageConfig                  `koanf:"storage"`
-	MCP                  MCPConfig                      `koanf:"mcp"`
-	Upstream             UpstreamConfig                 `koanf:"upstream"`
-	Upstreams            map[string]NamedUpstreamConfig `koanf:"upstreams"`
-	Groups               map[string]GroupConfig         `koanf:"groups"`
-	Policy               PolicyConfig                   `koanf:"policy"`
-	UI                   UIConfig                       `koanf:"ui"`
-	Users                map[string]UserConfig          `koanf:"users"`
-	Clients              map[string]ClientConfig        `koanf:"clients"`
-	Models               map[string]ModelConfig         `koanf:"models"`
+	ProxyListen          string                    `koanf:"proxy_listen"`
+	TrustedProxyListen   string                    `koanf:"trusted_proxy_listen"`
+	TrustedHeader        string                    `koanf:"trusted_header"`
+	TrustedNameHeader    string                    `koanf:"trusted_name_header"`
+	TrustedAutoProvision string                    `koanf:"trusted_auto_provision"`
+	AdminListen          string                    `koanf:"admin_listen"`
+	StateFile            string                    `koanf:"state_file"`
+	Storage              StorageConfig             `koanf:"storage"`
+	MCP                  MCPConfig                 `koanf:"mcp"`
+	MaxBodyBytes         int64                     `koanf:"max_body_bytes"`
+	StripModelPrefixes   []string                  `koanf:"strip_model_prefixes"`
+	DefaultUpstreams     []string                  `koanf:"default_upstreams"`
+	Upstreams            map[string]UpstreamConfig `koanf:"upstreams"`
+	Pools                map[string]PoolConfig     `koanf:"pools"`
+	Policy               PolicyConfig              `koanf:"policy"`
+	UI                   UIConfig                  `koanf:"ui"`
+	Users                map[string]UserConfig     `koanf:"users"`
+	Clients              map[string]ClientConfig   `koanf:"clients"`
+	Models               map[string]ModelConfig    `koanf:"models"`
 }
 
 // ModelScores holds optional 0-100 capability and benchmark scores for display.
@@ -157,92 +162,64 @@ func (c ModelCapabilities) MergeDefaults(fallback ModelCapabilities) ModelCapabi
 	return out
 }
 
-func normalizeGroupID(raw string) string {
-	g := strings.ToLower(strings.TrimSpace(raw))
-	if g == "" {
-		return "default"
-	}
-
-	return g
+// ModelID returns the full name of a model, "<upstream>/<model>".
+func ModelID(upstreamID, name string) string {
+	return upstreamID + "/" + name
 }
 
-// ResolvedGroups returns all active contention groups in deterministic order:
-// "default" first when present, followed by sorted group IDs.
-func (c Config) ResolvedGroups() []NamedGroup {
-	members := make(map[string][]string)
+// SplitModelID splits the full name of a model. An upstream ID never contains a slash, but a model name can.
+func SplitModelID(id string) (upstreamID, name string) {
+	upstreamID, name, ok := strings.Cut(id, "/")
+	if !ok {
+		return "", id
+	}
+
+	return upstreamID, name
+}
+
+// ResolvedPools returns all pools sorted by ID, with the default values and their upstreams.
+func (c Config) ResolvedPools() []NamedPool {
+	members := make(map[string][]NamedUpstream)
 	for _, nu := range c.ResolvedUpstreams() {
-		gid := normalizeGroupID(nu.Config.Group)
-		members[gid] = append(members[gid], nu.ID)
-	}
-	if len(members) == 0 {
-		return nil
+		members[nu.Config.Pool] = append(members[nu.Config.Pool], nu)
 	}
 
-	ids := make([]string, 0, len(members))
-	for id := range members {
-		ids = append(ids, id)
-	}
-	slices.SortFunc(ids, func(a, b string) int {
-		if a == "default" {
-			return -1
+	out := make([]NamedPool, 0, len(members))
+	for _, id := range slices.Sorted(maps.Keys(members)) {
+		pc := c.Pools[id]
+		pool := NamedPool{
+			ID:                    id,
+			Name:                  pc.Name,
+			MaxConcurrentRequests: pc.MaxConcurrentRequests,
+			QueueTimeout:          defaultQueueTimeout,
+			TurnDuration:          defaultTurnDuration,
+			Memory:                pc.Memory,
 		}
-		if b == "default" {
-			return 1
-		}
-
-		return strings.Compare(a, b)
-	})
-
-	out := make([]NamedGroup, 0, len(ids))
-	for _, id := range ids {
-		gc := c.Groups[id]
-		name := strings.TrimSpace(gc.Name)
-		if name == "" {
-			if id == "default" && len(ids) == 1 && strings.TrimSpace(c.Upstream.Name) != "" {
-				name = strings.TrimSpace(c.Upstream.Name)
-			} else {
-				name = id
+		if pool.Name == "" {
+			pool.Name = id
+			if len(members[id]) == 1 && members[id][0].ID == id {
+				pool.Name = members[id][0].Config.Name
 			}
 		}
-
-		maxConc := c.Upstream.MaxConcurrentRequests
-		if gc.MaxConcurrentRequests != nil {
-			maxConc = *gc.MaxConcurrentRequests
+		if pc.QueueTimeout != nil {
+			pool.QueueTimeout = *pc.QueueTimeout
+		}
+		if pc.TurnDuration != nil {
+			pool.TurnDuration = *pc.TurnDuration
+		}
+		for _, nu := range members[id] {
+			pool.Upstreams = append(pool.Upstreams, nu.ID)
 		}
 
-		queueTimeout := c.Upstream.QueueTimeout
-		if gc.QueueTimeout != nil {
-			queueTimeout = *gc.QueueTimeout
-		}
-
-		turnDuration := defaultTurnDuration
-		if gc.TurnDuration != nil {
-			turnDuration = *gc.TurnDuration
-		}
-
-		out = append(out, NamedGroup{
-			ID:                    id,
-			Name:                  name,
-			MaxConcurrentRequests: maxConc,
-			QueueTimeout:          queueTimeout,
-			TurnDuration:          turnDuration,
-			Memory:                gc.Memory,
-			Upstreams:             members[id],
-		})
+		out = append(out, pool)
 	}
 
 	return out
 }
 
-// IsMultiGroup reports whether the configuration defines more than one contention group.
-func (c Config) IsMultiGroup() bool {
-	return len(c.ResolvedGroups()) > 1
-}
-
-// ModelConfig holds optional per-model display, routing pin, and client-setup metadata.
+// ModelConfig holds the optional settings of one model. Its key is the full name of the model.
 type ModelConfig struct {
 	Kind            string            `koanf:"kind"`
-	Upstream        string            `koanf:"upstream"`
 	URL             string            `koanf:"url"`
 	Tags            []string          `koanf:"tags"`
 	Scores          ModelScores       `koanf:"scores"`
@@ -252,17 +229,17 @@ type ModelConfig struct {
 	Capabilities    ModelCapabilities `koanf:"capabilities"`
 }
 
-// GroupConfig configures a shared hardware contention boundary for one or more upstreams.
-type GroupConfig struct {
+// PoolConfig configures the limits of upstreams which share memory and compute.
+type PoolConfig struct {
 	Name                  string         `koanf:"name"`
-	MaxConcurrentRequests *int           `koanf:"max_concurrent_requests"`
+	MaxConcurrentRequests int            `koanf:"max_concurrent_requests"` // 0 means no limit
 	QueueTimeout          *time.Duration `koanf:"queue_timeout"`
 	TurnDuration          *time.Duration `koanf:"turn_duration"`
 	Memory                ByteSize       `koanf:"memory"`
 }
 
-// NamedGroup is a resolved contention group with its effective limits and member upstream IDs.
-type NamedGroup struct {
+// NamedPool is a pool with its default values and upstreams.
+type NamedPool struct {
 	ID                    string
 	Name                  string
 	MaxConcurrentRequests int
@@ -279,44 +256,26 @@ type UIConfig struct {
 	ModelURLTemplate string `koanf:"model_url_template"`
 }
 
-// NamedUpstreamConfig describes an additional upstream sharing hardware, the queue, and limits
-// within its contention group (defaulting to "default").
-type NamedUpstreamConfig struct {
+// UpstreamConfig describes one inference server.
+type UpstreamConfig struct {
 	Name               string        `koanf:"name"`
 	Type               string        `koanf:"type"`
 	URL                string        `koanf:"url"`
 	APIKey             string        `koanf:"api_key"`
-	Group              string        `koanf:"group"`
+	Pool               string        `koanf:"pool"` // the ID of the upstream when it is empty
 	DefaultModelKind   string        `koanf:"default_model_kind"`
-	InjectStreamUsage  *bool         `koanf:"inject_stream_usage"`
-	RetryOnStatus      []int         `koanf:"retry_on_status"`
+	InjectStreamUsage  *bool         `koanf:"inject_stream_usage"` // nil means true
+	RetryOnStatus      []int         `koanf:"retry_on_status"`     // nil means 507
 	HeaderTimeout      time.Duration `koanf:"header_timeout"`
 	StreamWriteTimeout time.Duration `koanf:"stream_write_timeout"`
-}
-
-// UpstreamConfig describes the OpenAI-compatible inference server behind kapi.
-type UpstreamConfig struct {
-	Name                  string        `koanf:"name"`
-	Type                  string        `koanf:"type"`
-	URL                   string        `koanf:"url"`
-	APIKey                string        `koanf:"api_key"`
-	Group                 string        `koanf:"group"`
-	DefaultModelKind      string        `koanf:"default_model_kind"`
-	InjectStreamUsage     bool          `koanf:"inject_stream_usage"`
-	StripModelPrefixes    []string      `koanf:"strip_model_prefixes"`
-	RetryOnStatus         []int         `koanf:"retry_on_status"`
-	HeaderTimeout         time.Duration `koanf:"header_timeout"`
-	StreamWriteTimeout    time.Duration `koanf:"stream_write_timeout"`
-	MaxBodyBytes          int64         `koanf:"max_body_bytes"`
-	MaxConcurrentRequests int           `koanf:"max_concurrent_requests"`
-	QueueTimeout          time.Duration `koanf:"queue_timeout"`
 }
 
 // StorageConfig configures embedded SQLite storage for request events.
 // Policy state remains in state_file so it is unaffected if the history database is missing or damaged.
 type StorageConfig struct {
-	Path      string        `koanf:"path"`
-	Retention time.Duration `koanf:"retention"`
+	Path               string        `koanf:"path"`
+	Retention          time.Duration `koanf:"retention"`
+	ActivityBufferSize int           `koanf:"activity_buffer_size"`
 }
 
 // ParseDuration parses a Go duration string with optional day suffixes (for example "30d" or "1d12h").
@@ -423,7 +382,6 @@ const (
 type PolicyConfig struct {
 	DefaultMemberAccess MemberAccess            `koanf:"default_member_access"`
 	MaxUserAPIKeys      int                     `koanf:"max_user_api_keys"`
-	ActivityBufferSize  int                     `koanf:"activity_buffer_size"`
 	Budgets             map[string]BudgetConfig `koanf:"budgets"`
 }
 
@@ -441,15 +399,15 @@ func (p PolicyConfig) MaxBudgetWindow() time.Duration {
 
 // UserConfig declares one User.
 type UserConfig struct {
-	Name string `koanf:"name"`
-	Role Role   `koanf:"role"`
+	Name     string `koanf:"name"`
+	Role     Role   `koanf:"role"`
+	Identity string `koanf:"identity"` // the value of the trusted header
 }
 
-// ClientConfig declares one authenticated caller belonging to a User.
+// ClientConfig declares one tool of a User with its own API key.
 type ClientConfig struct {
 	User       string   `koanf:"user"`
 	Key        string   `koanf:"key"`
-	Identity   string   `koanf:"identity"`
 	ModelKinds []string `koanf:"model_kinds"`
 }
 
@@ -461,22 +419,15 @@ func Default() Config {
 		AdminListen:          ":9090",
 		StateFile:            "state.yaml",
 		Storage: StorageConfig{
-			Retention: defaultStorageRetention,
+			Retention:          defaultStorageRetention,
+			ActivityBufferSize: defaultActivityBufferSize,
 		},
 		MCP: MCPConfig{
 			Mode: MCPModeDisabled,
 		},
-		Upstream: UpstreamConfig{
-			InjectStreamUsage:  true,
-			RetryOnStatus:      []int{507},
-			HeaderTimeout:      defaultHeaderTimeout,
-			StreamWriteTimeout: defaultStreamWriteTimeout,
-			MaxBodyBytes:       defaultMaxBodyBytes,
-			QueueTimeout:       defaultQueueTimeout,
-		},
+		MaxBodyBytes: defaultMaxBodyBytes,
 		Policy: PolicyConfig{
 			DefaultMemberAccess: MemberAccessDeny,
-			ActivityBufferSize:  defaultActivityBufferSize,
 		},
 	}
 }
@@ -593,6 +544,10 @@ func LoadBytes(raw []byte) (Config, error) {
 }
 
 func unmarshalAndValidate(k *koanf.Koanf) (Config, error) {
+	if err := checkRemovedKeys(k.Raw()); err != nil {
+		return Config{}, err
+	}
+
 	var cfg Config
 
 	err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
@@ -626,13 +581,6 @@ func unmarshalAndValidate(k *koanf.Koanf) (Config, error) {
 	if cfg.MCP.Mode == "" {
 		cfg.MCP.Mode = MCPModeDisabled
 	}
-	cfg.Upstream.Name = strings.TrimSpace(cfg.Upstream.Name)
-	cfg.Upstream.Type = strings.ToLower(strings.TrimSpace(cfg.Upstream.Type))
-	if norm := NormalizeModelKind(cfg.Upstream.DefaultModelKind); norm != "" {
-		cfg.Upstream.DefaultModelKind = norm
-	} else {
-		cfg.Upstream.DefaultModelKind = strings.TrimSpace(cfg.Upstream.DefaultModelKind)
-	}
 	cfg.UI.ModelURLTemplate = strings.TrimSpace(cfg.UI.ModelURLTemplate)
 
 	if err := cfg.Validate(); err != nil {
@@ -640,6 +588,41 @@ func unmarshalAndValidate(k *koanf.Koanf) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// checkRemovedKeys names the replacement of a key which older versions had.
+func checkRemovedKeys(raw map[string]any) error {
+	removed := func(old, replacement string) error {
+		return fmt.Errorf("%s was replaced by %s, see docs/CONFIGURE.md", old, replacement)
+	}
+
+	if _, ok := raw["upstream"]; ok {
+		return removed(
+			"upstream",
+			"an entry in upstreams, with its limits in pools. Model names without a server need default_upstreams",
+		)
+	}
+	if _, ok := raw["groups"]; ok {
+		return removed("groups", "pools")
+	}
+	if policy, ok := raw["policy"].(map[string]any); ok && policy["activity_buffer_size"] != nil {
+		return removed("policy.activity_buffer_size", "storage.activity_buffer_size")
+	}
+
+	for _, k := range []struct{ section, key, replacement string }{
+		{"upstreams", "group", "upstreams.%s.pool"},
+		{"clients", "identity", "users.<id>.identity of the user of client %s"},
+		{"models", "upstream", "the key models.<upstream>/%s"},
+	} {
+		entries, _ := raw[k.section].(map[string]any)
+		for _, id := range slices.Sorted(maps.Keys(entries)) {
+			if entry, ok := entries[id].(map[string]any); ok && entry[k.key] != nil {
+				return removed(k.section+"."+id+"."+k.key, fmt.Sprintf(k.replacement, id))
+			}
+		}
+	}
+
+	return nil
 }
 
 func commaStringToSliceHook() mapstructure.DecodeHookFuncType {
@@ -702,7 +685,7 @@ func (c Config) Validate() error {
 		return err
 	}
 
-	if err := c.validateUpstream(); err != nil {
+	if err := c.validateUpstreams(); err != nil {
 		return err
 	}
 
@@ -726,6 +709,10 @@ func (c Config) Validate() error {
 }
 
 func (c Config) validateStorage() error {
+	if c.Storage.ActivityBufferSize < 0 || c.Storage.ActivityBufferSize > maxActivityBufferSize {
+		return fmt.Errorf("storage.activity_buffer_size must be between 0 and %d", maxActivityBufferSize)
+	}
+
 	if c.Storage.Retention < 0 {
 		return errors.New("storage.retention must not be negative")
 	}
@@ -767,21 +754,10 @@ const (
 )
 
 func (c Config) validateModels() error {
-	knownUpstreams := make(map[string]struct{})
-	for _, nu := range c.ResolvedUpstreams() {
-		knownUpstreams[nu.ID] = struct{}{}
-	}
-
 	for id, mc := range c.Models {
-		if strings.TrimSpace(id) == "" {
-			return errors.New("models map must not contain an empty model id")
-		}
-
-		mc.Upstream = strings.ToLower(strings.TrimSpace(mc.Upstream))
-		if mc.Upstream != "" {
-			if _, ok := knownUpstreams[mc.Upstream]; !ok {
-				return fmt.Errorf("models.%s.upstream %q does not match any configured upstream", id, mc.Upstream)
-			}
+		upstreamID, name := SplitModelID(id)
+		if _, ok := c.Upstreams[upstreamID]; !ok || name == "" {
+			return fmt.Errorf("models.%s: the key must be <upstream>/<model>, with an upstream from upstreams", id)
 		}
 
 		if err := validateOptionalHTTPURL(fmt.Sprintf("models.%s.url", id), mc.URL); err != nil {
@@ -948,71 +924,26 @@ func validateOptionalHTTPURL(field, raw string) error {
 	return nil
 }
 
-// NamedUpstream pairs a stable upstream ID with its resolved configuration.
+// NamedUpstream is an upstream with its ID and default values.
 type NamedUpstream struct {
 	ID     string
 	Config UpstreamConfig
 }
 
-// ResolvedUpstreams returns all configured upstreams in deterministic order: the primary
-// upstream (ID "default") first when upstream.url is set, followed by sorted upstreams map entries.
+// ResolvedUpstreams returns all upstreams sorted by ID, with the default values.
 func (c Config) ResolvedUpstreams() []NamedUpstream {
-	var out []NamedUpstream
-
-	if strings.TrimSpace(c.Upstream.URL) != "" {
-		primary := c.Upstream
-		if primary.Name == "" {
-			primary.Name = "default"
+	out := make([]NamedUpstream, 0, len(c.Upstreams))
+	for _, id := range slices.Sorted(maps.Keys(c.Upstreams)) {
+		uc := c.Upstreams[id]
+		uc.Name = cmp.Or(uc.Name, id)
+		uc.Pool = cmp.Or(uc.Pool, id)
+		uc.HeaderTimeout = cmp.Or(uc.HeaderTimeout, defaultHeaderTimeout)
+		uc.StreamWriteTimeout = cmp.Or(uc.StreamWriteTimeout, defaultStreamWriteTimeout)
+		if uc.InjectStreamUsage == nil {
+			uc.InjectStreamUsage = new(true)
 		}
-		primary.Group = normalizeGroupID(primary.Group)
-
-		out = append(out, NamedUpstream{ID: "default", Config: primary})
-	}
-
-	if len(c.Upstreams) == 0 {
-		return out
-	}
-
-	keys := make([]string, 0, len(c.Upstreams))
-	for k := range c.Upstreams {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-
-	for _, id := range keys {
-		nc := c.Upstreams[id]
-		uc := UpstreamConfig{
-			Name:               nc.Name,
-			Type:               nc.Type,
-			URL:                nc.URL,
-			APIKey:             nc.APIKey,
-			Group:              normalizeGroupID(nc.Group),
-			DefaultModelKind:   nc.DefaultModelKind,
-			InjectStreamUsage:  c.Upstream.InjectStreamUsage,
-			HeaderTimeout:      nc.HeaderTimeout,
-			StreamWriteTimeout: nc.StreamWriteTimeout,
-			RetryOnStatus:      nc.RetryOnStatus,
-			MaxBodyBytes:       c.Upstream.MaxBodyBytes,
-			StripModelPrefixes: c.Upstream.StripModelPrefixes,
-		}
-		if nc.InjectStreamUsage != nil {
-			uc.InjectStreamUsage = *nc.InjectStreamUsage
-		}
-
-		if uc.Name == "" {
-			uc.Name = id
-		}
-
-		if uc.HeaderTimeout <= 0 {
-			uc.HeaderTimeout = c.Upstream.HeaderTimeout
-		}
-
-		if uc.StreamWriteTimeout <= 0 {
-			uc.StreamWriteTimeout = c.Upstream.StreamWriteTimeout
-		}
-
 		if uc.RetryOnStatus == nil {
-			uc.RetryOnStatus = c.Upstream.RetryOnStatus
+			uc.RetryOnStatus = []int{http.StatusInsufficientStorage}
 		}
 
 		out = append(out, NamedUpstream{ID: id, Config: uc})
@@ -1021,199 +952,119 @@ func (c Config) ResolvedUpstreams() []NamedUpstream {
 	return out
 }
 
-func validateNamedUpstream(prefix string, uc *UpstreamConfig, requireURL bool) error {
+func (c Config) validateUpstreams() error {
+	if len(c.Upstreams) == 0 {
+		return errors.New("upstreams must have at least one entry")
+	}
+
+	if c.MaxBodyBytes <= 0 {
+		return errors.New("max_body_bytes must be positive")
+	}
+
+	for id, uc := range c.Upstreams {
+		validated, err := validateUpstream(id, uc)
+		if err != nil {
+			return err
+		}
+
+		c.Upstreams[id] = validated
+	}
+
+	for i, id := range c.DefaultUpstreams {
+		if _, ok := c.Upstreams[id]; !ok {
+			return fmt.Errorf("default_upstreams: %q is not in upstreams", id)
+		}
+		if slices.Contains(c.DefaultUpstreams[:i], id) {
+			return fmt.Errorf("default_upstreams: %q is listed twice", id)
+		}
+	}
+
+	return c.validatePools()
+}
+
+func validateUpstream(id string, uc UpstreamConfig) (UpstreamConfig, error) {
+	if !idPattern.MatchString(id) {
+		return uc, fmt.Errorf("upstreams.%s: id must match %s", id, idPattern.String())
+	}
+
 	uc.Name = strings.TrimSpace(uc.Name)
 	uc.Type = strings.ToLower(strings.TrimSpace(uc.Type))
 	uc.URL = strings.TrimSpace(uc.URL)
+	uc.Pool = strings.ToLower(strings.TrimSpace(uc.Pool))
 
 	if uc.Type != "" && !isValidUpstreamType(uc.Type) {
-		return fmt.Errorf(
-			"%s.type %q must be one of omlx, ollama, vllm, llamacpp, lmstudio, sglang, generic",
-			prefix,
+		return uc, fmt.Errorf(
+			"upstreams.%s.type %q must be one of omlx, ollama, vllm, llamacpp, lmstudio, sglang, generic",
+			id,
 			uc.Type,
 		)
 	}
 
-	if strings.TrimSpace(uc.DefaultModelKind) != "" {
-		norm := NormalizeModelKind(uc.DefaultModelKind)
-		if norm == "" {
-			return fmt.Errorf(
-				"%s.default_model_kind %q must be one of chat, embedding, image, audio, rerank, decision",
-				prefix,
-				uc.DefaultModelKind,
+	if raw := strings.TrimSpace(uc.DefaultModelKind); raw != "" {
+		uc.DefaultModelKind = NormalizeModelKind(raw)
+		if uc.DefaultModelKind == "" {
+			return uc, fmt.Errorf(
+				"upstreams.%s.default_model_kind %q must be one of chat, embedding, image, audio, rerank, decision",
+				id,
+				raw,
 			)
 		}
-
-		uc.DefaultModelKind = norm
-	} else {
-		uc.DefaultModelKind = ""
 	}
 
 	if uc.URL == "" {
-		if requireURL {
-			return fmt.Errorf("%s.url is required", prefix)
-		}
-
-		return nil
+		return uc, fmt.Errorf("upstreams.%s.url is required", id)
 	}
 
-	parsed, err := url.Parse(uc.URL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return fmt.Errorf("%s.url %q must be a valid http or https URL", prefix, RedactURL(uc.URL))
+	if err := validateOptionalHTTPURL("upstreams."+id+".url", uc.URL); err != nil {
+		return uc, err
 	}
 
-	return nil
-}
+	if uc.HeaderTimeout < 0 {
+		return uc, fmt.Errorf("upstreams.%s.header_timeout must not be negative", id)
+	}
 
-func validateRetryStatuses(field string, statuses []int) error {
-	for _, status := range statuses {
+	if uc.StreamWriteTimeout < 0 {
+		return uc, fmt.Errorf("upstreams.%s.stream_write_timeout must not be negative", id)
+	}
+
+	for _, status := range uc.RetryOnStatus {
 		if status < 400 || status > 599 {
-			return fmt.Errorf("%s contains invalid HTTP status %d", field, status)
+			return uc, fmt.Errorf("upstreams.%s.retry_on_status contains invalid HTTP status %d", id, status)
 		}
 	}
 
-	return nil
+	return uc, nil
 }
 
-func (c Config) validateUpstream() error {
-	if strings.TrimSpace(c.Upstream.URL) == "" && len(c.Upstreams) == 0 {
-		return errors.New("upstream.url or upstreams is required")
+func (c Config) validatePools() error {
+	used := make(map[string]bool)
+	for _, nu := range c.ResolvedUpstreams() {
+		id := nu.Config.Pool
+		if _, declared := c.Pools[id]; !declared && id != nu.ID {
+			return fmt.Errorf("upstreams.%s.pool %q is not declared in pools", nu.ID, id)
+		}
+		used[id] = true
 	}
 
-	if err := validateNamedUpstream("upstream", &c.Upstream, false); err != nil {
-		return err
-	}
-
-	if c.Upstream.HeaderTimeout <= 0 {
-		return errors.New("upstream.header_timeout must be positive")
-	}
-
-	if c.Upstream.StreamWriteTimeout <= 0 {
-		return errors.New("upstream.stream_write_timeout must be positive")
-	}
-
-	if err := validateRetryStatuses("upstream.retry_on_status", c.Upstream.RetryOnStatus); err != nil {
-		return err
-	}
-
-	hasPrimary := strings.TrimSpace(c.Upstream.URL) != ""
-	for id, nc := range c.Upstreams {
+	for id, pc := range c.Pools {
 		if !idPattern.MatchString(id) {
-			return fmt.Errorf("upstreams.%s: id must match %s", id, idPattern.String())
+			return fmt.Errorf("pools.%s: id must match %s", id, idPattern.String())
+		}
+		if !used[id] {
+			return fmt.Errorf("pools.%s is not used by any upstream", id)
+		}
+		if pc.MaxConcurrentRequests < 0 {
+			return fmt.Errorf("pools.%s.max_concurrent_requests must not be negative", id)
+		}
+		if pc.QueueTimeout != nil && *pc.QueueTimeout < 0 {
+			return fmt.Errorf("pools.%s.queue_timeout must not be negative", id)
+		}
+		if pc.TurnDuration != nil && *pc.TurnDuration <= 0 {
+			return fmt.Errorf("pools.%s.turn_duration must be positive", id)
 		}
 
-		if hasPrimary && id == "default" {
-			return errors.New("upstreams.default conflicts with primary upstream")
-		}
-
-		tmp := UpstreamConfig{
-			Name:             nc.Name,
-			Type:             nc.Type,
-			URL:              nc.URL,
-			DefaultModelKind: nc.DefaultModelKind,
-		}
-		if err := validateNamedUpstream("upstreams."+id, &tmp, true); err != nil {
-			return err
-		}
-		nc.Name = tmp.Name
-		nc.Type = tmp.Type
-		nc.URL = tmp.URL
-		nc.DefaultModelKind = tmp.DefaultModelKind
-
-		if nc.HeaderTimeout < 0 {
-			return fmt.Errorf("upstreams.%s.header_timeout must not be negative", id)
-		}
-
-		if nc.StreamWriteTimeout < 0 {
-			return fmt.Errorf("upstreams.%s.stream_write_timeout must not be negative", id)
-		}
-
-		if err := validateRetryStatuses("upstreams."+id+".retry_on_status", nc.RetryOnStatus); err != nil {
-			return err
-		}
-
-		c.Upstreams[id] = nc
-	}
-
-	if c.Upstream.MaxBodyBytes <= 0 {
-		return errors.New("upstream.max_body_bytes must be positive")
-	}
-
-	if c.Upstream.MaxConcurrentRequests < 0 {
-		return errors.New("upstream.max_concurrent_requests must not be negative")
-	}
-
-	if c.Upstream.QueueTimeout < 0 {
-		return errors.New("upstream.queue_timeout must not be negative")
-	}
-
-	if err := c.validateGroups(); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func validateGroupEntry(id string, gc GroupConfig) (GroupConfig, error) {
-	if !idPattern.MatchString(id) {
-		return gc, fmt.Errorf("groups.%s: id must match %s", id, idPattern.String())
-	}
-	gc.Name = strings.TrimSpace(gc.Name)
-	if gc.MaxConcurrentRequests != nil && *gc.MaxConcurrentRequests < 0 {
-		return gc, fmt.Errorf("groups.%s.max_concurrent_requests must not be negative", id)
-	}
-	if gc.QueueTimeout != nil && *gc.QueueTimeout < 0 {
-		return gc, fmt.Errorf("groups.%s.queue_timeout must not be negative", id)
-	}
-	if gc.TurnDuration != nil && *gc.TurnDuration <= 0 {
-		return gc, fmt.Errorf("groups.%s.turn_duration must be positive", id)
-	}
-
-	return gc, nil
-}
-
-func (c Config) validateGroups() error {
-	for id, gc := range c.Groups {
-		validated, err := validateGroupEntry(id, gc)
-		if err != nil {
-			return err
-		}
-		c.Groups[id] = validated
-	}
-
-	referenced := make(map[string]bool)
-	checkRef := func(prefix, raw string) error {
-		g := strings.ToLower(strings.TrimSpace(raw))
-		if g == "" {
-			referenced["default"] = true
-			return nil
-		}
-		if !idPattern.MatchString(g) {
-			return fmt.Errorf("%s.group %q must match %s", prefix, raw, idPattern.String())
-		}
-		if g != "default" {
-			if _, ok := c.Groups[g]; !ok {
-				return fmt.Errorf("%s.group %q is not declared in groups", prefix, g)
-			}
-		}
-		referenced[g] = true
-		return nil
-	}
-
-	if strings.TrimSpace(c.Upstream.URL) != "" {
-		if err := checkRef("upstream", c.Upstream.Group); err != nil {
-			return err
-		}
-	}
-	for id, nc := range c.Upstreams {
-		if err := checkRef("upstreams."+id, nc.Group); err != nil {
-			return err
-		}
-	}
-	for id := range c.Groups {
-		if !referenced[id] {
-			return fmt.Errorf("groups.%s is not referenced by any upstream", id)
-		}
+		pc.Name = strings.TrimSpace(pc.Name)
+		c.Pools[id] = pc
 	}
 
 	return nil
@@ -1264,10 +1115,6 @@ func (c Config) validatePolicy() error {
 		)
 	}
 
-	if c.Policy.ActivityBufferSize < 0 || c.Policy.ActivityBufferSize > maxActivityBufferSize {
-		return fmt.Errorf("policy.activity_buffer_size must be between 0 and %d", maxActivityBufferSize)
-	}
-
 	return nil
 }
 
@@ -1285,6 +1132,7 @@ func (c Config) validateUsers() error {
 	}
 
 	seenNames := make(map[string]string, len(c.Users))
+	seenIdentities := make(map[string]string, len(c.Users))
 
 	for id, u := range c.Users {
 		if !idPattern.MatchString(id) {
@@ -1305,19 +1153,55 @@ func (c Config) validateUsers() error {
 		if u.Role != RoleAdmin && u.Role != RoleMember {
 			return fmt.Errorf("user %q has invalid role %q (must be %q or %q)", id, u.Role, RoleAdmin, RoleMember)
 		}
+
+		u.Identity = strings.TrimSpace(u.Identity)
+		c.Users[id] = u
+		if u.Identity == "" {
+			continue
+		}
+
+		if strings.TrimSpace(c.TrustedProxyListen) == "" {
+			return fmt.Errorf("users.%s.identity requires trusted_proxy_listen", id)
+		}
+
+		norm := strings.ToLower(u.Identity)
+		if prev, exists := seenIdentities[norm]; exists {
+			return fmt.Errorf("user %q has the same identity as %q", id, prev)
+		}
+
+		seenIdentities[norm] = id
 	}
 
 	return nil
 }
 
+// TrustedClientID is the ID of the client which counts the requests with the sign-in identity of a user.
+func TrustedClientID(userID string) string {
+	return userID + "_trusted"
+}
+
 func (c Config) validateClients() error {
-	if len(c.Clients) == 0 {
-		return errors.New("at least one client must be configured")
+	canSignIn := c.TrustedAutoProvision != "" && c.TrustedAutoProvision != TrustedAutoProvisionDisabled
+	for id, u := range c.Users {
+		if u.Identity == "" {
+			continue
+		}
+
+		canSignIn = true
+		if _, exists := c.Clients[TrustedClientID(id)]; exists {
+			return fmt.Errorf(
+				"client %q must have another id, this one is for the requests with the identity of user %q",
+				TrustedClientID(id),
+				id,
+			)
+		}
+	}
+
+	if len(c.Clients) == 0 && !canSignIn {
+		return errors.New("at least one client or one user with an identity must be configured")
 	}
 
 	seenKeys := make(map[string]string, len(c.Clients))
-	seenIdentities := make(map[string]string, len(c.Clients))
-	trustedEnabled := strings.TrimSpace(c.TrustedProxyListen) != ""
 
 	for id, cl := range c.Clients {
 		if !idPattern.MatchString(id) {
@@ -1328,33 +1212,16 @@ func (c Config) validateClients() error {
 			return fmt.Errorf("client %q references unknown user %q", id, cl.User)
 		}
 
-		trimmedKey := strings.TrimSpace(cl.Key)
-		trimmedIdent := strings.TrimSpace(cl.Identity)
-
-		if trimmedKey == "" && trimmedIdent == "" {
-			return fmt.Errorf("client %q must configure at least one of key or identity", id)
+		key := strings.TrimSpace(cl.Key)
+		if key == "" {
+			return fmt.Errorf("client %q must have a key", id)
 		}
 
-		if trimmedKey == "" && !trustedEnabled {
-			return fmt.Errorf("client %q has no key and requires trusted_proxy_listen to be configured", id)
+		if prev, exists := seenKeys[key]; exists {
+			return fmt.Errorf("client %q shares a duplicate key with %q", id, prev)
 		}
 
-		if trimmedKey != "" {
-			if prev, exists := seenKeys[trimmedKey]; exists {
-				return fmt.Errorf("client %q shares a duplicate key with %q", id, prev)
-			}
-
-			seenKeys[trimmedKey] = id
-		}
-
-		if trimmedIdent != "" {
-			normIdent := strings.ToLower(trimmedIdent)
-			if prev, exists := seenIdentities[normIdent]; exists {
-				return fmt.Errorf("client %q shares a duplicate identity with %q", id, prev)
-			}
-
-			seenIdentities[normIdent] = id
-		}
+		seenKeys[key] = id
 
 		kinds, err := normalizeClientModelKinds(id, cl.ModelKinds)
 		if err != nil {

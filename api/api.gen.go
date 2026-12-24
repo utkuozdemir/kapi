@@ -249,39 +249,6 @@ func (e UsageRange) Valid() bool {
 	}
 }
 
-// Defines values for UserAccess.
-const (
-	UserAccessAllowed   UserAccess = "allowed"
-	UserAccessExclusive UserAccess = "exclusive"
-	UserAccessHigh      UserAccess = "high"
-	UserAccessLow       UserAccess = "low"
-	UserAccessPaused    UserAccess = "paused"
-	UserAccessTop       UserAccess = "top"
-	UserAccessWaiting   UserAccess = "waiting"
-)
-
-// Valid indicates whether the value is a known member of the UserAccess enum.
-func (e UserAccess) Valid() bool {
-	switch e {
-	case UserAccessAllowed:
-		return true
-	case UserAccessExclusive:
-		return true
-	case UserAccessHigh:
-		return true
-	case UserAccessLow:
-		return true
-	case UserAccessPaused:
-		return true
-	case UserAccessTop:
-		return true
-	case UserAccessWaiting:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for UserRole.
 const (
 	UserRoleAdmin  UserRole = "admin"
@@ -294,6 +261,39 @@ func (e UserRole) Valid() bool {
 	case UserRoleAdmin:
 		return true
 	case UserRoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UserPoolAccessAccess.
+const (
+	UserPoolAccessAccessAllowed   UserPoolAccessAccess = "allowed"
+	UserPoolAccessAccessExclusive UserPoolAccessAccess = "exclusive"
+	UserPoolAccessAccessHigh      UserPoolAccessAccess = "high"
+	UserPoolAccessAccessLow       UserPoolAccessAccess = "low"
+	UserPoolAccessAccessPaused    UserPoolAccessAccess = "paused"
+	UserPoolAccessAccessTop       UserPoolAccessAccess = "top"
+	UserPoolAccessAccessWaiting   UserPoolAccessAccess = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the UserPoolAccessAccess enum.
+func (e UserPoolAccessAccess) Valid() bool {
+	switch e {
+	case UserPoolAccessAccessAllowed:
+		return true
+	case UserPoolAccessAccessExclusive:
+		return true
+	case UserPoolAccessAccessHigh:
+		return true
+	case UserPoolAccessAccessLow:
+		return true
+	case UserPoolAccessAccessPaused:
+		return true
+	case UserPoolAccessAccessTop:
+		return true
+	case UserPoolAccessAccessWaiting:
 		return true
 	default:
 		return false
@@ -388,9 +388,6 @@ type AccessLevelRequest struct {
 	// Duration The longest time until `high`, `top` or `exclusive` ends. Two hours when omitted.
 	Duration *Duration `json:"duration,omitempty"`
 
-	// Group Required when several groups are configured.
-	Group *ID `json:"group,omitempty"`
-
 	// Indefinite Keep `high` or `top` until it is changed, also when the user sends no requests. Cannot be combined with
 	// `duration`.
 	Indefinite *bool `json:"indefinite,omitempty"`
@@ -399,22 +396,23 @@ type AccessLevelRequest struct {
 	// has waited for half of `queue_timeout` is next, whatever their level is. With `exclusive`, requests of other
 	// users do not start.
 	Level AccessLevel `json:"level"`
+	Pool  ID          `json:"pool"`
 }
 
 // ActiveRequest defines model for ActiveRequest.
 type ActiveRequest struct {
 	Client       string     `json:"client"`
 	FirstTokenAt *time.Time `json:"first_token_at,omitempty"`
-	Group        *string    `json:"group,omitempty"`
 	Id           int64      `json:"id"`
 	Model        string     `json:"model"`
+	Pool         string     `json:"pool"`
 	StartedAt    time.Time  `json:"started_at"`
 
 	// StreamedTokens Approximate live SSE output chunk count for this request.
-	StreamedTokens *int64  `json:"streamed_tokens,omitempty"`
-	Upstream       *string `json:"upstream,omitempty"`
-	User           ID      `json:"user"`
-	UserName       string  `json:"user_name"`
+	StreamedTokens *int64 `json:"streamed_tokens,omitempty"`
+	Upstream       string `json:"upstream"`
+	User           ID     `json:"user"`
+	UserName       string `json:"user_name"`
 }
 
 // ActivityEvent defines model for ActivityEvent.
@@ -535,28 +533,9 @@ type ConfigBudget struct {
 
 // ConfigClient defines model for ConfigClient.
 type ConfigClient struct {
-	HasKey     bool         `json:"has_key"`
 	Id         string       `json:"id"`
-	Identity   *string      `json:"identity,omitempty"`
 	ModelKinds *[]ModelKind `json:"model_kinds,omitempty"`
 	User       string       `json:"user"`
-}
-
-// ConfigGroup defines model for ConfigGroup.
-type ConfigGroup struct {
-	Id                    string `json:"id"`
-	MaxConcurrentRequests int    `json:"max_concurrent_requests"`
-
-	// MemoryBytes The configured memory limit. Omitted when the limit of the upstream is used.
-	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
-	Name        string `json:"name"`
-
-	// QueueTimeout A Go duration string such as `30m` or `2h`. It must be greater than zero where nothing else is stated.
-	QueueTimeout *Duration `json:"queue_timeout,omitempty"`
-
-	// TurnDuration A Go duration string such as `30m` or `2h`. It must be greater than zero where nothing else is stated.
-	TurnDuration Duration `json:"turn_duration"`
-	Upstreams    []string `json:"upstreams"`
 }
 
 // ConfigMCP defines model for ConfigMCP.
@@ -569,35 +548,56 @@ type ConfigMCPMode string
 
 // ConfigPolicy defines model for ConfigPolicy.
 type ConfigPolicy struct {
-	ActivityBufferSize  int                      `json:"activity_buffer_size"`
 	Budgets             *map[string]ConfigBudget `json:"budgets,omitempty"`
 	DefaultMemberAccess string                   `json:"default_member_access"`
 	MaxUserApiKeys      *int                     `json:"max_user_api_keys,omitempty"`
 }
 
+// ConfigPool defines model for ConfigPool.
+type ConfigPool struct {
+	Id                    string `json:"id"`
+	MaxConcurrentRequests int    `json:"max_concurrent_requests"`
+
+	// MemoryBytes The configured memory limit. Omitted when it is not set. The limits which the upstreams report apply as well.
+	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+	Name        string `json:"name"`
+
+	// QueueTimeout A Go duration string such as `30m` or `2h`. It must be greater than zero where nothing else is stated.
+	QueueTimeout *Duration `json:"queue_timeout,omitempty"`
+
+	// TurnDuration A Go duration string such as `30m` or `2h`. It must be greater than zero where nothing else is stated.
+	TurnDuration Duration `json:"turn_duration"`
+	Upstreams    []string `json:"upstreams"`
+}
+
 // ConfigStorage defines model for ConfigStorage.
 type ConfigStorage struct {
-	Path      *string `json:"path,omitempty"`
-	Retention string  `json:"retention"`
+	ActivityBufferSize int     `json:"activity_buffer_size"`
+	Path               *string `json:"path,omitempty"`
+	Retention          string  `json:"retention"`
 }
 
 // ConfigSummary defines model for ConfigSummary.
 type ConfigSummary struct {
-	AdminListen          string                             `json:"admin_listen"`
-	Clients              []ConfigClient                     `json:"clients"`
-	Groups               *[]ConfigGroup                     `json:"groups,omitempty"`
+	AdminListen string         `json:"admin_listen"`
+	Clients     []ConfigClient `json:"clients"`
+
+	// DefaultUpstreams The upstreams which a model name without an upstream can lead to, in this order.
+	DefaultUpstreams     *[]string                          `json:"default_upstreams,omitempty"`
+	MaxBodyBytes         int64                              `json:"max_body_bytes"`
 	Mcp                  *ConfigMCP                         `json:"mcp,omitempty"`
 	Policy               ConfigPolicy                       `json:"policy"`
+	Pools                []ConfigPool                       `json:"pools"`
 	ProxyListen          string                             `json:"proxy_listen"`
 	StateFile            string                             `json:"state_file"`
-	Storage              *ConfigStorage                     `json:"storage,omitempty"`
+	Storage              ConfigStorage                      `json:"storage"`
+	StripModelPrefixes   *[]string                          `json:"strip_model_prefixes,omitempty"`
 	TrustedAutoProvision *ConfigSummaryTrustedAutoProvision `json:"trusted_auto_provision,omitempty"`
 	TrustedHeader        *string                            `json:"trusted_header,omitempty"`
 	TrustedNameHeader    *string                            `json:"trusted_name_header,omitempty"`
 	TrustedProxyListen   *string                            `json:"trusted_proxy_listen,omitempty"`
 	Ui                   ConfigUI                           `json:"ui"`
-	Upstream             ConfigUpstream                     `json:"upstream"`
-	Upstreams            *[]ConfigUpstream                  `json:"upstreams,omitempty"`
+	Upstreams            []ConfigUpstream                   `json:"upstreams"`
 	Users                []ConfigUser                       `json:"users"`
 }
 
@@ -613,27 +613,27 @@ type ConfigUI struct {
 
 // ConfigUpstream defines model for ConfigUpstream.
 type ConfigUpstream struct {
-	DefaultModelKind      *string   `json:"default_model_kind,omitempty"`
-	Group                 *string   `json:"group,omitempty"`
-	HasApiKey             bool      `json:"has_api_key"`
-	HeaderTimeout         string    `json:"header_timeout"`
-	Id                    *string   `json:"id,omitempty"`
-	InjectStreamUsage     bool      `json:"inject_stream_usage"`
-	MaxBodyBytes          int64     `json:"max_body_bytes"`
-	MaxConcurrentRequests int       `json:"max_concurrent_requests"`
-	Name                  *string   `json:"name,omitempty"`
-	RetryOnStatus         *[]int    `json:"retry_on_status,omitempty"`
-	StreamWriteTimeout    string    `json:"stream_write_timeout"`
-	StripModelPrefixes    *[]string `json:"strip_model_prefixes,omitempty"`
-	Type                  *string   `json:"type,omitempty"`
-	Url                   string    `json:"url"`
+	DefaultModelKind   *string `json:"default_model_kind,omitempty"`
+	HasApiKey          bool    `json:"has_api_key"`
+	HeaderTimeout      string  `json:"header_timeout"`
+	Id                 string  `json:"id"`
+	InjectStreamUsage  bool    `json:"inject_stream_usage"`
+	Name               string  `json:"name"`
+	Pool               string  `json:"pool"`
+	RetryOnStatus      []int   `json:"retry_on_status"`
+	StreamWriteTimeout string  `json:"stream_write_timeout"`
+	Type               string  `json:"type"`
+	Url                string  `json:"url"`
 }
 
 // ConfigUser defines model for ConfigUser.
 type ConfigUser struct {
-	Id   string         `json:"id"`
-	Name string         `json:"name"`
-	Role ConfigUserRole `json:"role"`
+	Id string `json:"id"`
+
+	// Identity The value of the trusted header which belongs to this user.
+	Identity *string        `json:"identity,omitempty"`
+	Name     string         `json:"name"`
+	Role     ConfigUserRole `json:"role"`
 }
 
 // ConfigUserRole defines model for ConfigUser.Role.
@@ -675,36 +675,6 @@ type ErrorUsage struct {
 	Status int     `json:"status"`
 }
 
-// GroupCapacityRequest defines model for GroupCapacityRequest.
-type GroupCapacityRequest struct {
-	// MaxConcurrentRequests Maximum parallel counted inference requests for the group. Use 0 for unlimited.
-	MaxConcurrentRequests int `json:"max_concurrent_requests"`
-
-	// QueueTimeout Maximum wait time in the queue. `0s` turns the queue off. Omit to keep the current value.
-	QueueTimeout *Duration `json:"queue_timeout,omitempty"`
-}
-
-// GroupStatus defines model for GroupStatus.
-type GroupStatus struct {
-	// AccessLevels Users whose access is not normal, the highest level first. Omitted when there are none.
-	AccessLevels *[]UserAccessLevel `json:"access_levels,omitempty"`
-
-	// CapacityOverridden True when runtime capacity or queue overrides from state.yaml are active for this group.
-	CapacityOverridden *bool       `json:"capacity_overridden,omitempty"`
-	Concurrency        Concurrency `json:"concurrency"`
-	Id                 ID          `json:"id"`
-	Name               string      `json:"name"`
-
-	// QueueTimeout Effective maximum wait time in this group's queue. Omitted when the queue is off.
-	QueueTimeout *Duration `json:"queue_timeout,omitempty"`
-
-	// QueuedRequests Number of requests which wait in the queue of this group.
-	QueuedRequests *int `json:"queued_requests,omitempty"`
-
-	// TurnDuration How long a user keeps their models in memory while a request of another user waits for memory.
-	TurnDuration Duration `json:"turn_duration"`
-}
-
 // ID defines model for ID.
 type ID = string
 
@@ -729,22 +699,26 @@ type MaintenanceRequest struct {
 
 // Model defines model for Model.
 type Model struct {
-	Capabilities    *ModelCapabilities `json:"capabilities,omitempty"`
-	ContextWindow   *int               `json:"context_window,omitempty"`
-	Id              string             `json:"id"`
-	Kind            *ModelKind         `json:"kind,omitempty"`
-	LastUsed        *time.Time         `json:"last_used,omitempty"`
-	MaxOutputTokens *int               `json:"max_output_tokens,omitempty"`
+	Capabilities  *ModelCapabilities `json:"capabilities,omitempty"`
+	ContextWindow *int               `json:"context_window,omitempty"`
+
+	// Id The full name, `<upstream>/<model>`.
+	Id              string     `json:"id"`
+	Kind            *ModelKind `json:"kind,omitempty"`
+	LastUsed        *time.Time `json:"last_used,omitempty"`
+	MaxOutputTokens *int       `json:"max_output_tokens,omitempty"`
 
 	// MemberAccessChangedAt Timestamp when default member access for this model was last changed.
 	MemberAccessChangedAt *time.Time    `json:"member_access_changed_at,omitempty"`
 	MemberEnabled         bool          `json:"member_enabled"`
 	Runtime               *ModelRuntime `json:"runtime,omitempty"`
 	Scores                *ModelScores  `json:"scores,omitempty"`
-	Tags                  *[]string     `json:"tags,omitempty"`
-	Upstream              *string       `json:"upstream,omitempty"`
-	Upstreams             *[]string     `json:"upstreams,omitempty"`
-	Url                   *string       `json:"url,omitempty"`
+
+	// ShortName The name without the upstream. Present only when this name leads to this model.
+	ShortName *string   `json:"short_name,omitempty"`
+	Tags      *[]string `json:"tags,omitempty"`
+	Upstream  string    `json:"upstream"`
+	Url       *string   `json:"url,omitempty"`
 }
 
 // ModelAccess defines model for ModelAccess.
@@ -759,7 +733,7 @@ type ModelAccessRequest struct {
 	ClearOverrides *bool `json:"clear_overrides,omitempty"`
 	MemberEnabled  bool  `json:"member_enabled"`
 
-	// Model A model ID as the upstream lists it, such as `org/model`.
+	// Model The full name of a model, `<upstream>/<model>`. The model part can contain slashes, such as `mac/org/model`.
 	Model *ModelID `json:"model,omitempty"`
 }
 
@@ -770,7 +744,7 @@ type ModelCapabilities struct {
 	Vision    *bool `json:"vision,omitempty"`
 }
 
-// ModelID A model ID as the upstream lists it, such as `org/model`.
+// ModelID The full name of a model, `<upstream>/<model>`. The model part can contain slashes, such as `mac/org/model`.
 type ModelID = string
 
 // ModelKind defines model for ModelKind.
@@ -837,30 +811,55 @@ type PauseRequest struct {
 	Reason   *Reason   `json:"reason,omitempty"`
 }
 
+// PoolCapacityRequest defines model for PoolCapacityRequest.
+type PoolCapacityRequest struct {
+	// MaxConcurrentRequests Maximum parallel counted inference requests for the pool. Use 0 for unlimited.
+	MaxConcurrentRequests int `json:"max_concurrent_requests"`
+
+	// QueueTimeout Maximum wait time in the queue. `0s` turns the queue off. Omit to keep the current value.
+	QueueTimeout *Duration `json:"queue_timeout,omitempty"`
+}
+
+// PoolStatus defines model for PoolStatus.
+type PoolStatus struct {
+	// AccessLevels Users whose access is not normal, the highest level first. Omitted when there are none.
+	AccessLevels *[]UserAccessLevel `json:"access_levels,omitempty"`
+
+	// CapacityOverridden True when runtime capacity or queue overrides from state.yaml are active for this pool.
+	CapacityOverridden *bool       `json:"capacity_overridden,omitempty"`
+	Concurrency        Concurrency `json:"concurrency"`
+	Id                 ID          `json:"id"`
+	Name               string      `json:"name"`
+
+	// QueueTimeout Effective maximum wait time in this pool's queue. Omitted when the queue is off.
+	QueueTimeout *Duration `json:"queue_timeout,omitempty"`
+
+	// QueuedRequests Number of requests which wait in the queue of this pool.
+	QueuedRequests *int `json:"queued_requests,omitempty"`
+
+	// TurnDuration How long a user keeps their models in memory while a request of another user waits for memory.
+	TurnDuration Duration `json:"turn_duration"`
+}
+
 // QueuedRequest defines model for QueuedRequest.
 type QueuedRequest struct {
 	Client   string    `json:"client"`
-	Group    ID        `json:"group"`
 	Id       int64     `json:"id"`
 	Model    string    `json:"model"`
+	Pool     ID        `json:"pool"`
 	QueuedAt time.Time `json:"queued_at"`
 
 	// Reason `memory` means that the model does not fit into memory beside the models in use, `slot` that all slots for
-	// parallel requests of the user or of the group are taken, `exclusive` that another user has exclusive access.
+	// parallel requests of the user or of the pool are taken, `exclusive` that another user has exclusive access.
 	Reason    WaitReason `json:"reason"`
 	TimeoutAt time.Time  `json:"timeout_at"`
-	Upstream  *string    `json:"upstream,omitempty"`
+	Upstream  string     `json:"upstream"`
 	User      ID         `json:"user"`
 	UserName  string     `json:"user_name"`
 }
 
 // Reason defines model for Reason.
 type Reason = string
-
-// RefreshModelsResponse defines model for RefreshModelsResponse.
-type RefreshModelsResponse struct {
-	Models []string `json:"models"`
-}
 
 // RenameUserRequest defines model for RenameUserRequest.
 type RenameUserRequest struct {
@@ -985,25 +984,21 @@ type SharedUserEntry struct {
 
 // Status defines model for Status.
 type Status struct {
-	Concurrency Concurrency `json:"concurrency"`
+	Maintenance Maintenance `json:"maintenance"`
+	Models      []Model     `json:"models"`
+	Now         time.Time   `json:"now"`
 
-	// Groups Capacity, queue, and access level of each group for all configured groups.
-	Groups      *[]GroupStatus `json:"groups,omitempty"`
-	Maintenance Maintenance    `json:"maintenance"`
-	Models      []Model        `json:"models"`
-	Now         time.Time      `json:"now"`
+	// Pools Capacity, queue, and access levels of each pool.
+	Pools []PoolStatus `json:"pools"`
 
-	// Queue Requests which wait in the queues of all groups.
+	// Queue Requests which wait in the queues of all pools.
 	Queue    *[]QueuedRequest `json:"queue,omitempty"`
 	Requests []ActiveRequest  `json:"requests"`
 
-	// StaleModels Models in the stored state that the upstream no longer returns.
-	StaleModels []string  `json:"stale_models"`
-	Ui          *StatusUI `json:"ui,omitempty"`
-	Upstream    Upstream  `json:"upstream"`
-
-	// Upstreams Per-upstream health entries when one or more upstreams are configured.
-	Upstreams *[]Upstream `json:"upstreams,omitempty"`
+	// StaleModels Models in the stored state which their upstream no longer offers.
+	StaleModels []string   `json:"stale_models"`
+	Ui          *StatusUI  `json:"ui,omitempty"`
+	Upstreams   []Upstream `json:"upstreams"`
 
 	// UserModelAccess Explicit per-user per-model allow/deny overrides.
 	UserModelAccess []UserModelAccessRule `json:"user_model_access"`
@@ -1022,16 +1017,16 @@ type Upstream struct {
 	// CheckedAt Absent until the first check.
 	CheckedAt  *time.Time `json:"checked_at,omitempty"`
 	Error      *string    `json:"error,omitempty"`
-	Group      *string    `json:"group,omitempty"`
 	Healthy    bool       `json:"healthy"`
-	Id         *string    `json:"id,omitempty"`
+	Id         string     `json:"id"`
 	ModelCount *int       `json:"model_count,omitempty"`
-	Name       *string    `json:"name,omitempty"`
+	Name       string     `json:"name"`
+	Pool       string     `json:"pool"`
 
 	// Runtime Optional read-only runtime telemetry reported by a backend-specific adapter.
 	Runtime *UpstreamRuntime `json:"runtime,omitempty"`
-	Type    *string          `json:"type,omitempty"`
-	Url     *string          `json:"url,omitempty"`
+	Type    string           `json:"type"`
+	Url     string           `json:"url"`
 }
 
 // UpstreamRuntime Optional read-only runtime telemetry reported by a backend-specific adapter.
@@ -1149,22 +1144,16 @@ type UsageTimeseries struct {
 
 // User defines model for User.
 type User struct {
-	// Access The user's access level and pause state. `allowed` is normal access. `waiting` means that another user has exclusive access.
-	// Maintenance is reported separately in `maintenance` and rejects every request while enabled.
-	Access       UserAccess `json:"access"`
-	ActiveModels *[]string  `json:"active_models,omitempty"`
+	ActiveModels *[]string     `json:"active_models,omitempty"`
+	Budgets      *[]UserBudget `json:"budgets,omitempty"`
+	Clients      []Client      `json:"clients"`
+	Id           ID            `json:"id"`
+	LastActive   *time.Time    `json:"last_active,omitempty"`
+	Name         string        `json:"name"`
+	Pause        *Pause        `json:"pause,omitempty"`
 
-	// AvailableAt Latest time when the user can run inference again. Exclusive access of another user can end earlier. Absent when available now or indefinite.
-	AvailableAt *time.Time    `json:"available_at,omitempty"`
-	Budgets     *[]UserBudget `json:"budgets,omitempty"`
-	Clients     []Client      `json:"clients"`
-	Id          ID            `json:"id"`
-
-	// Indefinite True when the user is unavailable indefinitely (pause or maintenance).
-	Indefinite *bool      `json:"indefinite,omitempty"`
-	LastActive *time.Time `json:"last_active,omitempty"`
-	Name       string     `json:"name"`
-	Pause      *Pause     `json:"pause,omitempty"`
+	// Pools The access of the user to each pool.
+	Pools []UserPoolAccess `json:"pools"`
 
 	// Provisioned True when this user was auto-provisioned from trusted_header and persisted in state.yaml.
 	Provisioned     *bool    `json:"provisioned,omitempty"`
@@ -1172,10 +1161,6 @@ type User struct {
 	SessionRequests int64    `json:"session_requests"`
 	SessionTokens   int64    `json:"session_tokens"`
 }
-
-// UserAccess The user's access level and pause state. `allowed` is normal access. `waiting` means that another user has exclusive access.
-// Maintenance is reported separately in `maintenance` and rejects every request while enabled.
-type UserAccess string
 
 // UserRole defines model for User.Role.
 type UserRole string
@@ -1228,10 +1213,28 @@ type UserModelAccessRequest struct {
 type UserModelAccessRule struct {
 	Access ModelAccess `json:"access"`
 
-	// Model A model ID as the upstream lists it, such as `org/model`.
+	// Model The full name of a model, `<upstream>/<model>`. The model part can contain slashes, such as `mac/org/model`.
 	Model ModelID `json:"model"`
 	User  ID      `json:"user"`
 }
+
+// UserPoolAccess defines model for UserPoolAccess.
+type UserPoolAccess struct {
+	// Access The user's access level and pause state. `allowed` is normal access. `waiting` means that another user has exclusive access.
+	// Maintenance is reported separately in `maintenance` and rejects every request while enabled.
+	Access UserPoolAccessAccess `json:"access"`
+
+	// AvailableAt Latest time when the user can run inference again. Exclusive access of another user can end earlier. Absent when available now or indefinite.
+	AvailableAt *time.Time `json:"available_at,omitempty"`
+
+	// Indefinite True when the user is unavailable indefinitely (pause or maintenance).
+	Indefinite *bool `json:"indefinite,omitempty"`
+	Pool       ID    `json:"pool"`
+}
+
+// UserPoolAccessAccess The user's access level and pause state. `allowed` is normal access. `waiting` means that another user has exclusive access.
+// Maintenance is reported separately in `maintenance` and rejects every request while enabled.
+type UserPoolAccessAccess string
 
 // UserUsage defines model for UserUsage.
 type UserUsage struct {
@@ -1251,14 +1254,11 @@ type UserUsage struct {
 }
 
 // WaitReason `memory` means that the model does not fit into memory beside the models in use, `slot` that all slots for
-// parallel requests of the user or of the group are taken, `exclusive` that another user has exclusive access.
+// parallel requests of the user or of the pool are taken, `exclusive` that another user has exclusive access.
 type WaitReason string
 
 // UserID defines model for UserID.
 type UserID = ID
-
-// BadGateway defines model for BadGateway.
-type BadGateway = Error
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
@@ -1308,8 +1308,8 @@ type PruneModelParams struct {
 
 // AbortRequestsParams defines parameters for AbortRequests.
 type AbortRequestsParams struct {
-	// Group Optional contention group ID. When omitted, cancels targeted requests across all groups.
-	Group *ID `form:"group,omitempty" json:"group,omitempty"`
+	// Pool Optional pool ID. When omitted, cancels targeted requests across all pools.
+	Pool *ID `form:"pool,omitempty" json:"pool,omitempty"`
 }
 
 // GetSharedUsageParams defines parameters for GetSharedUsage.
@@ -1332,9 +1332,6 @@ type GetUsageParams struct {
 	TzOffsetMinutes *int          `form:"tz_offset_minutes,omitempty" json:"tz_offset_minutes,omitempty"`
 }
 
-// SetGroupCapacityJSONRequestBody defines body for SetGroupCapacity for application/json ContentType.
-type SetGroupCapacityJSONRequestBody = GroupCapacityRequest
-
 // EnableMaintenanceJSONRequestBody defines body for EnableMaintenance for application/json ContentType.
 type EnableMaintenanceJSONRequestBody = MaintenanceRequest
 
@@ -1343,6 +1340,9 @@ type SetModelAccessJSONRequestBody = ModelAccessRequest
 
 // SetUserModelAccessJSONRequestBody defines body for SetUserModelAccess for application/json ContentType.
 type SetUserModelAccessJSONRequestBody = UserModelAccessRequest
+
+// SetPoolCapacityJSONRequestBody defines body for SetPoolCapacity for application/json ContentType.
+type SetPoolCapacityJSONRequestBody = PoolCapacityRequest
 
 // RenameUserJSONRequestBody defines body for RenameUser for application/json ContentType.
 type RenameUserJSONRequestBody = RenameUserRequest
@@ -1450,35 +1450,6 @@ type ClientInterface interface {
 	// Corresponds with GET /config (the `GetConfig` operationId).
 	GetConfig(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResetGroupCapacity Reset a contention group back to its configured capacity and queue limits.
-	//
-	// Removes any persisted runtime capacity override for the named group. Idempotent for known groups.
-	//
-	// Corresponds with DELETE /groups/{group}/capacity (the `ResetGroupCapacity` operationId).
-	ResetGroupCapacity(ctx context.Context, group ID, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// SetGroupCapacityWithBody Set runtime concurrency and queue limits for a contention group.
-	//
-	// Overrides the configured concurrency limit and queue settings for the named group and
-	// persists the override in state.yaml. When the submitted values match the configured defaults,
-	// any existing override is removed.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PUT /groups/{group}/capacity (the `SetGroupCapacity` operationId).
-	SetGroupCapacityWithBody(ctx context.Context, group ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// SetGroupCapacity Set runtime concurrency and queue limits for a contention group.
-	//
-	// Overrides the configured concurrency limit and queue settings for the named group and
-	// persists the override in state.yaml. When the submitted values match the configured defaults,
-	// any existing override is removed.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PUT /groups/{group}/capacity (the `SetGroupCapacity` operationId).
-	SetGroupCapacity(ctx context.Context, group ID, body SetGroupCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// DisableMaintenance End maintenance drain mode.
 	//
 	// Corresponds with DELETE /maintenance (the `DisableMaintenance` operationId).
@@ -1541,15 +1512,39 @@ type ClientInterface interface {
 	// Corresponds with PATCH /models/access (the `SetUserModelAccess` operationId).
 	SetUserModelAccess(ctx context.Context, body SetUserModelAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RefreshModels Query the upstream for its current model list.
-	//
-	// Corresponds with POST /models/refresh (the `RefreshModels` operationId).
-	RefreshModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetOpenAPISpec This OpenAPI document.
 	//
 	// Corresponds with GET /openapi.yaml (the `GetOpenAPISpec` operationId).
 	GetOpenAPISpec(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetPoolCapacity Reset a pool back to its configured capacity and queue limits.
+	//
+	// Removes any persisted runtime capacity override for the named pool. Idempotent for known pools.
+	//
+	// Corresponds with DELETE /pools/{pool}/capacity (the `ResetPoolCapacity` operationId).
+	ResetPoolCapacity(ctx context.Context, pool ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetPoolCapacityWithBody Set runtime concurrency and queue limits for a pool.
+	//
+	// Overrides the configured concurrency limit and queue settings for the named pool and
+	// persists the override in state.yaml. When the submitted values match the configured defaults,
+	// any existing override is removed.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
+	SetPoolCapacityWithBody(ctx context.Context, pool ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetPoolCapacity Set runtime concurrency and queue limits for a pool.
+	//
+	// Overrides the configured concurrency limit and queue settings for the named pool and
+	// persists the override in state.yaml. When the submitted values match the configured defaults,
+	// any existing override is removed.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
+	SetPoolCapacity(ctx context.Context, pool ID, body SetPoolCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// AbortRequests Cancel running requests.
 	//
@@ -1609,7 +1604,7 @@ type ClientInterface interface {
 	// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
 	RenameUser(ctx context.Context, user UserID, body RenameUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetAccessLevelWithBody Set the access level of a user in a group.
+	// SetAccessLevelWithBody Set the access level of a user in a pool.
 	//
 	// Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
 	// to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
@@ -1621,7 +1616,7 @@ type ClientInterface interface {
 	// Corresponds with PUT /users/{user}/access-level (the `SetAccessLevel` operationId).
 	SetAccessLevelWithBody(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetAccessLevel Set the access level of a user in a group.
+	// SetAccessLevel Set the access level of a user in a pool.
 	//
 	// Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
 	// to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
@@ -1689,7 +1684,7 @@ type ClientInterface interface {
 	// GetUserPortalPreview Return the server-computed member portal status projection for one user.
 	//
 	// Used by the admin UI "View as user" preview so it shares the exact same server-side
-	// access, group, access level, and budget evaluation as /api/v1/me/status.
+	// access, pool, access level, and budget evaluation as /api/v1/me/status.
 	//
 	// Corresponds with GET /users/{user}/portal-preview (the `GetUserPortalPreview` operationId).
 	GetUserPortalPreview(ctx context.Context, user UserID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1745,65 +1740,6 @@ func (c *ControlClient) RevokeClientKey(ctx context.Context, id ID, reqEditors .
 // Corresponds with GET /config (the `GetConfig` operationId).
 func (c *ControlClient) GetConfig(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetConfigRequest(c.Server)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ResetGroupCapacity Reset a contention group back to its configured capacity and queue limits.
-//
-// Removes any persisted runtime capacity override for the named group. Idempotent for known groups.
-//
-// Corresponds with DELETE /groups/{group}/capacity (the `ResetGroupCapacity` operationId).
-func (c *ControlClient) ResetGroupCapacity(ctx context.Context, group ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewResetGroupCapacityRequest(c.Server, group)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// SetGroupCapacityWithBody Set runtime concurrency and queue limits for a contention group.
-//
-// Overrides the configured concurrency limit and queue settings for the named group and
-// persists the override in state.yaml. When the submitted values match the configured defaults,
-// any existing override is removed.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with PUT /groups/{group}/capacity (the `SetGroupCapacity` operationId).
-func (c *ControlClient) SetGroupCapacityWithBody(ctx context.Context, group ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSetGroupCapacityRequestWithBody(c.Server, group, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// SetGroupCapacity Set runtime concurrency and queue limits for a contention group.
-//
-// Overrides the configured concurrency limit and queue settings for the named group and
-// persists the override in state.yaml. When the submitted values match the configured defaults,
-// any existing override is removed.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with PUT /groups/{group}/capacity (the `SetGroupCapacity` operationId).
-func (c *ControlClient) SetGroupCapacity(ctx context.Context, group ID, body SetGroupCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSetGroupCapacityRequest(c.Server, group, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1956,11 +1892,11 @@ func (c *ControlClient) SetUserModelAccess(ctx context.Context, body SetUserMode
 	return c.Client.Do(req)
 }
 
-// RefreshModels Query the upstream for its current model list.
+// GetOpenAPISpec This OpenAPI document.
 //
-// Corresponds with POST /models/refresh (the `RefreshModels` operationId).
-func (c *ControlClient) RefreshModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRefreshModelsRequest(c.Server)
+// Corresponds with GET /openapi.yaml (the `GetOpenAPISpec` operationId).
+func (c *ControlClient) GetOpenAPISpec(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOpenAPISpecRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -1971,11 +1907,55 @@ func (c *ControlClient) RefreshModels(ctx context.Context, reqEditors ...Request
 	return c.Client.Do(req)
 }
 
-// GetOpenAPISpec This OpenAPI document.
+// ResetPoolCapacity Reset a pool back to its configured capacity and queue limits.
 //
-// Corresponds with GET /openapi.yaml (the `GetOpenAPISpec` operationId).
-func (c *ControlClient) GetOpenAPISpec(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetOpenAPISpecRequest(c.Server)
+// Removes any persisted runtime capacity override for the named pool. Idempotent for known pools.
+//
+// Corresponds with DELETE /pools/{pool}/capacity (the `ResetPoolCapacity` operationId).
+func (c *ControlClient) ResetPoolCapacity(ctx context.Context, pool ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetPoolCapacityRequest(c.Server, pool)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetPoolCapacityWithBody Set runtime concurrency and queue limits for a pool.
+//
+// Overrides the configured concurrency limit and queue settings for the named pool and
+// persists the override in state.yaml. When the submitted values match the configured defaults,
+// any existing override is removed.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
+func (c *ControlClient) SetPoolCapacityWithBody(ctx context.Context, pool ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetPoolCapacityRequestWithBody(c.Server, pool, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetPoolCapacity Set runtime concurrency and queue limits for a pool.
+//
+// Overrides the configured concurrency limit and queue settings for the named pool and
+// persists the override in state.yaml. When the submitted values match the configured defaults,
+// any existing override is removed.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
+func (c *ControlClient) SetPoolCapacity(ctx context.Context, pool ID, body SetPoolCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetPoolCapacityRequest(c.Server, pool, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2124,7 +2104,7 @@ func (c *ControlClient) RenameUser(ctx context.Context, user UserID, body Rename
 	return c.Client.Do(req)
 }
 
-// SetAccessLevelWithBody Set the access level of a user in a group.
+// SetAccessLevelWithBody Set the access level of a user in a pool.
 //
 // Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
 // to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
@@ -2146,7 +2126,7 @@ func (c *ControlClient) SetAccessLevelWithBody(ctx context.Context, user UserID,
 	return c.Client.Do(req)
 }
 
-// SetAccessLevel Set the access level of a user in a group.
+// SetAccessLevel Set the access level of a user in a pool.
 //
 // Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
 // to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
@@ -2284,7 +2264,7 @@ func (c *ControlClient) PauseUser(ctx context.Context, user UserID, body PauseUs
 // GetUserPortalPreview Return the server-computed member portal status projection for one user.
 //
 // Used by the admin UI "View as user" preview so it shares the exact same server-side
-// access, group, access level, and budget evaluation as /api/v1/me/status.
+// access, pool, access level, and budget evaluation as /api/v1/me/status.
 //
 // Corresponds with GET /users/{user}/portal-preview (the `GetUserPortalPreview` operationId).
 func (c *ControlClient) GetUserPortalPreview(ctx context.Context, user UserID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2631,87 +2611,6 @@ func NewGetConfigRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
-// NewResetGroupCapacityRequest constructs an http.Request for the ResetGroupCapacity method
-func NewResetGroupCapacityRequest(server string, group ID) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "group", group, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/groups/" + pathParam0 + "/capacity"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewSetGroupCapacityRequest calls the generic SetGroupCapacity builder with application/json body
-func NewSetGroupCapacityRequest(server string, group ID, body SetGroupCapacityJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewSetGroupCapacityRequestWithBody(server, group, "application/json", bodyReader)
-}
-
-// NewSetGroupCapacityRequestWithBody constructs an http.Request for the SetGroupCapacity method, with any body, and a specified content type
-func NewSetGroupCapacityRequestWithBody(server string, group ID, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "group", group, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/groups/" + pathParam0 + "/capacity"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
 // NewDisableMaintenanceRequest constructs an http.Request for the DisableMaintenance method
 func NewDisableMaintenanceRequest(server string) (*http.Request, error) {
 	var err error
@@ -2909,33 +2808,6 @@ func NewSetUserModelAccessRequestWithBody(server string, contentType string, bod
 	return req, nil
 }
 
-// NewRefreshModelsRequest constructs an http.Request for the RefreshModels method
-func NewRefreshModelsRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/models/refresh"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewGetOpenAPISpecRequest constructs an http.Request for the GetOpenAPISpec method
 func NewGetOpenAPISpecRequest(server string) (*http.Request, error) {
 	var err error
@@ -2959,6 +2831,87 @@ func NewGetOpenAPISpecRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewResetPoolCapacityRequest constructs an http.Request for the ResetPoolCapacity method
+func NewResetPoolCapacityRequest(server string, pool ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "pool", pool, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/pools/" + pathParam0 + "/capacity"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetPoolCapacityRequest calls the generic SetPoolCapacity builder with application/json body
+func NewSetPoolCapacityRequest(server string, pool ID, body SetPoolCapacityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetPoolCapacityRequestWithBody(server, pool, "application/json", bodyReader)
+}
+
+// NewSetPoolCapacityRequestWithBody constructs an http.Request for the SetPoolCapacity method, with any body, and a specified content type
+func NewSetPoolCapacityRequestWithBody(server string, pool ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "pool", pool, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/pools/" + pathParam0 + "/capacity"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -2991,9 +2944,9 @@ func NewAbortRequestsRequest(server string, params *AbortRequestsParams) (*http.
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
-		if params.Group != nil {
+		if params.Pool != nil {
 
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "group", *params.Group, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "pool", *params.Pool, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -3709,37 +3662,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /config (the `GetConfig` operationId).
 	GetConfigWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetConfigHTTPResponse, error)
 
-	// ResetGroupCapacityWithResponse Reset a contention group back to its configured capacity and queue limits.
-	//
-	// Removes any persisted runtime capacity override for the named group. Idempotent for known groups.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /groups/{group}/capacity (the `ResetGroupCapacity` operationId).
-	ResetGroupCapacityWithResponse(ctx context.Context, group ID, reqEditors ...RequestEditorFn) (*ResetGroupCapacityHTTPResponse, error)
-
-	// SetGroupCapacityWithBodyWithResponse Set runtime concurrency and queue limits for a contention group.
-	//
-	// Overrides the configured concurrency limit and queue settings for the named group and
-	// persists the override in state.yaml. When the submitted values match the configured defaults,
-	// any existing override is removed.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PUT /groups/{group}/capacity (the `SetGroupCapacity` operationId).
-	SetGroupCapacityWithBodyWithResponse(ctx context.Context, group ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGroupCapacityHTTPResponse, error)
-
-	// SetGroupCapacityWithResponse Set runtime concurrency and queue limits for a contention group.
-	//
-	// Overrides the configured concurrency limit and queue settings for the named group and
-	// persists the override in state.yaml. When the submitted values match the configured defaults,
-	// any existing override is removed.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PUT /groups/{group}/capacity (the `SetGroupCapacity` operationId).
-	SetGroupCapacityWithResponse(ctx context.Context, group ID, body SetGroupCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGroupCapacityHTTPResponse, error)
-
 	// DisableMaintenanceWithResponse End maintenance drain mode.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -3806,19 +3728,43 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /models/access (the `SetUserModelAccess` operationId).
 	SetUserModelAccessWithResponse(ctx context.Context, body SetUserModelAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetUserModelAccessHTTPResponse, error)
 
-	// RefreshModelsWithResponse Query the upstream for its current model list.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /models/refresh (the `RefreshModels` operationId).
-	RefreshModelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*RefreshModelsHTTPResponse, error)
-
 	// GetOpenAPISpecWithResponse This OpenAPI document.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /openapi.yaml (the `GetOpenAPISpec` operationId).
 	GetOpenAPISpecWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOpenAPISpecHTTPResponse, error)
+
+	// ResetPoolCapacityWithResponse Reset a pool back to its configured capacity and queue limits.
+	//
+	// Removes any persisted runtime capacity override for the named pool. Idempotent for known pools.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /pools/{pool}/capacity (the `ResetPoolCapacity` operationId).
+	ResetPoolCapacityWithResponse(ctx context.Context, pool ID, reqEditors ...RequestEditorFn) (*ResetPoolCapacityHTTPResponse, error)
+
+	// SetPoolCapacityWithBodyWithResponse Set runtime concurrency and queue limits for a pool.
+	//
+	// Overrides the configured concurrency limit and queue settings for the named pool and
+	// persists the override in state.yaml. When the submitted values match the configured defaults,
+	// any existing override is removed.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
+	SetPoolCapacityWithBodyWithResponse(ctx context.Context, pool ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetPoolCapacityHTTPResponse, error)
+
+	// SetPoolCapacityWithResponse Set runtime concurrency and queue limits for a pool.
+	//
+	// Overrides the configured concurrency limit and queue settings for the named pool and
+	// persists the override in state.yaml. When the submitted values match the configured defaults,
+	// any existing override is removed.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
+	SetPoolCapacityWithResponse(ctx context.Context, pool ID, body SetPoolCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetPoolCapacityHTTPResponse, error)
 
 	// AbortRequestsWithResponse Cancel running requests.
 	//
@@ -3890,7 +3836,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
 	RenameUserWithResponse(ctx context.Context, user UserID, body RenameUserJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameUserHTTPResponse, error)
 
-	// SetAccessLevelWithBodyWithResponse Set the access level of a user in a group.
+	// SetAccessLevelWithBodyWithResponse Set the access level of a user in a pool.
 	//
 	// Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
 	// to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
@@ -3902,7 +3848,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /users/{user}/access-level (the `SetAccessLevel` operationId).
 	SetAccessLevelWithBodyWithResponse(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetAccessLevelHTTPResponse, error)
 
-	// SetAccessLevelWithResponse Set the access level of a user in a group.
+	// SetAccessLevelWithResponse Set the access level of a user in a pool.
 	//
 	// Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
 	// to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
@@ -3974,7 +3920,7 @@ type ClientWithResponsesInterface interface {
 	// GetUserPortalPreviewWithResponse Return the server-computed member portal status projection for one user.
 	//
 	// Used by the admin UI "View as user" preview so it shares the exact same server-side
-	// access, group, access level, and budget evaluation as /api/v1/me/status.
+	// access, pool, access level, and budget evaluation as /api/v1/me/status.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -4168,102 +4114,6 @@ func (r GetConfigHTTPResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetConfigHTTPResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type ResetGroupCapacityHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON400 the response for an HTTP 400 `application/json` response
-	JSON400 *BadRequest
-	// JSON404 the response for an HTTP 404 `application/json` response
-	JSON404 *NotFound
-}
-
-// GetJSON400 returns the response for an HTTP 400 `application/json` response
-func (r ResetGroupCapacityHTTPResponse) GetJSON400() *BadRequest {
-	return r.JSON400
-}
-
-// GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r ResetGroupCapacityHTTPResponse) GetJSON404() *NotFound {
-	return r.JSON404
-}
-
-// GetBody returns the raw response body bytes
-func (r ResetGroupCapacityHTTPResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r ResetGroupCapacityHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ResetGroupCapacityHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ResetGroupCapacityHTTPResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type SetGroupCapacityHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON400 the response for an HTTP 400 `application/json` response
-	JSON400 *BadRequest
-	// JSON404 the response for an HTTP 404 `application/json` response
-	JSON404 *NotFound
-}
-
-// GetJSON400 returns the response for an HTTP 400 `application/json` response
-func (r SetGroupCapacityHTTPResponse) GetJSON400() *BadRequest {
-	return r.JSON400
-}
-
-// GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r SetGroupCapacityHTTPResponse) GetJSON404() *NotFound {
-	return r.JSON404
-}
-
-// GetBody returns the raw response body bytes
-func (r SetGroupCapacityHTTPResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r SetGroupCapacityHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r SetGroupCapacityHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r SetGroupCapacityHTTPResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4496,54 +4346,6 @@ func (r SetUserModelAccessHTTPResponse) ContentType() string {
 	return ""
 }
 
-type RefreshModelsHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *RefreshModelsResponse
-	// JSON502 the response for an HTTP 502 `application/json` response
-	JSON502 *BadGateway
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r RefreshModelsHTTPResponse) GetJSON200() *RefreshModelsResponse {
-	return r.JSON200
-}
-
-// GetJSON502 returns the response for an HTTP 502 `application/json` response
-func (r RefreshModelsHTTPResponse) GetJSON502() *BadGateway {
-	return r.JSON502
-}
-
-// GetBody returns the raw response body bytes
-func (r RefreshModelsHTTPResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r RefreshModelsHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r RefreshModelsHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RefreshModelsHTTPResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
 type GetOpenAPISpecHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4579,6 +4381,102 @@ func (r GetOpenAPISpecHTTPResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetOpenAPISpecHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetPoolCapacityHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ResetPoolCapacityHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ResetPoolCapacityHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetPoolCapacityHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetPoolCapacityHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetPoolCapacityHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetPoolCapacityHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetPoolCapacityHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetPoolCapacityHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetPoolCapacityHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r SetPoolCapacityHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetPoolCapacityHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetPoolCapacityHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetPoolCapacityHTTPResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -5282,55 +5180,6 @@ func (c *ClientWithResponses) GetConfigWithResponse(ctx context.Context, reqEdit
 	return ParseGetConfigHTTPResponse(rsp)
 }
 
-// ResetGroupCapacityWithResponse Reset a contention group back to its configured capacity and queue limits.
-//
-// Removes any persisted runtime capacity override for the named group. Idempotent for known groups.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /groups/{group}/capacity (the `ResetGroupCapacity` operationId).
-func (c *ClientWithResponses) ResetGroupCapacityWithResponse(ctx context.Context, group ID, reqEditors ...RequestEditorFn) (*ResetGroupCapacityHTTPResponse, error) {
-	rsp, err := c.ResetGroupCapacity(ctx, group, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseResetGroupCapacityHTTPResponse(rsp)
-}
-
-// SetGroupCapacityWithBodyWithResponse Set runtime concurrency and queue limits for a contention group.
-//
-// Overrides the configured concurrency limit and queue settings for the named group and
-// persists the override in state.yaml. When the submitted values match the configured defaults,
-// any existing override is removed.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /groups/{group}/capacity (the `SetGroupCapacity` operationId).
-func (c *ClientWithResponses) SetGroupCapacityWithBodyWithResponse(ctx context.Context, group ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGroupCapacityHTTPResponse, error) {
-	rsp, err := c.SetGroupCapacityWithBody(ctx, group, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSetGroupCapacityHTTPResponse(rsp)
-}
-
-// SetGroupCapacityWithResponse Set runtime concurrency and queue limits for a contention group.
-//
-// Overrides the configured concurrency limit and queue settings for the named group and
-// persists the override in state.yaml. When the submitted values match the configured defaults,
-// any existing override is removed.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /groups/{group}/capacity (the `SetGroupCapacity` operationId).
-func (c *ClientWithResponses) SetGroupCapacityWithResponse(ctx context.Context, group ID, body SetGroupCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGroupCapacityHTTPResponse, error) {
-	rsp, err := c.SetGroupCapacity(ctx, group, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSetGroupCapacityHTTPResponse(rsp)
-}
-
 // DisableMaintenanceWithResponse End maintenance drain mode.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -5445,19 +5294,6 @@ func (c *ClientWithResponses) SetUserModelAccessWithResponse(ctx context.Context
 	return ParseSetUserModelAccessHTTPResponse(rsp)
 }
 
-// RefreshModelsWithResponse Query the upstream for its current model list.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /models/refresh (the `RefreshModels` operationId).
-func (c *ClientWithResponses) RefreshModelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*RefreshModelsHTTPResponse, error) {
-	rsp, err := c.RefreshModels(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRefreshModelsHTTPResponse(rsp)
-}
-
 // GetOpenAPISpecWithResponse This OpenAPI document.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -5469,6 +5305,55 @@ func (c *ClientWithResponses) GetOpenAPISpecWithResponse(ctx context.Context, re
 		return nil, err
 	}
 	return ParseGetOpenAPISpecHTTPResponse(rsp)
+}
+
+// ResetPoolCapacityWithResponse Reset a pool back to its configured capacity and queue limits.
+//
+// Removes any persisted runtime capacity override for the named pool. Idempotent for known pools.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /pools/{pool}/capacity (the `ResetPoolCapacity` operationId).
+func (c *ClientWithResponses) ResetPoolCapacityWithResponse(ctx context.Context, pool ID, reqEditors ...RequestEditorFn) (*ResetPoolCapacityHTTPResponse, error) {
+	rsp, err := c.ResetPoolCapacity(ctx, pool, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetPoolCapacityHTTPResponse(rsp)
+}
+
+// SetPoolCapacityWithBodyWithResponse Set runtime concurrency and queue limits for a pool.
+//
+// Overrides the configured concurrency limit and queue settings for the named pool and
+// persists the override in state.yaml. When the submitted values match the configured defaults,
+// any existing override is removed.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
+func (c *ClientWithResponses) SetPoolCapacityWithBodyWithResponse(ctx context.Context, pool ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetPoolCapacityHTTPResponse, error) {
+	rsp, err := c.SetPoolCapacityWithBody(ctx, pool, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetPoolCapacityHTTPResponse(rsp)
+}
+
+// SetPoolCapacityWithResponse Set runtime concurrency and queue limits for a pool.
+//
+// Overrides the configured concurrency limit and queue settings for the named pool and
+// persists the override in state.yaml. When the submitted values match the configured defaults,
+// any existing override is removed.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
+func (c *ClientWithResponses) SetPoolCapacityWithResponse(ctx context.Context, pool ID, body SetPoolCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetPoolCapacityHTTPResponse, error) {
+	rsp, err := c.SetPoolCapacity(ctx, pool, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetPoolCapacityHTTPResponse(rsp)
 }
 
 // AbortRequestsWithResponse Cancel running requests.
@@ -5589,7 +5474,7 @@ func (c *ClientWithResponses) RenameUserWithResponse(ctx context.Context, user U
 	return ParseRenameUserHTTPResponse(rsp)
 }
 
-// SetAccessLevelWithBodyWithResponse Set the access level of a user in a group.
+// SetAccessLevelWithBodyWithResponse Set the access level of a user in a pool.
 //
 // Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
 // to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
@@ -5607,7 +5492,7 @@ func (c *ClientWithResponses) SetAccessLevelWithBodyWithResponse(ctx context.Con
 	return ParseSetAccessLevelHTTPResponse(rsp)
 }
 
-// SetAccessLevelWithResponse Set the access level of a user in a group.
+// SetAccessLevelWithResponse Set the access level of a user in a pool.
 //
 // Any number of users can have the same level, except `exclusive`: the previous user with `exclusive` goes back
 // to `normal`. `high`, `top` and `exclusive` end after `duration`, or 15 minutes after the user's last request.
@@ -5721,7 +5606,7 @@ func (c *ClientWithResponses) PauseUserWithResponse(ctx context.Context, user Us
 // GetUserPortalPreviewWithResponse Return the server-computed member portal status projection for one user.
 //
 // Used by the admin UI "View as user" preview so it shares the exact same server-side
-// access, group, access level, and budget evaluation as /api/v1/me/status.
+// access, pool, access level, and budget evaluation as /api/v1/me/status.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -5863,78 +5748,6 @@ func ParseGetConfigHTTPResponse(rsp *http.Response) (*GetConfigHTTPResponse, err
 			return nil, err
 		}
 		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseResetGroupCapacityHTTPResponse parses an HTTP response from a ResetGroupCapacityWithResponse call
-func ParseResetGroupCapacityHTTPResponse(rsp *http.Response) (*ResetGroupCapacityHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ResetGroupCapacityHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest BadRequest
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest NotFound
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON404 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseSetGroupCapacityHTTPResponse parses an HTTP response from a SetGroupCapacityWithResponse call
-func ParseSetGroupCapacityHTTPResponse(rsp *http.Response) (*SetGroupCapacityHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &SetGroupCapacityHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest BadRequest
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest NotFound
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON404 = &dest
 
 	}
 
@@ -6101,39 +5914,6 @@ func ParseSetUserModelAccessHTTPResponse(rsp *http.Response) (*SetUserModelAcces
 	return response, nil
 }
 
-// ParseRefreshModelsHTTPResponse parses an HTTP response from a RefreshModelsWithResponse call
-func ParseRefreshModelsHTTPResponse(rsp *http.Response) (*RefreshModelsHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RefreshModelsHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest RefreshModelsResponse
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
-		var dest BadGateway
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON502 = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseGetOpenAPISpecHTTPResponse parses an HTTP response from a GetOpenAPISpecWithResponse call
 func ParseGetOpenAPISpecHTTPResponse(rsp *http.Response) (*GetOpenAPISpecHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -6154,6 +5934,78 @@ func ParseGetOpenAPISpecHTTPResponse(rsp *http.Response) (*GetOpenAPISpecHTTPRes
 			return nil, err
 		}
 		response.YAML200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetPoolCapacityHTTPResponse parses an HTTP response from a ResetPoolCapacityWithResponse call
+func ParseResetPoolCapacityHTTPResponse(rsp *http.Response) (*ResetPoolCapacityHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetPoolCapacityHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetPoolCapacityHTTPResponse parses an HTTP response from a SetPoolCapacityWithResponse call
+func ParseSetPoolCapacityHTTPResponse(rsp *http.Response) (*SetPoolCapacityHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetPoolCapacityHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 
@@ -6645,12 +6497,6 @@ type ServerInterface interface {
 	// GetConfig Return the effective configuration with secrets redacted.
 	// (GET /config)
 	GetConfig(w http.ResponseWriter, r *http.Request)
-	// ResetGroupCapacity Reset a contention group back to its configured capacity and queue limits.
-	// (DELETE /groups/{group}/capacity)
-	ResetGroupCapacity(w http.ResponseWriter, r *http.Request, group ID)
-	// SetGroupCapacity Set runtime concurrency and queue limits for a contention group.
-	// (PUT /groups/{group}/capacity)
-	SetGroupCapacity(w http.ResponseWriter, r *http.Request, group ID)
 	// DisableMaintenance End maintenance drain mode.
 	// (DELETE /maintenance)
 	DisableMaintenance(w http.ResponseWriter, r *http.Request)
@@ -6666,12 +6512,15 @@ type ServerInterface interface {
 	// SetUserModelAccess Set per-user per-model access overrides (inherit, allow, or deny).
 	// (PATCH /models/access)
 	SetUserModelAccess(w http.ResponseWriter, r *http.Request)
-	// RefreshModels Query the upstream for its current model list.
-	// (POST /models/refresh)
-	RefreshModels(w http.ResponseWriter, r *http.Request)
 	// GetOpenAPISpec This OpenAPI document.
 	// (GET /openapi.yaml)
 	GetOpenAPISpec(w http.ResponseWriter, r *http.Request)
+	// ResetPoolCapacity Reset a pool back to its configured capacity and queue limits.
+	// (DELETE /pools/{pool}/capacity)
+	ResetPoolCapacity(w http.ResponseWriter, r *http.Request, pool ID)
+	// SetPoolCapacity Set runtime concurrency and queue limits for a pool.
+	// (PUT /pools/{pool}/capacity)
+	SetPoolCapacity(w http.ResponseWriter, r *http.Request, pool ID)
 	// AbortRequests Cancel running requests.
 	// (DELETE /requests)
 	AbortRequests(w http.ResponseWriter, r *http.Request, params AbortRequestsParams)
@@ -6693,7 +6542,7 @@ type ServerInterface interface {
 	// RenameUser Rename an auto-provisioned user.
 	// (PATCH /users/{user})
 	RenameUser(w http.ResponseWriter, r *http.Request, user UserID)
-	// SetAccessLevel Set the access level of a user in a group.
+	// SetAccessLevel Set the access level of a user in a pool.
 	// (PUT /users/{user}/access-level)
 	SetAccessLevel(w http.ResponseWriter, r *http.Request, user UserID)
 	// ResetUserBudgets Reset all rolling usage budgets for one user.
@@ -7006,58 +6855,6 @@ func (siw *ServerInterfaceWrapper) GetConfig(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
-// ResetGroupCapacity operation middleware
-func (siw *ServerInterfaceWrapper) ResetGroupCapacity(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "group" -------------
-	var group ID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "group", r.PathValue("group"), &group, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ResetGroupCapacity(w, r, group)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// SetGroupCapacity operation middleware
-func (siw *ServerInterfaceWrapper) SetGroupCapacity(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "group" -------------
-	var group ID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "group", r.PathValue("group"), &group, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SetGroupCapacity(w, r, group)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // DisableMaintenance operation middleware
 func (siw *ServerInterfaceWrapper) DisableMaintenance(w http.ResponseWriter, r *http.Request) {
 
@@ -7147,11 +6944,11 @@ func (siw *ServerInterfaceWrapper) SetUserModelAccess(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
-// RefreshModels operation middleware
-func (siw *ServerInterfaceWrapper) RefreshModels(w http.ResponseWriter, r *http.Request) {
+// GetOpenAPISpec operation middleware
+func (siw *ServerInterfaceWrapper) GetOpenAPISpec(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RefreshModels(w, r)
+		siw.Handler.GetOpenAPISpec(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7161,11 +6958,49 @@ func (siw *ServerInterfaceWrapper) RefreshModels(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
-// GetOpenAPISpec operation middleware
-func (siw *ServerInterfaceWrapper) GetOpenAPISpec(w http.ResponseWriter, r *http.Request) {
+// ResetPoolCapacity operation middleware
+func (siw *ServerInterfaceWrapper) ResetPoolCapacity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "pool" -------------
+	var pool ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "pool", r.PathValue("pool"), &pool, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pool", Err: err})
+		return
+	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetOpenAPISpec(w, r)
+		siw.Handler.ResetPoolCapacity(w, r, pool)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetPoolCapacity operation middleware
+func (siw *ServerInterfaceWrapper) SetPoolCapacity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "pool" -------------
+	var pool ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "pool", r.PathValue("pool"), &pool, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pool", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetPoolCapacity(w, r, pool)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7184,15 +7019,15 @@ func (siw *ServerInterfaceWrapper) AbortRequests(w http.ResponseWriter, r *http.
 	// Parameter object where we will unmarshal all parameters from the context
 	var params AbortRequestsParams
 
-	// ------------- Optional query parameter "group" -------------
+	// ------------- Optional query parameter "pool" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "group", r.URL.Query(), &params.Group, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pool", r.URL.Query(), &params.Pool, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "group"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pool"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pool", Err: err})
 		}
 		return
 	}
@@ -7802,16 +7637,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/models", wrapper.PruneModel)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/models", wrapper.SetModelAccess)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/models/access", wrapper.SetUserModelAccess)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/models/refresh", wrapper.RefreshModels)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/requests", wrapper.AbortRequests)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/groups/{group}/capacity", wrapper.ResetGroupCapacity)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/groups/{group}/capacity", wrapper.SetGroupCapacity)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/pools/{pool}/capacity", wrapper.ResetPoolCapacity)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/pools/{pool}/capacity", wrapper.SetPoolCapacity)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/requests/{id}", wrapper.CancelRequest)
 
 	return m
 }
-
-type BadGatewayJSONResponse Error
 
 type BadRequestJSONResponse Error
 
@@ -7967,95 +7799,6 @@ func (response GetConfig200JSONResponse) VisitGetConfigResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ResetGroupCapacityRequestObject struct {
-	Group ID `json:"group"`
-}
-
-type ResetGroupCapacityResponseObject interface {
-	VisitResetGroupCapacityResponse(w http.ResponseWriter) error
-}
-
-type ResetGroupCapacity204Response struct {
-}
-
-func (response ResetGroupCapacity204Response) VisitResetGroupCapacityResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type ResetGroupCapacity400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response ResetGroupCapacity400JSONResponse) VisitResetGroupCapacityResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ResetGroupCapacity404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response ResetGroupCapacity404JSONResponse) VisitResetGroupCapacityResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetGroupCapacityRequestObject struct {
-	Group ID `json:"group"`
-	Body  *SetGroupCapacityJSONRequestBody
-}
-
-type SetGroupCapacityResponseObject interface {
-	VisitSetGroupCapacityResponse(w http.ResponseWriter) error
-}
-
-type SetGroupCapacity204Response struct {
-}
-
-func (response SetGroupCapacity204Response) VisitSetGroupCapacityResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type SetGroupCapacity400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response SetGroupCapacity400JSONResponse) VisitSetGroupCapacityResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetGroupCapacity404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response SetGroupCapacity404JSONResponse) VisitSetGroupCapacityResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8251,41 +7994,6 @@ func (response SetUserModelAccess404JSONResponse) VisitSetUserModelAccessRespons
 	return err
 }
 
-type RefreshModelsRequestObject struct {
-}
-
-type RefreshModelsResponseObject interface {
-	VisitRefreshModelsResponse(w http.ResponseWriter) error
-}
-
-type RefreshModels200JSONResponse RefreshModelsResponse
-
-func (response RefreshModels200JSONResponse) VisitRefreshModelsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RefreshModels502JSONResponse struct{ BadGatewayJSONResponse }
-
-func (response RefreshModels502JSONResponse) VisitRefreshModelsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadGatewayJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(502)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetOpenAPISpecRequestObject struct {
 }
 
@@ -8310,6 +8018,95 @@ func (response GetOpenAPISpec200ApplicationyamlResponse) VisitGetOpenAPISpecResp
 		defer closer.Close()
 	}
 	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ResetPoolCapacityRequestObject struct {
+	Pool ID `json:"pool"`
+}
+
+type ResetPoolCapacityResponseObject interface {
+	VisitResetPoolCapacityResponse(w http.ResponseWriter) error
+}
+
+type ResetPoolCapacity204Response struct {
+}
+
+func (response ResetPoolCapacity204Response) VisitResetPoolCapacityResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ResetPoolCapacity400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ResetPoolCapacity400JSONResponse) VisitResetPoolCapacityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetPoolCapacity404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ResetPoolCapacity404JSONResponse) VisitResetPoolCapacityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPoolCapacityRequestObject struct {
+	Pool ID `json:"pool"`
+	Body *SetPoolCapacityJSONRequestBody
+}
+
+type SetPoolCapacityResponseObject interface {
+	VisitSetPoolCapacityResponse(w http.ResponseWriter) error
+}
+
+type SetPoolCapacity204Response struct {
+}
+
+func (response SetPoolCapacity204Response) VisitSetPoolCapacityResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SetPoolCapacity400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetPoolCapacity400JSONResponse) VisitSetPoolCapacityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPoolCapacity404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetPoolCapacity404JSONResponse) VisitSetPoolCapacityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
 	return err
 }
 
@@ -8897,12 +8694,6 @@ type StrictServerInterface interface {
 	// GetConfig Return the effective configuration with secrets redacted.
 	// (GET /config)
 	GetConfig(ctx context.Context, request GetConfigRequestObject) (GetConfigResponseObject, error)
-	// ResetGroupCapacity Reset a contention group back to its configured capacity and queue limits.
-	// (DELETE /groups/{group}/capacity)
-	ResetGroupCapacity(ctx context.Context, request ResetGroupCapacityRequestObject) (ResetGroupCapacityResponseObject, error)
-	// SetGroupCapacity Set runtime concurrency and queue limits for a contention group.
-	// (PUT /groups/{group}/capacity)
-	SetGroupCapacity(ctx context.Context, request SetGroupCapacityRequestObject) (SetGroupCapacityResponseObject, error)
 	// DisableMaintenance End maintenance drain mode.
 	// (DELETE /maintenance)
 	DisableMaintenance(ctx context.Context, request DisableMaintenanceRequestObject) (DisableMaintenanceResponseObject, error)
@@ -8918,12 +8709,15 @@ type StrictServerInterface interface {
 	// SetUserModelAccess Set per-user per-model access overrides (inherit, allow, or deny).
 	// (PATCH /models/access)
 	SetUserModelAccess(ctx context.Context, request SetUserModelAccessRequestObject) (SetUserModelAccessResponseObject, error)
-	// RefreshModels Query the upstream for its current model list.
-	// (POST /models/refresh)
-	RefreshModels(ctx context.Context, request RefreshModelsRequestObject) (RefreshModelsResponseObject, error)
 	// GetOpenAPISpec This OpenAPI document.
 	// (GET /openapi.yaml)
 	GetOpenAPISpec(ctx context.Context, request GetOpenAPISpecRequestObject) (GetOpenAPISpecResponseObject, error)
+	// ResetPoolCapacity Reset a pool back to its configured capacity and queue limits.
+	// (DELETE /pools/{pool}/capacity)
+	ResetPoolCapacity(ctx context.Context, request ResetPoolCapacityRequestObject) (ResetPoolCapacityResponseObject, error)
+	// SetPoolCapacity Set runtime concurrency and queue limits for a pool.
+	// (PUT /pools/{pool}/capacity)
+	SetPoolCapacity(ctx context.Context, request SetPoolCapacityRequestObject) (SetPoolCapacityResponseObject, error)
 	// AbortRequests Cancel running requests.
 	// (DELETE /requests)
 	AbortRequests(ctx context.Context, request AbortRequestsRequestObject) (AbortRequestsResponseObject, error)
@@ -8945,7 +8739,7 @@ type StrictServerInterface interface {
 	// RenameUser Rename an auto-provisioned user.
 	// (PATCH /users/{user})
 	RenameUser(ctx context.Context, request RenameUserRequestObject) (RenameUserResponseObject, error)
-	// SetAccessLevel Set the access level of a user in a group.
+	// SetAccessLevel Set the access level of a user in a pool.
 	// (PUT /users/{user}/access-level)
 	SetAccessLevel(ctx context.Context, request SetAccessLevelRequestObject) (SetAccessLevelResponseObject, error)
 	// ResetUserBudgets Reset all rolling usage budgets for one user.
@@ -9110,65 +8904,6 @@ func (sh *strictHandler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ResetGroupCapacity operation middleware
-func (sh *strictHandler) ResetGroupCapacity(w http.ResponseWriter, r *http.Request, group ID) {
-	var request ResetGroupCapacityRequestObject
-
-	request.Group = group
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ResetGroupCapacity(ctx, request.(ResetGroupCapacityRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ResetGroupCapacity")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ResetGroupCapacityResponseObject); ok {
-		if err := validResponse.VisitResetGroupCapacityResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// SetGroupCapacity operation middleware
-func (sh *strictHandler) SetGroupCapacity(w http.ResponseWriter, r *http.Request, group ID) {
-	var request SetGroupCapacityRequestObject
-
-	request.Group = group
-
-	var body SetGroupCapacityJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.SetGroupCapacity(ctx, request.(SetGroupCapacityRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "SetGroupCapacity")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(SetGroupCapacityResponseObject); ok {
-		if err := validResponse.VisitSetGroupCapacityResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // DisableMaintenance operation middleware
 func (sh *strictHandler) DisableMaintenance(w http.ResponseWriter, r *http.Request) {
 	var request DisableMaintenanceRequestObject
@@ -9315,30 +9050,6 @@ func (sh *strictHandler) SetUserModelAccess(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// RefreshModels operation middleware
-func (sh *strictHandler) RefreshModels(w http.ResponseWriter, r *http.Request) {
-	var request RefreshModelsRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.RefreshModels(ctx, request.(RefreshModelsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RefreshModels")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RefreshModelsResponseObject); ok {
-		if err := validResponse.VisitRefreshModelsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // GetOpenAPISpec operation middleware
 func (sh *strictHandler) GetOpenAPISpec(w http.ResponseWriter, r *http.Request) {
 	var request GetOpenAPISpecRequestObject
@@ -9356,6 +9067,65 @@ func (sh *strictHandler) GetOpenAPISpec(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetOpenAPISpecResponseObject); ok {
 		if err := validResponse.VisitGetOpenAPISpecResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetPoolCapacity operation middleware
+func (sh *strictHandler) ResetPoolCapacity(w http.ResponseWriter, r *http.Request, pool ID) {
+	var request ResetPoolCapacityRequestObject
+
+	request.Pool = pool
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ResetPoolCapacity(ctx, request.(ResetPoolCapacityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetPoolCapacity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetPoolCapacityResponseObject); ok {
+		if err := validResponse.VisitResetPoolCapacityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetPoolCapacity operation middleware
+func (sh *strictHandler) SetPoolCapacity(w http.ResponseWriter, r *http.Request, pool ID) {
+	var request SetPoolCapacityRequestObject
+
+	request.Pool = pool
+
+	var body SetPoolCapacityJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetPoolCapacity(ctx, request.(SetPoolCapacityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetPoolCapacity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetPoolCapacityResponseObject); ok {
+		if err := validResponse.VisitSetPoolCapacityResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -74,7 +74,7 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
 
   const memberCount = status.models.filter((m) => m.member_enabled).length
   const adminCount = status.models.length - memberCount
-  const showUpstreamCol = (status.upstreams?.length ?? 0) > 1
+  const showUpstreamCol = status.upstreams.length > 1
   const memberUsers = useMemo(
     () => status.users.filter((u) => u.role === 'member'),
     [status.users],
@@ -119,12 +119,8 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
           return false
         }
       }
-      if (upstreamFilter) {
-        const matchesPrimary = (m.upstream ?? 'default') === upstreamFilter
-        const matchesList = (m.upstreams ?? []).includes(upstreamFilter)
-        if (!matchesPrimary && !matchesList) {
-          return false
-        }
+      if (upstreamFilter && m.upstream !== upstreamFilter) {
+        return false
       }
       if (!q) {
         return true
@@ -225,19 +221,6 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
     await applyRules(rules, `Set all models to ${label} for ${user.name}`, `col:${user.id}`)
   }
 
-  const refreshModels = async () => {
-    setBusyKey('refresh')
-    try {
-      const res = await apiRequest<{ models: string[] }>('POST', '/models/refresh')
-      onNotify('ok', `Refreshed ${res.models.length} model(s)`)
-      await onRefresh()
-    } catch (err: unknown) {
-      onNotify('err', err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusyKey(null)
-    }
-  }
-
   const pruneModel = async (modelId: string) => {
     setBusyKey(`prune:${modelId}`)
     try {
@@ -287,14 +270,11 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
               onChange={(e) => setUpstreamFilter((e.currentTarget as HTMLSelectElement).value)}
             >
               <option value="">All upstreams</option>
-              {(status.upstreams ?? []).map((u) => {
-                const id = u.id ?? 'default'
-                return (
-                  <option key={id} value={id}>
-                    {u.name || id}
-                  </option>
-                )
-              })}
+              {status.upstreams.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
             </select>
           )}
 
@@ -351,14 +331,6 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
               Clear exceptions ({totalExceptions})
             </button>
           )}
-          <button
-            type="button"
-            class="btn sm"
-            disabled={busyKey === 'refresh'}
-            onClick={() => void refreshModels()}
-          >
-            Refresh models
-          </button>
         </div>
       </div>
 
@@ -446,29 +418,17 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
                             <KindPill kind={m.kind} />
                           </td>
                           {showUpstreamCol && (
-                            <td
-                              class="mono muted"
-                              title={
-                                m.upstreams && m.upstreams.length > 1
-                                  ? `Candidates: ${m.upstreams.join(', ')}`
-                                  : m.upstream || undefined
-                              }
-                            >
+                            <td class="mono muted" title={m.upstream}>
                               <a
-                                href={appURL(buildURL('/settings', { upstream: m.upstream || 'default' }))}
+                                href={appURL(buildURL('/settings', { upstream: m.upstream }))}
                                 class="link-plain"
                                 onClick={(e) => {
                                   e.preventDefault()
-                                  onNavigate(buildURL('/settings', { upstream: m.upstream || 'default' }))
+                                  onNavigate(buildURL('/settings', { upstream: m.upstream }))
                                 }}
                               >
                                 {upstreamDisplayName(m.upstream, status.upstreams)}
                               </a>
-                              {m.upstreams && m.upstreams.length > 1 && (
-                                <span class="badge muted" style={{ marginLeft: '0.35rem' }}>
-                                  +{m.upstreams.length - 1}
-                                </span>
-                              )}
                             </td>
                           )}
                           <td>

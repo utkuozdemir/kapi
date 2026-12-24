@@ -33,8 +33,7 @@ func setupProxy(t *testing.T, upstream http.Handler) (*proxy.Server, *policy.Eng
 	t.Cleanup(upSrv.Close)
 
 	cfg := config.Default()
-	cfg.Upstream.URL = upSrv.URL
-	cfg.Upstream.APIKey = "upstream-secret"
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: upSrv.URL, APIKey: "upstream-secret"})
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin},
 		"bob":   {Name: "Bob", Role: config.RoleMember},
@@ -46,6 +45,7 @@ func setupProxy(t *testing.T, upstream http.Handler) (*proxy.Server, *policy.Eng
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 
 	actStore := activity.NewStore(100, time.Now)
 	col := metrics.New(eng, prometheus.NewRegistry())
@@ -91,10 +91,9 @@ func TestProxyAllowlistAuthModelsAndStreaming(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 
 	// Refresh models + enable m1 only for members.
-	ids, err := srv.RefreshModels(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, []string{"m1", "m2"}, ids)
-	require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+	require.NoError(t, srv.RefreshModels(t.Context()))
+	require.Equal(t, []string{"mac/m1", "mac/m2"}, eng.Snapshot().DiscoveredModels)
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 
 	// Member sees only m1 on GET /v1/models.
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/openai/v1/models", nil)
@@ -128,7 +127,7 @@ func TestProxyAllowlistAuthModelsAndStreaming(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	// Member gets 503 with x-should-retry: false while the admin has exclusive access.
-	require.NoError(t, eng.SetAccessLevel("", "alice", policy.AccessLevelExclusive, 0))
+	require.NoError(t, eng.SetAccessLevel("mac", "alice", policy.AccessLevelExclusive, 0))
 	req = httptest.NewRequestWithContext(
 		t.Context(),
 		http.MethodPost,
@@ -169,10 +168,10 @@ func TestRequestRejectedForMemoryRunsAgainAlone(t *testing.T) {
 	})
 
 	srv, eng := setupProxy(t, up)
-	eng.UpdateDiscoveredModels([]string{"m1", "m2"})
-	require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+	eng.UpdateDiscoveredModels([]string{"mac/m1", "mac/m2"})
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 	// With top access, Alice does not have to wait until the short pause after Bob's request is over.
-	require.NoError(t, eng.SetAccessLevel("", "alice", policy.AccessLevelTop, 0))
+	require.NoError(t, eng.SetAccessLevel("mac", "alice", policy.AccessLevelTop, 0))
 	h := srv.Handler()
 
 	// Start Bob's active request.
@@ -235,7 +234,7 @@ func FuzzProxyHTTP(f *testing.F) {
 	defer upSrv.Close()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = upSrv.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: upSrv.URL})
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "sk-alice"}}
 	eng, _ := policy.New(cfg, "", time.Now)
@@ -320,7 +319,7 @@ func TestProxyPanicMidStreamReleasesLeaseAndMalformedJSONReturns400(t *testing.T
 	req.Header.Set("Authorization", "Bearer sk-alice")
 	req.Header.Set("Accept-Encoding", "gzip, br")
 	h.ServeHTTP(&panicWriter{ResponseWriter: httptest.NewRecorder()}, req)
-	require.Equal(t, 0, eng.Snapshot().TotalActiveInFlight)
+	require.Empty(t, eng.Snapshot().ActiveRequestList)
 }
 
 func TestTrustedHeaderHandlerAndStripping(t *testing.T) {
@@ -339,21 +338,17 @@ func TestTrustedHeaderHandlerAndStripping(t *testing.T) {
 	cfg := config.Default()
 	cfg.TrustedProxyListen = "127.0.0.1:8081"
 	cfg.TrustedHeader = "Tailscale-User-Login"
-	cfg.Upstream.URL = upSrv.URL
-	cfg.Upstream.APIKey = "upstream-secret"
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: upSrv.URL, APIKey: "upstream-secret"})
 	cfg.Users = map[string]config.UserConfig{
-		"alice": {Name: "Alice", Role: config.RoleAdmin},
-		"bob":   {Name: "Bob", Role: config.RoleMember},
+		"alice": {Name: "Alice", Role: config.RoleAdmin, Identity: "alice@example.com"},
+		"bob":   {Name: "Bob", Role: config.RoleMember, Identity: "bob@example.com"},
 	}
-	cfg.Clients = map[string]config.ClientConfig{
-		"alice_cli": {User: "alice", Key: "sk-alice", Identity: "alice@example.com"},
-		"bob_ts":    {User: "bob", Identity: "bob@example.com"},
-	}
+	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "sk-alice"}}
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
-	require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
@@ -393,7 +388,7 @@ func TestTrustedHeaderHandlerAndStripping(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	// 3. Another user's valid API key is ignored on trusted listener (header wins).
-	require.NoError(t, eng.SetModelMemberEnabled("m1", false))
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m1", false))
 	req = httptest.NewRequestWithContext(
 		t.Context(),
 		http.MethodPost,
@@ -491,7 +486,7 @@ func TestTrustedHeaderHandlerAndStripping(t *testing.T) {
 
 func TestKeyListenerSelfServeStatusEndpoint(t *testing.T) {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: "http://127.0.0.1:8000"})
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin},
 	}
@@ -543,9 +538,10 @@ func FuzzTrustedHeaderProxyHTTP(f *testing.F) {
 	cfg.TrustedHeader = "Tailscale-User-Login"
 	cfg.TrustedNameHeader = "Tailscale-User-Name"
 	cfg.TrustedAutoProvision = config.TrustedAutoProvisionAllow
-	cfg.Upstream.URL = upSrv.URL
-	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
-	cfg.Clients = map[string]config.ClientConfig{"alice_ts": {User: "alice", Identity: "alice@example.com"}}
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: upSrv.URL})
+	cfg.Users = map[string]config.UserConfig{
+		"alice": {Name: "Alice", Role: config.RoleAdmin, Identity: "alice@example.com"},
+	}
 	eng, _ := policy.New(cfg, "", time.Now)
 	col := metrics.New(eng, prometheus.NewRegistry())
 	srv, _ := proxy.New(cfg, eng, col, nil, slog.New(slog.DiscardHandler))
@@ -628,9 +624,8 @@ func TestProxyConcurrencyCapRateLimitHeadersAndSSEError(t *testing.T) {
 	defer up.Close()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
-	cfg.Upstream.MaxConcurrentRequests = 1
-	cfg.Upstream.QueueTimeout = 0
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL})
+	cfg.Pools = map[string]config.PoolConfig{"mac": {MaxConcurrentRequests: 1, QueueTimeout: new(time.Duration)}}
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin},
 		"bob":   {Name: "Bob", Role: config.RoleMember},
@@ -642,8 +637,8 @@ func TestProxyConcurrencyCapRateLimitHeadersAndSSEError(t *testing.T) {
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
-	require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 
 	actStore := activity.NewStore(100, time.Now)
 	col := metrics.New(eng, prometheus.NewRegistry())
@@ -713,7 +708,7 @@ func TestProxyConcurrencyCapRateLimitHeadersAndSSEError(t *testing.T) {
 	require.Equal(t, `"inference";a=0`, rec1.Header().Get("Ratelimit"))
 
 	// Policy 503 (exclusive access) must still send X-Should-Retry: false and NO Retry-After.
-	require.NoError(t, eng.SetAccessLevel("", "alice", policy.AccessLevelExclusive, 0))
+	require.NoError(t, eng.SetAccessLevel("mac", "alice", policy.AccessLevelExclusive, 0))
 	reqPol := httptest.NewRequestWithContext(
 		t.Context(),
 		http.MethodPost,
@@ -727,7 +722,7 @@ func TestProxyConcurrencyCapRateLimitHeadersAndSSEError(t *testing.T) {
 	require.Equal(t, "false", recPol.Header().Get("X-Should-Retry"))
 	require.Empty(t, recPol.Header().Get("Retry-After"))
 	require.Contains(t, recPol.Body.String(), `"type":"access_denied"`)
-	require.NoError(t, eng.SetAccessLevel("", "alice", policy.AccessLevelNormal, 0))
+	require.NoError(t, eng.SetAccessLevel("mac", "alice", policy.AccessLevelNormal, 0))
 
 	// Mid-stream SSE error event is recorded as 502 upstream_stream_error in activity.
 	sseErrorMode.Store(true)
@@ -767,7 +762,9 @@ func TestProxyRejectsDuplicateAndOversizedModelKeys(t *testing.T) {
 		}
 	})
 
-	srv, _ := setupProxy(t, up)
+	exact256 := strings.Repeat("a", 256)
+	srv, eng := setupProxy(t, up)
+	eng.UpdateDiscoveredModels([]string{"mac/" + exact256})
 	h := srv.Handler()
 
 	// Duplicate case-insensitive model keys are rejected with 400.
@@ -798,7 +795,6 @@ func TestProxyRejectsDuplicateAndOversizedModelKeys(t *testing.T) {
 	require.Contains(t, longRec.Body.String(), `"invalid_model"`)
 
 	// Model name of exactly 256 bytes is allowed through validation.
-	exact256 := strings.Repeat("a", 256)
 	okReq := httptest.NewRequestWithContext(
 		t.Context(),
 		http.MethodPost,
@@ -816,7 +812,7 @@ func TestProxyRejectedAPIKeysAndDisallowedRoutes(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:1"
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: "http://127.0.0.1:1"})
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "sk-valid"}}
 
@@ -886,7 +882,7 @@ func TestProxyRejectedAPIKeysAndDisallowedRoutes(t *testing.T) {
 
 func TestProxyBodyReadTimeout(t *testing.T) {
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:1"
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: "http://127.0.0.1:1"})
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "sk-alice"}}
 
@@ -989,8 +985,8 @@ func TestProxyNonLLMRoutesAndModelKinds(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
-	cfg.Upstream.StripModelPrefixes = []string{"local/"}
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL})
+	cfg.StripModelPrefixes = []string{"local/"}
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "sk-alice"}}
 
@@ -1000,17 +996,16 @@ func TestProxyNonLLMRoutesAndModelKinds(t *testing.T) {
 	srv, err := proxy.New(cfg, eng, nil, actStore, logger)
 	require.NoError(t, err)
 
-	_, err = srv.RefreshModels(t.Context())
-	require.NoError(t, err)
+	require.NoError(t, srv.RefreshModels(t.Context()))
 
 	snap := eng.Snapshot()
-	require.Equal(t, "chat", snap.ModelKinds["chat-m"])
-	require.Equal(t, "audio", snap.ModelKinds["stt-m"])
-	require.Equal(t, "audio", snap.ModelKinds["tts-m"])
-	require.Equal(t, "embedding", snap.ModelKinds["emb-m"])
-	require.Equal(t, "rerank", snap.ModelKinds["rr-m"])
-	require.Equal(t, "decision", snap.ModelKinds["dec-m"])
-	require.Equal(t, "image", snap.ModelKinds["img-m"])
+	require.Equal(t, "chat", snap.ModelKinds["mac/chat-m"])
+	require.Equal(t, "audio", snap.ModelKinds["mac/stt-m"])
+	require.Equal(t, "audio", snap.ModelKinds["mac/tts-m"])
+	require.Equal(t, "embedding", snap.ModelKinds["mac/emb-m"])
+	require.Equal(t, "rerank", snap.ModelKinds["mac/rr-m"])
+	require.Equal(t, "decision", snap.ModelKinds["mac/dec-m"])
+	require.Equal(t, "image", snap.ModelKinds["mac/img-m"])
 
 	h := srv.Handler()
 
@@ -1129,19 +1124,15 @@ func TestProxyMultiUpstreamRoutingAndPartialOutage(t *testing.T) {
 	t.Cleanup(imgUp.Close)
 
 	cfg := config.Default()
-	cfg.Upstream.Name = "llm"
-	cfg.Upstream.Type = "omlx"
-	cfg.Upstream.URL = chatUp.URL
-	cfg.Upstream.APIKey = "sk-chat-up"
-	cfg.Upstreams = map[string]config.NamedUpstreamConfig{
+	cfg.Upstreams = map[string]config.UpstreamConfig{
+		"llm": {Type: "omlx", URL: chatUp.URL, APIKey: "sk-chat-up"}, //nolint:gosec // test fixture key
 		"images": { //nolint:gosec // test fixture key
-			Name:             "images",
-			Type:             "generic",
 			URL:              imgUp.URL,
 			APIKey:           "sk-img-up",
 			DefaultModelKind: "image",
 		},
 	}
+	cfg.DefaultUpstreams = []string{"llm", "images"}
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin},
 		"bob":   {Name: "Bob", Role: config.RoleMember},
@@ -1158,15 +1149,12 @@ func TestProxyMultiUpstreamRoutingAndPartialOutage(t *testing.T) {
 	srv, err := proxy.New(cfg, eng, nil, actStore, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
-	ids, err := srv.RefreshModels(t.Context())
-	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"chat-1", "img-1"}, ids)
+	require.NoError(t, srv.RefreshModels(t.Context()))
 	require.Equal(t, "Bearer sk-chat-up", chatAuth.Load())
 
 	snap := eng.Snapshot()
-	require.Equal(t, "default", snap.ModelUpstreams["chat-1"])
-	require.Equal(t, "images", snap.ModelUpstreams["img-1"])
-	require.Equal(t, "image", snap.ModelKinds["img-1"])
+	require.Equal(t, []string{"images/img-1", "llm/chat-1"}, snap.DiscoveredModels)
+	require.Equal(t, "image", snap.ModelKinds["images/img-1"])
 	require.Len(t, snap.Upstreams, 2)
 
 	h := srv.Handler()
@@ -1191,8 +1179,8 @@ func TestProxyMultiUpstreamRoutingAndPartialOutage(t *testing.T) {
 	require.Equal(t, "Bearer sk-img-up", imgAuth.Load())
 
 	// Exclusive access of Alice blocks Bob's image generation even if img-1 is enabled for members.
-	require.NoError(t, eng.SetModelMemberEnabled("img-1", true))
-	require.NoError(t, eng.SetAccessLevel("", "alice", policy.AccessLevelExclusive, 0))
+	require.NoError(t, eng.SetModelMemberEnabled("images/img-1", true))
+	require.NoError(t, eng.SetAccessLevel("images", "alice", policy.AccessLevelExclusive, 0))
 	bobImgReq := httptest.NewRequestWithContext(
 		t.Context(), http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"img-1","prompt":"moon"}`),
 	)
@@ -1200,19 +1188,19 @@ func TestProxyMultiUpstreamRoutingAndPartialOutage(t *testing.T) {
 	bobImgRec := httptest.NewRecorder()
 	h.ServeHTTP(bobImgRec, bobImgReq)
 	require.Equal(t, http.StatusServiceUnavailable, bobImgRec.Code)
-	require.NoError(t, eng.SetAccessLevel("", "alice", policy.AccessLevelNormal, 0))
+	require.NoError(t, eng.SetAccessLevel("images", "alice", policy.AccessLevelNormal, 0))
 
 	// Partial outage: when image upstream is down, refresh updates health while /v1/models still
 	// returns 200 with chat-1, and img-1 routes are preserved so image requests never misroute to chat.
 	imgDown.Store(true)
-	_, _ = srv.RefreshModels(t.Context())
+	require.Error(t, srv.RefreshModels(t.Context()))
 	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models", nil)
 	req2.Header.Set("Authorization", "Bearer sk-alice")
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, req2)
 	require.Equal(t, http.StatusOK, rec2.Code)
 	require.Contains(t, rec2.Body.String(), `"chat-1"`)
-	require.False(t, eng.Snapshot().Upstream.Healthy)
+	require.False(t, eng.Snapshot().Upstreams[0].Healthy)
 
 	imgAfterOutage := httptest.NewRequestWithContext(
 		t.Context(), http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"img-1","prompt":"star"}`),
@@ -1223,7 +1211,7 @@ func TestProxyMultiUpstreamRoutingAndPartialOutage(t *testing.T) {
 	require.Equal(t, http.StatusServiceUnavailable, imgAfterRec.Code)
 	require.Zero(t, chatImgHits.Load(), "image request must not fall back to chat upstream")
 
-	// Unknown model in multi-upstream mode returns 404 instead of guessing upstreams[0].
+	// An unknown model is not sent to any upstream.
 	unknownReq := httptest.NewRequestWithContext(
 		t.Context(),
 		http.MethodPost,
@@ -1262,7 +1250,7 @@ func TestProxyBudgetExceeded429(t *testing.T) {
 
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	cfg := config.Default()
-	cfg.Upstream.URL = upSrv.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: upSrv.URL})
 	cfg.Policy.Budgets = map[string]config.BudgetConfig{
 		"session": {Window: 10 * time.Minute, MaxActiveTime: 30 * time.Second},
 	}
@@ -1275,8 +1263,8 @@ func TestProxyBudgetExceeded429(t *testing.T) {
 
 	eng, err := policy.New(cfg, "", func() time.Time { return now })
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
-	require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 	eng.RecordBudgetUsage("bob", now.Add(-2*time.Minute), 40*time.Second)
 
 	actStore := activity.NewStore(100, func() time.Time { return now })
@@ -1313,7 +1301,7 @@ func TestExclusiveDenialRecordsReasonDetail(t *testing.T) {
 	t.Cleanup(up.Close)
 
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL})
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin},
@@ -1326,6 +1314,7 @@ func TestExclusiveDenialRecordsReasonDetail(t *testing.T) {
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 	store := activity.NewStore(100, time.Now)
 	t.Cleanup(func() { _ = store.Close() })
 	col := metrics.New(eng, prometheus.NewRegistry())
@@ -1333,7 +1322,7 @@ func TestExclusiveDenialRecordsReasonDetail(t *testing.T) {
 	require.NoError(t, err)
 	h := srv.Handler()
 
-	require.NoError(t, eng.SetAccessLevel("", "alice", policy.AccessLevelExclusive, 0))
+	require.NoError(t, eng.SetAccessLevel("mac", "alice", policy.AccessLevelExclusive, 0))
 
 	reqBob := httptest.NewRequestWithContext(
 		t.Context(),
@@ -1365,8 +1354,8 @@ func TestDisconnectBeforeTheRetry(t *testing.T) {
 		w.WriteHeader(http.StatusInsufficientStorage)
 		time.AfterFunc(50*time.Millisecond, disconnect)
 	}))
-	eng.UpdateDiscoveredModels([]string{"m1"})
-	require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 
 	req := httptest.NewRequestWithContext(
 		ctx,
@@ -1406,7 +1395,7 @@ func TestProxyJSONErrorReasonAndCancelWhileReadingBody(t *testing.T) {
 	t.Cleanup(up.Close)
 
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL})
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Users = map[string]config.UserConfig{
 		"bob": {Name: "Bob", Role: config.RoleMember},
@@ -1417,6 +1406,7 @@ func TestProxyJSONErrorReasonAndCancelWhileReadingBody(t *testing.T) {
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 	store := activity.NewStore(100, time.Now)
 	t.Cleanup(func() { _ = store.Close() })
 	col := metrics.New(eng, prometheus.NewRegistry())
@@ -1489,13 +1479,13 @@ func TestUpstream5xxDoesNotLogResponseBody(t *testing.T) {
 	defer up.Close()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL})
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
 	cfg.Clients = map[string]config.ClientConfig{"a": {User: "alice", Key: "sk-alice"}}
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
@@ -1531,7 +1521,7 @@ func TestModelsServedFromCacheWithLiveFallback(t *testing.T) {
 	defer up.Close()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL})
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessDeny
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin},
@@ -1567,7 +1557,7 @@ func TestModelsServedFromCacheWithLiveFallback(t *testing.T) {
 	require.Equal(t, int32(1), hits.Load())
 
 	// Live member access changes take effect immediately against the cached catalog.
-	require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 	rec3 := httptest.NewRecorder()
 	req3 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models", nil)
 	req3.Header.Set("Authorization", "Bearer sk-bob")
@@ -1600,7 +1590,7 @@ func TestProxyModelsFilterByClientModelKinds(t *testing.T) {
 	defer up.Close()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL})
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleAdmin},
@@ -1615,7 +1605,7 @@ func TestProxyModelsFilterByClientModelKinds(t *testing.T) {
 		"bob_image":  {User: "bob", Key: "sk-bob-image", ModelKinds: []string{"image"}},
 	}
 	cfg.Models = map[string]config.ModelConfig{
-		"overridden-embed": {Kind: string(config.ModelKindEmbedding)},
+		"mac/overridden-embed": {Kind: string(config.ModelKindEmbedding)},
 	}
 
 	eng, err := policy.New(cfg, "", time.Now)
@@ -1626,9 +1616,8 @@ func TestProxyModelsFilterByClientModelKinds(t *testing.T) {
 
 	srv, err := proxy.New(cfg, eng, nil, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	_, err = srv.RefreshModels(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, eng.SetModelMemberEnabled("unknown-model", false))
+	require.NoError(t, srv.RefreshModels(t.Context()))
+	require.NoError(t, eng.SetModelMemberEnabled("mac/unknown-model", false))
 	h := srv.Handler()
 
 	listIDs := func(path, key string) []string {
@@ -1738,9 +1727,8 @@ func TestQueueProxyTTFTExcludesWaitAndCancelNotBilled(t *testing.T) {
 	defer up.Close()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = up.URL
-	cfg.Upstream.MaxConcurrentRequests = 1
-	cfg.Upstream.QueueTimeout = 5 * time.Second
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: up.URL})
+	cfg.Pools = map[string]config.PoolConfig{"mac": {MaxConcurrentRequests: 1, QueueTimeout: new(5 * time.Second)}}
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleMember},
@@ -1760,8 +1748,7 @@ func TestQueueProxyTTFTExcludesWaitAndCancelNotBilled(t *testing.T) {
 	t.Cleanup(func() { _ = actStore.Close() })
 	srv, err := proxy.New(cfg, eng, nil, actStore, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	_, err = srv.RefreshModels(t.Context())
-	require.NoError(t, err)
+	require.NoError(t, srv.RefreshModels(t.Context()))
 	h := srv.Handler()
 
 	// Alice occupies the sole slot.
@@ -1795,7 +1782,7 @@ func TestQueueProxyTTFTExcludesWaitAndCancelNotBilled(t *testing.T) {
 		bobDone <- rec.Code
 	}()
 	require.Eventually(t, func() bool {
-		return eng.Snapshot().Groups[0].QueuedRequests == 1
+		return eng.Snapshot().Pools[0].QueuedRequests == 1
 	}, time.Second, 2*time.Millisecond)
 
 	// Carol queues and disconnects while waiting.
@@ -1814,7 +1801,7 @@ func TestQueueProxyTTFTExcludesWaitAndCancelNotBilled(t *testing.T) {
 		h.ServeHTTP(rec, req)
 	}()
 	require.Eventually(t, func() bool {
-		return eng.Snapshot().Groups[0].QueuedRequests == 2
+		return eng.Snapshot().Pools[0].QueuedRequests == 2
 	}, time.Second, 2*time.Millisecond)
 	carolCancel()
 	<-carolDone

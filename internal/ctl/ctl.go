@@ -363,15 +363,15 @@ func (r runner) cmdUserRename(ctx context.Context, args []string) error {
 func (r runner) cmdUserAccess(ctx context.Context, args []string) error {
 	fs := pflag.NewFlagSet("user access", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	group := fs.String("group", "", "Contention group ID")
+	pool := fs.String("pool", "", "Pool ID")
 	duration := fs.String("duration", "", "The longest time until the level ends")
 	indefinite := fs.Bool("indefinite", false, "Keep high or top until it is changed")
 	if err := fs.Parse(args); err != nil {
 		return errUsage("%v", err)
 	}
-	if fs.NArg() != 2 {
+	if fs.NArg() != 2 || *pool == "" {
 		return errUsage(
-			"usage: user access <user> <low|normal|high|top|exclusive> [--group <id>] [--duration <dur> | --indefinite]",
+			"usage: user access <user> <low|normal|high|top|exclusive> --pool <id> [--duration <dur> | --indefinite]",
 		)
 	}
 	level := api.AccessLevel(strings.ToLower(fs.Arg(1)))
@@ -379,10 +379,7 @@ func (r runner) cmdUserAccess(ctx context.Context, args []string) error {
 		return errUsage("level must be low, normal, high, top, or exclusive (got %q)", fs.Arg(1))
 	}
 
-	body := api.SetAccessLevelJSONRequestBody{Level: level}
-	if fs.Changed("group") {
-		body.Group = group
-	}
+	body := api.SetAccessLevelJSONRequestBody{Level: level, Pool: *pool}
 	if fs.Changed("duration") {
 		dur, err := parseAPIDuration(*duration)
 		if err != nil {
@@ -449,7 +446,7 @@ func (r runner) cmdClient(ctx context.Context, args []string) error {
 
 func (r runner) cmdModel(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errUsage("model requires a subcommand: allow, deny, access, prune, refresh")
+		return errUsage("model requires a subcommand: allow, deny, access, prune")
 	}
 	switch args[0] {
 	case "allow", "deny":
@@ -486,26 +483,6 @@ func (r runner) cmdModel(ctx context.Context, args []string) error {
 		}
 
 		return r.checkStatus(resp.StatusCode(), resp.Body)
-	case "refresh":
-		if len(args) != 1 {
-			return errUsage("usage: model refresh")
-		}
-		resp, err := r.client.RefreshModelsWithResponse(ctx)
-		if err != nil {
-			return err
-		}
-		if err = r.checkStatus(resp.StatusCode(), resp.Body); err != nil {
-			return err
-		}
-		if r.opts.asJSON {
-			return writeJSON(r.stdout, resp.Body)
-		}
-		if resp.JSON200 != nil {
-			_, err = fmt.Fprintf(r.stdout, "Discovered %d models\n", len(resp.JSON200.Models))
-			return err
-		}
-
-		return nil
 	default:
 		return errUsage("unknown model subcommand %q", args[0])
 	}
@@ -566,20 +543,20 @@ func (r runner) cmdRequest(ctx context.Context, args []string) error {
 	case "abort":
 		fs := pflag.NewFlagSet("request abort", pflag.ContinueOnError)
 		fs.SetOutput(io.Discard)
-		group := fs.String("group", "", "Optional contention group ID")
+		pool := fs.String("pool", "", "Optional pool ID")
 		if err := fs.Parse(args[1:]); err != nil {
 			return errUsage("%v", err)
 		}
 		if fs.NArg() != 0 {
-			return errUsage("usage: request abort [--group <id>]")
+			return errUsage("usage: request abort [--pool <id>]")
 		}
 		var params *api.AbortRequestsParams
-		if fs.Changed("group") {
-			g := strings.TrimSpace(*group)
+		if fs.Changed("pool") {
+			g := strings.TrimSpace(*pool)
 			if g == "" {
-				return errUsage("--group must not be empty")
+				return errUsage("--pool must not be empty")
 			}
-			params = &api.AbortRequestsParams{Group: &g}
+			params = &api.AbortRequestsParams{Pool: &g}
 		}
 		resp, err := r.client.AbortRequestsWithResponse(ctx, params)
 		if err != nil {
@@ -763,7 +740,7 @@ Commands:
   status
   config
   maintenance on [--reason <text>] | off
-  user access <user> <low|normal|high|top|exclusive> [--group <id>] [--duration <dur> | --indefinite]
+  user access <user> <low|normal|high|top|exclusive> --pool <id> [--duration <dur> | --indefinite]
   user pause <user> (--duration <dur> | --indefinite) [--reason <text>]
   user resume <user>
   user enforce-budget <user> <budget> <on|off>
@@ -774,9 +751,8 @@ Commands:
   model allow|deny (<model> | --all) [--clear-overrides]
   model access <user> <model> <allow|deny|inherit>
   model prune <model>
-  model refresh
   request cancel <id>
-  request abort [--group <id>]
+  request abort [--pool <id>]
   activity [list] [--user ...] [--client ...] [--model ...] [--kind ...] [--endpoint ...] [--result ...] [--reason ...] [--limit N]
   activity get <id>
   usage [--range 6h|24h|7d|30d] [--group-by user|model|client|kind|endpoint] [--user <id>] [--shared]

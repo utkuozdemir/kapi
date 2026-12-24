@@ -38,8 +38,8 @@ func TestBudgetEnforcementAndReset(t *testing.T) {
 
 	eng, err := policy.New(budgetTestConfig(), statePath, func() time.Time { return now })
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
-	require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 
 	// Seed 20s for bob (below 30s session limit) and 60s for alice (admin).
 	eng.SeedBudgetUsage([]policy.ActiveTimeBucket{
@@ -56,24 +56,24 @@ func TestBudgetEnforcementAndReset(t *testing.T) {
 	})
 
 	// The usage of an admin is counted, but not blocked.
-	dec, lease := eng.Admit("alice", "alice_cli", "m1", nil)
+	dec, lease := eng.Admit("alice", "alice_cli", "mac/m1", nil)
 	require.True(t, dec.Allowed)
 	lease.Release()
 	alice := eng.StatusForUser("alice", "alice_cli")
-	require.True(t, alice.Available)
+	require.True(t, alice.Pools[0].Available)
 	require.InDelta(t, 2.0, alice.Budgets[0].Utilization, 0.001)
 	require.False(t, alice.Budgets[0].Enforced)
 	require.False(t, alice.Budgets[0].Exhausted)
 	require.Zero(t, alice.Budgets[0].AvailableAt)
 
 	// Bob runs a 15s request which exhausts the 30s session budget upon release.
-	dec, lease = eng.Admit("bob", "bob_cli", "m1", nil)
+	dec, lease = eng.Admit("bob", "bob_cli", "mac/m1", nil)
 	require.True(t, dec.Allowed)
 	now = now.Add(15 * time.Second)
 	lease.Release()
 
 	// Next request returns 429 budget_exceeded with NoRetry and no multi-minute Retry-After.
-	dec, lease = eng.Admit("bob", "bob_cli", "m1", nil)
+	dec, lease = eng.Admit("bob", "bob_cli", "mac/m1", nil)
 	require.False(t, dec.Allowed)
 	require.Nil(t, lease)
 	require.Equal(t, http.StatusTooManyRequests, dec.HTTPStatus)
@@ -84,15 +84,15 @@ func TestBudgetEnforcementAndReset(t *testing.T) {
 
 	// StatusForUser reports budget_exhausted.
 	st := eng.StatusForUser("bob", "bob_cli")
-	require.False(t, st.Available)
-	require.Equal(t, "budget_exhausted", st.Status)
-	require.NotNil(t, st.AvailableAt)
+	require.False(t, st.Pools[0].Available)
+	require.Equal(t, "budget_exhausted", st.Pools[0].Status)
+	require.NotNil(t, st.Pools[0].AvailableAt)
 	require.Len(t, st.Budgets, 2)
 	require.True(t, st.Budgets[0].Exhausted)
 
 	// Reset persists watermark in state.yaml and immediately allows bob again.
 	require.NoError(t, eng.ResetUserBudgets("bob"))
-	dec, lease = eng.Admit("bob", "bob_cli", "m1", nil)
+	dec, lease = eng.Admit("bob", "bob_cli", "mac/m1", nil)
 	require.True(t, dec.Allowed)
 	now = now.Add(5 * time.Second)
 	lease.Release()
@@ -100,8 +100,8 @@ func TestBudgetEnforcementAndReset(t *testing.T) {
 	// Restarting from statePath ignores pre-reset seeded usage.
 	eng2, err := policy.New(budgetTestConfig(), statePath, func() time.Time { return now })
 	require.NoError(t, err)
-	eng2.UpdateDiscoveredModels([]string{"m1"})
-	require.NoError(t, eng2.SetModelMemberEnabled("m1", true))
+	eng2.UpdateDiscoveredModels([]string{"mac/m1"})
+	require.NoError(t, eng2.SetModelMemberEnabled("mac/m1", true))
 	eng2.SeedBudgetUsage([]policy.ActiveTimeBucket{
 		{
 			UserID:     "bob",
@@ -111,7 +111,7 @@ func TestBudgetEnforcementAndReset(t *testing.T) {
 		{UserID: "bob", Minute: now.UnixNano() / int64(time.Minute), DurationNs: int64(25 * time.Second)},
 	})
 	st2 := eng2.StatusForUser("bob", "bob_cli")
-	require.True(t, st2.Available)
+	require.True(t, st2.Pools[0].Available)
 	require.Zero(t, st2.Budgets[0].UsedSeconds)
 }
 
@@ -120,7 +120,7 @@ func TestBudgetEnforcedPerUser(t *testing.T) {
 	clock := func() time.Time { return now }
 	statePath := filepath.Join(t.TempDir(), "state.yaml")
 	allowed := func(eng *policy.Engine, user string) bool {
-		dec, lease := eng.Admit(user, user+"_cli", "m1", nil)
+		dec, lease := eng.Admit(user, user+"_cli", "mac/m1", nil)
 		if lease != nil {
 			lease.Release()
 		}
@@ -131,8 +131,8 @@ func TestBudgetEnforcedPerUser(t *testing.T) {
 		eng, err := policy.New(cfg, statePath, clock)
 		require.NoError(t, err)
 		require.Empty(t, eng.StartupWarnings())
-		eng.UpdateDiscoveredModels([]string{"m1"})
-		require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+		eng.UpdateDiscoveredModels([]string{"mac/m1"})
+		require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 		eng.RecordBudgetUsage("alice", now, 36*time.Second)
 		eng.RecordBudgetUsage("bob", now, 36*time.Second)
 
@@ -213,10 +213,10 @@ func TestBudgetRoundTwoInvariants(t *testing.T) {
 		now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 		eng, err := policy.New(budgetTestConfig(), "", func() time.Time { return now })
 		require.NoError(t, err)
-		eng.UpdateDiscoveredModels([]string{"m1"})
-		require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+		eng.UpdateDiscoveredModels([]string{"mac/m1"})
+		require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 
-		dec, lease := eng.Admit("bob", "bob_cli", "m1", nil)
+		dec, lease := eng.Admit("bob", "bob_cli", "mac/m1", nil)
 		require.True(t, dec.Allowed)
 		now = now.Add(20 * time.Second)
 		require.NoError(t, eng.ResetUserBudgets("bob"))
@@ -231,13 +231,13 @@ func TestBudgetRoundTwoInvariants(t *testing.T) {
 		now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 		eng, err := policy.New(budgetTestConfig(), "", func() time.Time { return now })
 		require.NoError(t, err)
-		eng.UpdateDiscoveredModels([]string{"m1"})
-		require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+		eng.UpdateDiscoveredModels([]string{"mac/m1"})
+		require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 
 		eng.RecordBudgetUsage("bob", now, 30*time.Second)
 		// Window is 10m, bucket expires at 12:11:00. Set clock to 12:10:50.200 (9.8s wait).
 		now = time.Date(2026, 12, 20, 12, 10, 50, 200_000_000, time.UTC)
-		dec, _ := eng.Admit("bob", "bob_cli", "m1", nil)
+		dec, _ := eng.Admit("bob", "bob_cli", "mac/m1", nil)
 		require.False(t, dec.Allowed)
 		require.Equal(t, http.StatusTooManyRequests, dec.HTTPStatus)
 		require.Equal(t, 10, dec.RetryAfterSeconds)
@@ -252,8 +252,8 @@ func FuzzBudgetLedger(f *testing.F) {
 		now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 		eng, err := policy.New(budgetTestConfig(), "", func() time.Time { return now })
 		require.NoError(t, err)
-		eng.UpdateDiscoveredModels([]string{"m1"})
-		require.NoError(t, eng.SetModelMemberEnabled("m1", true))
+		eng.UpdateDiscoveredModels([]string{"mac/m1"})
+		require.NoError(t, eng.SetModelMemberEnabled("mac/m1", true))
 
 		for _, op := range ops {
 			switch op % 8 {
@@ -266,7 +266,7 @@ func FuzzBudgetLedger(f *testing.F) {
 					},
 				})
 			case 1:
-				dec, lease := eng.Admit("bob", "bob_cli", "m1", nil)
+				dec, lease := eng.Admit("bob", "bob_cli", "mac/m1", nil)
 				if dec.Allowed && lease != nil {
 					now = now.Add(time.Duration(op%25+1) * time.Second)
 					lease.Release()
@@ -394,7 +394,7 @@ func TestBuildBudgetReleases(t *testing.T) {
 	eng, err := policy.New(cfg, "", func() time.Time { return now })
 	require.NoError(t, err)
 	eng.RecordBudgetUsage("bob", now.Add(-time.Minute), 15*time.Second)
-	dec, _ := eng.Admit("bob", "bob_cli", "m1", nil)
+	dec, _ := eng.Admit("bob", "bob_cli", "mac/m1", nil)
 	require.False(t, dec.Allowed)
 	require.Equal(t, "budget_exceeded", dec.Reason)
 }

@@ -23,7 +23,8 @@ func newMCPTestServer(t *testing.T, mode string) (*httptest.Server, *policy.Engi
 	t.Helper()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.MCP.Mode = mode
 	cfg.Policy.Budgets = map[string]config.BudgetConfig{"session": {Window: time.Hour, MaxActiveTime: time.Minute}}
 	cfg.Users = map[string]config.UserConfig{
@@ -35,13 +36,13 @@ func newMCPTestServer(t *testing.T, mode string) (*httptest.Server, *policy.Engi
 
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 
 	store, err := activity.Open(activity.Options{Path: ":memory:", Capacity: 50})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	srv, err := admin.New(eng, nil, nil, store, nil)
+	srv, err := admin.New(eng, nil, store, nil)
 	require.NoError(t, err)
 	srv.SetMeta(admin.Meta{Version: "test", Config: &cfg})
 	require.NoError(t, srv.SetMCPMode(mode))
@@ -151,14 +152,14 @@ func TestMCPReadOnlyAndReadWrite(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, status)
 	rwTools := out["result"].(map[string]any)["tools"].([]any)
-	require.Len(t, rwTools, 24)
+	require.Len(t, rwTools, 23)
 
 	toolNames := make(map[string]bool, len(rwTools))
 	for _, item := range rwTools {
 		toolNames[item.(map[string]any)["name"].(string)] = true
 	}
-	require.True(t, toolNames["set_group_capacity"])
-	require.True(t, toolNames["reset_group_capacity"])
+	require.True(t, toolNames["set_pool_capacity"])
+	require.True(t, toolNames["reset_pool_capacity"])
 
 	status, out = mcpPost(t, rwURL, "", map[string]any{
 		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -190,12 +191,13 @@ func FuzzMCPHandler(f *testing.F) {
 	f.Add("POST", "", []byte(`{bad json`))
 
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.DefaultUpstreams = []string{"mac"}
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleMember}}
 	cfg.Clients = map[string]config.ClientConfig{"c": {User: "alice", Key: "k"}}
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(f, err)
-	srv, err := admin.New(eng, nil, nil, nil, nil)
+	srv, err := admin.New(eng, nil, nil, nil)
 	require.NoError(f, err)
 	require.NoError(f, srv.SetMCPMode(config.MCPModeReadWrite))
 	handler := srv.Handler()

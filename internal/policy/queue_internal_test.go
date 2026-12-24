@@ -18,9 +18,8 @@ func newQueueTestEngine(t *testing.T, maxConc int, timeout time.Duration, nowFn 
 	t.Helper()
 
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
-	cfg.Upstream.MaxConcurrentRequests = maxConc
-	cfg.Upstream.QueueTimeout = timeout
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.Pools = map[string]config.PoolConfig{"mac": {MaxConcurrentRequests: maxConc, QueueTimeout: &timeout}}
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleMember},
@@ -35,7 +34,7 @@ func newQueueTestEngine(t *testing.T, maxConc int, timeout time.Duration, nowFn 
 
 	eng, err := New(cfg, "", nowFn)
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 
 	return eng
 }
@@ -44,11 +43,11 @@ func TestQueueDisabledByDefault(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	eng := newQueueTestEngine(t, 1, 0, func() time.Time { return now })
 
-	dec1, lease1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	dec1, lease1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.True(t, dec1.Allowed)
 	defer lease1.Release()
 
-	dec2, lease2 := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+	dec2, lease2 := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.False(t, dec2.Allowed)
 	require.Equal(t, "server_busy", dec2.Reason)
 	require.Nil(t, lease2)
@@ -59,8 +58,8 @@ func TestQueueFewestActiveFirstAndNoBarging(t *testing.T) {
 	eng := newQueueTestEngine(t, 2, 5*time.Second, func() time.Time { return now })
 
 	// Alice holds both slots.
-	_, a1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
-	_, a2 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	_, a1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
+	_, a2 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.NotNil(t, a1)
 	require.NotNil(t, a2)
 
@@ -73,23 +72,23 @@ func TestQueueFewestActiveFirstAndNoBarging(t *testing.T) {
 
 	// Alice queues first, Bob queues second.
 	go func() {
-		dec, l := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+		dec, l := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 		order <- res{who: "alice", dec: dec, lease: l}
 	}()
 	require.Eventually(t, func() bool {
-		return eng.Snapshot().Groups[0].QueuedRequests == 1
+		return eng.Snapshot().Pools[0].QueuedRequests == 1
 	}, time.Second, 2*time.Millisecond)
 
 	go func() {
-		dec, l := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+		dec, l := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 		order <- res{who: "bob", dec: dec, lease: l}
 	}()
 	require.Eventually(t, func() bool {
-		return eng.Snapshot().Groups[0].QueuedRequests == 2
+		return eng.Snapshot().Pools[0].QueuedRequests == 2
 	}, time.Second, 2*time.Millisecond)
 
 	// Fresh Carol arrival cannot barge ahead of waiters even with a direct Admit call.
-	decBarged, lBarged := eng.AdmitWithOptions("carol", "carol_cli", "m1", func() {}, AdmitOptions{})
+	decBarged, lBarged := eng.AdmitWithOptions("carol", "carol_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.False(t, decBarged.Allowed)
 	require.Equal(t, "server_busy", decBarged.Reason)
 	require.Nil(t, lBarged)
@@ -107,7 +106,7 @@ func TestQueueFewestActiveFirstAndNoBarging(t *testing.T) {
 
 	first.lease.Release()
 	second.lease.Release()
-	require.Equal(t, 0, eng.Snapshot().Groups[0].QueuedRequests)
+	require.Equal(t, 0, eng.Snapshot().Pools[0].QueuedRequests)
 }
 
 func TestQueueUsersTakeTurnsWithSingleSlot(t *testing.T) {
@@ -119,17 +118,17 @@ func TestQueueUsersTakeTurnsWithSingleSlot(t *testing.T) {
 		lease *Lease
 	}
 	order := make(chan res, 4)
-	_, lease := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	_, lease := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.NotNil(t, lease)
 
 	// Alice queues three requests before Bob queues his only one.
 	for i, who := range []string{"alice", "alice", "alice", "bob"} {
 		go func() {
-			_, l := eng.AdmitWait(t.Context(), who, who+"_cli", "m1", func() {}, AdmitOptions{})
+			_, l := eng.AdmitWait(t.Context(), who, who+"_cli", "mac/m1", func() {}, AdmitOptions{})
 			order <- res{who: who, lease: l}
 		}()
 		require.Eventually(t, func() bool {
-			return eng.Snapshot().Groups[0].QueuedRequests == i+1
+			return eng.Snapshot().Pools[0].QueuedRequests == i+1
 		}, time.Second, 2*time.Millisecond)
 	}
 
@@ -148,21 +147,21 @@ func TestQueueUsersTakeTurnsWithSingleSlot(t *testing.T) {
 func TestQueueLengthIsBounded(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	eng := newQueueTestEngine(t, 1, 5*time.Second, func() time.Time { return now })
-	_, lease := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	_, lease := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.NotNil(t, lease)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
 	for range maxQueuedRequests {
 		wg.Go(func() {
-			_, _ = eng.AdmitWait(ctx, "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+			_, _ = eng.AdmitWait(ctx, "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 		})
 	}
 	require.Eventually(t, func() bool {
-		return eng.Snapshot().Groups[0].QueuedRequests == maxQueuedRequests
+		return eng.Snapshot().Pools[0].QueuedRequests == maxQueuedRequests
 	}, time.Second, 2*time.Millisecond)
 
-	dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+	dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.False(t, dec.Allowed)
 	require.Equal(t, "server_busy", dec.Reason)
 	require.Equal(t, http.StatusServiceUnavailable, dec.HTTPStatus)
@@ -176,18 +175,18 @@ func TestQueuePolicyRecheckCancelAndTimeout(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	eng := newQueueTestEngine(t, 1, 80*time.Millisecond, func() time.Time { return now })
 
-	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.NotNil(t, l1)
 
 	// Waiter canceled by client context returns 499 and frees RAM guard.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancelDone := make(chan Decision, 1)
 	go func() {
-		dec, _ := eng.AdmitWait(ctx, "bob", "bob_cli", "m1", func() {}, AdmitOptions{BodyBytes: 1024})
+		dec, _ := eng.AdmitWait(ctx, "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{BodyBytes: 1024})
 		cancelDone <- dec
 	}()
 	require.Eventually(t, func() bool {
-		return eng.Snapshot().Groups[0].QueuedRequests == 1
+		return eng.Snapshot().Pools[0].QueuedRequests == 1
 	}, time.Second, 2*time.Millisecond)
 	cancel()
 	cDec := <-cancelDone
@@ -202,7 +201,7 @@ func TestQueuePolicyRecheckCancelAndTimeout(t *testing.T) {
 	// Waiter that hits queue timeout returns 503 server_busy.
 	timeoutDone := make(chan Decision, 1)
 	go func() {
-		dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+		dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 		timeoutDone <- dec
 	}()
 	tDec := <-timeoutDone
@@ -215,11 +214,11 @@ func TestQueuePolicyRecheckCancelAndTimeout(t *testing.T) {
 	// Maintenance enabled while queued immediately drains parked waiters with maintenance denial.
 	maintDone := make(chan Decision, 1)
 	go func() {
-		dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+		dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 		maintDone <- dec
 	}()
 	require.Eventually(t, func() bool {
-		return eng.Snapshot().Groups[0].QueuedRequests == 1
+		return eng.Snapshot().Pools[0].QueuedRequests == 1
 	}, time.Second, 2*time.Millisecond)
 	require.NoError(t, eng.SetMaintenance(true, "updating"))
 	mDec := <-maintDone
@@ -233,7 +232,7 @@ func TestQueueRAMGuard(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	eng := newQueueTestEngine(t, 1, 5*time.Second, func() time.Time { return now })
 
-	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.NotNil(t, l1)
 
 	done := make(chan Decision, 1)
@@ -242,7 +241,7 @@ func TestQueueRAMGuard(t *testing.T) {
 			t.Context(),
 			"bob",
 			"bob_cli",
-			"m1",
+			"mac/m1",
 			func() {},
 			AdmitOptions{BodyBytes: int(maxQueuedBodyBytes)},
 		)
@@ -252,11 +251,11 @@ func TestQueueRAMGuard(t *testing.T) {
 		done <- dec
 	}()
 	require.Eventually(t, func() bool {
-		return eng.Snapshot().Groups[0].QueuedRequests == 1
+		return eng.Snapshot().Pools[0].QueuedRequests == 1
 	}, time.Second, 2*time.Millisecond)
 
 	// A second waiter that pushes past 64 MiB is rejected immediately with server_busy.
-	decOver, lOver := eng.AdmitWait(t.Context(), "carol", "carol_cli", "m1", func() {}, AdmitOptions{BodyBytes: 1})
+	decOver, lOver := eng.AdmitWait(t.Context(), "carol", "carol_cli", "mac/m1", func() {}, AdmitOptions{BodyBytes: 1})
 	require.False(t, decOver.Allowed)
 	require.Equal(t, "server_busy", decOver.Reason)
 	require.Nil(t, lOver)
@@ -275,18 +274,18 @@ func TestAdaptiveRetryAfterEWMA(t *testing.T) {
 
 	// Warm up EWMA with 6 completions of ~40s each.
 	for range 6 {
-		dec, l := eng.AdmitWithOptions("alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+		dec, l := eng.AdmitWithOptions("alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 		require.True(t, dec.Allowed)
 		now = now.Add(40 * time.Second)
 		l.Release()
 	}
 
 	// Hold slot for 10s -> remaining EWMA is ~30s, so Retry-After should exceed the static 15s cap.
-	dec, l := eng.AdmitWithOptions("alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	dec, l := eng.AdmitWithOptions("alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.True(t, dec.Allowed)
 	now = now.Add(10 * time.Second)
 
-	denied, _ := eng.AdmitWithOptions("bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+	denied, _ := eng.AdmitWithOptions("bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.False(t, denied.Allowed)
 	require.Equal(t, "server_busy", denied.Reason)
 	require.GreaterOrEqual(t, denied.RetryAfterSeconds, 25)
@@ -294,14 +293,15 @@ func TestAdaptiveRetryAfterEWMA(t *testing.T) {
 	l.Release()
 }
 
-func TestGroupCapacityOverridesAndDrain(t *testing.T) {
+func TestPoolCapacityOverridesAndDrain(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	statePath := filepath.Join(t.TempDir(), "state.yaml")
 
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
-	cfg.Upstream.MaxConcurrentRequests = 1
-	cfg.Upstream.QueueTimeout = 5 * time.Second
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.Pools = map[string]config.PoolConfig{
+		"mac": {MaxConcurrentRequests: 1, QueueTimeout: new(5 * time.Second)},
+	}
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleMember},
@@ -316,15 +316,15 @@ func TestGroupCapacityOverridesAndDrain(t *testing.T) {
 
 	eng, err := New(cfg, statePath, func() time.Time { return now })
 	require.NoError(t, err)
-	eng.UpdateDiscoveredModels([]string{"m1"})
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
 
 	// Invalid overrides are rejected.
-	require.ErrorIs(t, eng.SetGroupCapacity("default", -1, new(time.Duration(0))), ErrInvalidCapacity)
-	require.ErrorIs(t, eng.SetGroupCapacity("default", 2, new(-time.Second)), ErrInvalidCapacity)
-	require.ErrorIs(t, eng.SetGroupCapacity("unknown", 2, new(time.Duration(0))), ErrGroupNotFound)
+	require.ErrorIs(t, eng.SetPoolCapacity("mac", -1, new(time.Duration(0))), ErrInvalidCapacity)
+	require.ErrorIs(t, eng.SetPoolCapacity("mac", 2, new(-time.Second)), ErrInvalidCapacity)
+	require.ErrorIs(t, eng.SetPoolCapacity("unknown", 2, new(time.Duration(0))), ErrPoolNotFound)
 
 	// Park two waiters behind Alice's active request.
-	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.NotNil(t, l1)
 
 	type admitted struct {
@@ -334,11 +334,11 @@ func TestGroupCapacityOverridesAndDrain(t *testing.T) {
 	bobCh := make(chan admitted, 1)
 	carolCh := make(chan admitted, 1)
 	go func() {
-		dec, l := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+		dec, l := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 		bobCh <- admitted{dec: dec, lease: l}
 	}()
 	go func() {
-		dec, l := eng.AdmitWait(t.Context(), "carol", "carol_cli", "m1", func() {}, AdmitOptions{})
+		dec, l := eng.AdmitWait(t.Context(), "carol", "carol_cli", "mac/m1", func() {}, AdmitOptions{})
 		carolCh <- admitted{dec: dec, lease: l}
 	}()
 	require.Eventually(t, func() bool {
@@ -355,16 +355,16 @@ func TestGroupCapacityOverridesAndDrain(t *testing.T) {
 	require.NotZero(t, bobQueuedID)
 
 	// Raising cap to 0 (unlimited) immediately drains all parked waiters and keeps their IDs.
-	require.NoError(t, eng.SetGroupCapacity("default", 0, new(time.Duration(0))))
+	require.NoError(t, eng.SetPoolCapacity("mac", 0, new(time.Duration(0))))
 	bRes := <-bobCh
 	cRes := <-carolCh
 	require.True(t, bRes.dec.Allowed)
 	require.True(t, cRes.dec.Allowed)
 
 	snap := eng.Snapshot()
-	require.True(t, snap.Groups[0].CapacityOverridden)
-	require.Equal(t, 0, snap.Groups[0].MaxConcurrentRequests)
-	require.Zero(t, snap.Groups[0].QueueTimeout)
+	require.True(t, snap.Pools[0].CapacityOverridden)
+	require.Equal(t, 0, snap.Pools[0].MaxConcurrentRequests)
+	require.Zero(t, snap.Pools[0].QueueTimeout)
 	foundSameID := false
 	for _, req := range snap.ActiveRequestList {
 		if req.ID == bobQueuedID && req.UserID == "bob" {
@@ -374,32 +374,32 @@ func TestGroupCapacityOverridesAndDrain(t *testing.T) {
 	require.True(t, foundSameID, "waiter ID must stay stable across promotion")
 
 	// Lowering cap while requests are active lets them keep running.
-	require.NoError(t, eng.SetGroupCapacity("default", 1, new(15*time.Second)))
-	require.Equal(t, 3, eng.Snapshot().CountedActiveInFlight)
+	require.NoError(t, eng.SetPoolCapacity("mac", 1, new(15*time.Second)))
+	require.Equal(t, 3, eng.Snapshot().Pools[0].CountedActiveInFlight)
 
 	l1.Release()
 	bRes.lease.Release()
 	cRes.lease.Release()
 
 	// Matching configured defaults removes the override automatically.
-	require.NoError(t, eng.SetGroupCapacity("default", 1, new(5*time.Second)))
-	require.False(t, eng.Snapshot().Groups[0].CapacityOverridden)
+	require.NoError(t, eng.SetPoolCapacity("mac", 1, new(5*time.Second)))
+	require.False(t, eng.Snapshot().Pools[0].CapacityOverridden)
 
-	// Reset is idempotent for known groups and 404 for unknown groups.
-	require.NoError(t, eng.ResetGroupCapacity("default"))
-	require.ErrorIs(t, eng.ResetGroupCapacity("missing"), ErrGroupNotFound)
+	// Reset is idempotent for known pools and 404 for unknown pools.
+	require.NoError(t, eng.ResetPoolCapacity("mac"))
+	require.ErrorIs(t, eng.ResetPoolCapacity("missing"), ErrPoolNotFound)
 }
 
 func TestCancelAndAbortQueuedWaiters(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	eng := newQueueTestEngine(t, 1, 5*time.Second, func() time.Time { return now })
 
-	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.NotNil(t, l1)
 
 	bobDone := make(chan Decision, 1)
 	go func() {
-		dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+		dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 		bobDone <- dec
 	}()
 	require.Eventually(t, func() bool {
@@ -416,22 +416,23 @@ func TestCancelAndAbortQueuedWaiters(t *testing.T) {
 
 	bobDone2 := make(chan Decision, 1)
 	go func() {
-		dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+		dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 		bobDone2 <- dec
 	}()
 	require.Eventually(t, func() bool {
 		return len(eng.Snapshot().QueuedRequests) == 1
 	}, time.Second, 2*time.Millisecond)
 
-	require.Equal(t, 1, eng.AbortRequestsInGroup("default"), "waiting requests are not canceled")
+	require.Equal(t, 1, eng.AbortRequestsInPool("mac"), "waiting requests are not canceled")
 	l1.Release()
 	require.True(t, (<-bobDone2).Allowed)
 }
 
 func TestReloadDropsInvalidCapacityOverrides(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "state.yaml")
-	raw := `group_capacity_overrides:
-  default:
+	raw := `version: 1
+pool_capacity_overrides:
+  mac:
     max_concurrent_requests: 3
     max_queued_requests: 3
     queue_timeout: soon
@@ -442,22 +443,23 @@ func TestReloadDropsInvalidCapacityOverrides(t *testing.T) {
 	require.NoError(t, os.WriteFile(statePath, []byte(raw), 0o600))
 
 	cfg := config.Default()
-	cfg.Upstream.URL = "http://127.0.0.1:8000"
-	cfg.Upstream.MaxConcurrentRequests = 2
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
+	cfg.Pools = map[string]config.PoolConfig{"mac": {MaxConcurrentRequests: 2}}
 	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleMember}}
 	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "k-a"}}
 
 	eng, err := New(cfg, statePath, time.Now)
 	require.NoError(t, err)
 	snap := eng.Snapshot()
-	require.Equal(t, 2, snap.Groups[0].MaxConcurrentRequests)
-	require.False(t, snap.Groups[0].CapacityOverridden)
+	require.Equal(t, 2, snap.Pools[0].MaxConcurrentRequests)
+	require.False(t, snap.Pools[0].CapacityOverridden)
 	require.Len(t, eng.StartupWarnings(), 2)
 
 	// An override matching configured defaults is removed cleanly on startup with no warning.
 	matchStatePath := filepath.Join(t.TempDir(), "state-match.yaml")
-	matchRaw := `group_capacity_overrides:
-  default:
+	matchRaw := `version: 1
+pool_capacity_overrides:
+  mac:
     max_concurrent_requests: 2
     max_queued_requests: 0
     queue_timeout: 4m
@@ -465,33 +467,33 @@ func TestReloadDropsInvalidCapacityOverrides(t *testing.T) {
 	require.NoError(t, os.WriteFile(matchStatePath, []byte(matchRaw), 0o600))
 	matchEng, err := New(cfg, matchStatePath, time.Now)
 	require.NoError(t, err)
-	require.False(t, matchEng.Snapshot().Groups[0].CapacityOverridden)
+	require.False(t, matchEng.Snapshot().Pools[0].CapacityOverridden)
 	require.Empty(t, matchEng.StartupWarnings())
 }
 
-func TestGroupCapacityPersistFailureRollsBack(t *testing.T) {
+func TestPoolCapacityPersistFailureRollsBack(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 	eng := newQueueTestEngine(t, 1, 5*time.Second, func() time.Time { return now })
 	// Point stateFile at an existing directory so atomic write/rename fails.
 	eng.stateFile = dir
 
-	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	_, l1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.NotNil(t, l1)
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+		_, _ = eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 	}()
 	require.Eventually(t, func() bool {
 		return len(eng.Snapshot().QueuedRequests) == 1
 	}, time.Second, 2*time.Millisecond)
 
-	require.Error(t, eng.SetGroupCapacity("default", 0, new(time.Duration(0))))
+	require.Error(t, eng.SetPoolCapacity("mac", 0, new(time.Duration(0))))
 	snap := eng.Snapshot()
-	require.False(t, snap.Groups[0].CapacityOverridden)
-	require.Equal(t, 1, snap.Groups[0].MaxConcurrentRequests)
+	require.False(t, snap.Pools[0].CapacityOverridden)
+	require.Equal(t, 1, snap.Pools[0].MaxConcurrentRequests)
 	require.Len(t, snap.QueuedRequests, 1)
 
 	l1.Release()
@@ -518,11 +520,11 @@ func assertQueueFuzzInvariants(t *testing.T, eng *Engine) {
 func runQueueFuzzCapacityOp(eng *Engine, op byte) {
 	switch op % 3 {
 	case 0:
-		_ = eng.SetGroupCapacity("default", 0, new(time.Duration(0)))
+		_ = eng.SetPoolCapacity("mac", 0, new(time.Duration(0)))
 	case 1:
-		_ = eng.SetGroupCapacity("default", 1, new(20*time.Millisecond))
+		_ = eng.SetPoolCapacity("mac", 1, new(20*time.Millisecond))
 	default:
-		_ = eng.ResetGroupCapacity("default")
+		_ = eng.ResetPoolCapacity("mac")
 	}
 }
 
@@ -533,7 +535,7 @@ func runQueueFuzzCancelOp(eng *Engine) {
 
 		return
 	}
-	_ = eng.AbortRequestsInGroup("default")
+	_ = eng.AbortRequestsInPool("mac")
 }
 
 func FuzzQueueTransitions(f *testing.F) {
@@ -567,7 +569,7 @@ func FuzzQueueTransitions(f *testing.F) {
 				wg.Add(1)
 				go func(uid, cid string, bodyBytes int) {
 					defer wg.Done()
-					dec, l := eng.AdmitWait(ctx, uid, cid, "m1", func() {}, AdmitOptions{BodyBytes: bodyBytes})
+					dec, l := eng.AdmitWait(ctx, uid, cid, "mac/m1", func() {}, AdmitOptions{BodyBytes: bodyBytes})
 					if dec.Allowed && l != nil {
 						mu.Lock()
 						leases = append(leases, l)
@@ -624,9 +626,9 @@ func FuzzQueueTransitions(f *testing.F) {
 		mu.Unlock()
 
 		eng.mu.Lock()
-		require.Empty(t, eng.waiters["default"])
+		require.Empty(t, eng.waiters["mac"])
 		require.Equal(t, int64(0), eng.queuedBodyBytes)
-		require.Equal(t, 0, eng.countedActiveInGroupLocked("default"))
+		require.Equal(t, 0, eng.countedActiveInPoolLocked("mac"))
 		eng.mu.Unlock()
 	})
 }

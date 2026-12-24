@@ -161,12 +161,9 @@ export interface components {
             now: string;
             me: components["schemas"]["MemberCaller"];
             maintenance: components["schemas"]["Maintenance"];
-            upstream: components["schemas"]["MemberUpstream"];
-            upstreams?: components["schemas"]["MemberUpstream"][];
-            /** @description Per-group availability and access level when multiple groups are configured. */
-            groups?: components["schemas"]["MemberGroupStatus"][];
-            concurrency: components["schemas"]["Concurrency"];
-            access_level?: components["schemas"]["MemberAccessLevel"];
+            upstreams: components["schemas"]["MemberUpstream"][];
+            /** @description The pools in which the caller can use a model, each with the caller's access. Admins get all pools. */
+            pools: components["schemas"]["MemberPoolStatus"][];
             /** @description Maximum number of self-service API keys a user may hold. Zero disables creating new keys. */
             max_api_keys: number;
             /** @description Public API-key inference proxy URL (from ui.proxy_url) when configured. */
@@ -182,7 +179,7 @@ export interface components {
             id: number;
             client: string;
             model: string;
-            group: components["schemas"]["ID"];
+            pool: components["schemas"]["ID"];
             /** Format: date-time */
             queued_at: string;
             /**
@@ -203,11 +200,6 @@ export interface components {
             /** @enum {string} */
             role: "admin" | "member";
             client: string;
-            /** @enum {string} */
-            access: "allowed" | "low" | "high" | "top" | "exclusive" | "waiting" | "paused";
-            /** Format: date-time */
-            available_at?: string;
-            indefinite?: boolean;
             pause?: components["schemas"]["Pause"];
             clients: components["schemas"]["Client"][];
             /** Format: int64 */
@@ -254,7 +246,7 @@ export interface components {
              */
             seconds: number;
         };
-        MemberGroupStatus: {
+        MemberPoolStatus: {
             id: components["schemas"]["ID"];
             name: string;
             /** @enum {string} */
@@ -267,19 +259,19 @@ export interface components {
             available_at?: string;
             indefinite?: boolean;
             concurrency: components["schemas"]["Concurrency"];
-            /** @description Number of requests which wait in the queue of this group. */
+            /** @description Number of requests which wait in the queue of this pool. */
             queued_requests?: number;
             access_level?: components["schemas"]["MemberAccessLevel"];
         };
         MemberUpstream: {
-            id?: string;
-            name?: string;
-            type?: string;
-            group?: string;
+            id: string;
+            name: string;
+            type: string;
+            pool: string;
             healthy: boolean;
             /** Format: date-time */
             checked_at?: string;
-            model_count?: number;
+            model_count: number;
         };
         /** @description The caller's own access level. Omitted for normal access. */
         MemberAccessLevel: {
@@ -293,7 +285,10 @@ export interface components {
             until?: string;
         };
         MemberModel: {
+            /** @description The full name, `<upstream>/<model>`. */
             id: string;
+            /** @description The name without the upstream. Present only when this name leads to this model. */
+            short_name?: string;
             /** @description Whether the authenticated caller is currently allowed to call this model. False when disabled by admin. */
             enabled: boolean;
             /** @description Present and true only for admin callers when the model is turned off for members. */
@@ -304,9 +299,8 @@ export interface components {
              */
             disabled_since?: string;
             kind?: components["schemas"]["ModelKind"];
-            upstream?: string;
-            upstreams?: string[];
-            group?: string;
+            upstream: string;
+            pool: string;
             url?: string;
             tags?: string[];
             scores?: components["schemas"]["ModelScores"];

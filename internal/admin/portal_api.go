@@ -42,8 +42,6 @@ func (c portalControlAPI) GetMyStatus(
 		return nil, err
 	}
 
-	c.s.maybeLazyRefresh(ctx)
-
 	return portalapi.GetMyStatus200JSONResponse(c.s.buildMemberStatus(caller)), nil
 }
 
@@ -410,55 +408,22 @@ func (s *Server) buildMemberStatus(caller PortalCaller) portalapi.MemberStatus {
 	}
 
 	me, meBudgets := buildMemberCaller(snap, caller)
-	upGroupMap := s.upstreamGroupMap()
-	memberGroups := s.buildMemberGroups(
+	memberPools := buildMemberPools(
 		snap,
 		caller.UserID,
 		allowedModels,
 		me.Role == portalapi.Admin,
-		upGroupMap,
 		meBudgets,
 	)
-	myReqs, activeUsers := buildMemberActivitySummary(snap.ActiveRequestList, caller.UserID, me.Role == portalapi.Admin)
-	topUpstream, upstreams := s.buildMemberUpstreams(snap, allowedModels, upGroupMap)
-	models := s.buildMemberModels(snap, allowedModels, me.Role == portalapi.Admin, upGroupMap)
+	myReqs, activeUsers := buildMemberActivitySummary(
+		snap.ActiveRequestList, memberPools, caller.UserID, me.Role == portalapi.Admin,
+	)
+	models := s.buildMemberModels(snap, allowedModels, me.Role == portalapi.Admin)
 
 	maxAPIKeys := s.engine.MaxUserAPIKeys()
 	var proxyURL *string
 	if maxAPIKeys > 0 || slices.ContainsFunc(me.Clients, func(c portalapi.Client) bool { return c.Key != nil }) {
 		proxyURL = optional(sanitizePublicProxyURL(s.meta.ProxyURL))
-	}
-
-	conc := portalapi.Concurrency{
-		InFlight: snap.TotalActiveInFlight,
-		Counted:  snap.CountedActiveInFlight,
-		Max:      snap.MaxConcurrentRequests,
-	}
-	if snap.LiveStreamingRequests > 0 {
-		st := snap.LiveStreamingRequests
-		conc.Streaming = &st
-	}
-	if snap.LiveStreamedTokens > 0 {
-		toks := snap.LiveStreamedTokens
-		conc.StreamedTokens = &toks
-	}
-
-	accessLevel := memberAccessLevel(snap.AccessLevels, caller.UserID)
-	if memberGroups != nil {
-		conc.InFlight = 0 // only of the groups which the member can see
-		for _, g := range *memberGroups {
-			conc.InFlight += g.Concurrency.InFlight
-		}
-		if len(*memberGroups) == 1 {
-			g0 := (*memberGroups)[0]
-			accessLevel = g0.AccessLevel
-			conc.Counted = g0.Concurrency.Counted
-			conc.Max = g0.Concurrency.Max
-		} else {
-			accessLevel = nil
-			conc.Counted = 0
-			conc.Max = 0
-		}
 	}
 
 	return portalapi.MemberStatus{
@@ -469,11 +434,8 @@ func (s *Server) buildMemberStatus(caller PortalCaller) portalapi.MemberStatus {
 			Enabled: snap.Maintenance,
 			Reason:  optional(snap.MaintenanceReason),
 		},
-		Upstream:    topUpstream,
-		Upstreams:   upstreams,
-		Groups:      memberGroups,
-		Concurrency: conc,
-		AccessLevel: accessLevel,
+		Upstreams:   buildMemberUpstreams(snap, memberPools, allowedModels),
+		Pools:       memberPools,
 		MaxApiKeys:  maxAPIKeys,
 		ProxyUrl:    proxyURL,
 		Models:      models,
@@ -483,48 +445,28 @@ func (s *Server) buildMemberStatus(caller PortalCaller) portalapi.MemberStatus {
 	}
 }
 
-func (s *Server) upstreamGroupMap() map[string]string {
-	m := make(map[string]string)
-	if s.meta.Config != nil {
-		for _, nu := range s.meta.Config.ResolvedUpstreams() {
-			m[nu.ID] = nu.Config.Group
-		}
+func upstreamPools(snap policy.Snapshot) map[string]string {
+	m := make(map[string]string, len(snap.Upstreams))
+	for _, u := range snap.Upstreams {
+		m[u.ID] = u.Pool
 	}
 
 	return m
 }
 
-func visibleMemberGroups(
-	snap policy.Snapshot,
-	allowedModels map[string]bool,
-	upstreamGroupMap map[string]string,
-	isAdmin bool,
-) map[string]bool {
-	visible := make(map[string]bool)
+// visibleMemberPools returns the pools in which the caller can use a model. Admins get all pools.
+func visibleMemberPools(snap policy.Snapshot, allowedModels map[string]bool, isAdmin bool) []policy.PoolSnapshot {
+	poolOf := upstreamPools(snap)
+	used := make(map[string]bool)
+	for m := range allowedModels {
+		upstreamID, _ := config.SplitModelID(m)
+		used[poolOf[upstreamID]] = true
+	}
 	if isAdmin {
-		for _, g := range snap.Groups {
-			visible[g.ID] = true
-		}
-
-		return visible
+		return snap.Pools
 	}
 
-	for m, allowed := range allowedModels {
-		if !allowed {
-			continue
-		}
-		uid := snap.ModelUpstreams[m]
-		if uid == "" {
-			if cands := snap.ModelUpstreamLists[m]; len(cands) > 0 {
-				uid = cands[0]
-			}
-		}
-		if gid := upstreamGroupMap[uid]; gid != "" {
-			visible[gid] = true
-		}
-	}
-
-	return visible
+	return slices.DeleteFunc(slices.Clone(snap.Pools), func(p policy.PoolSnapshot) bool { return !used[p.ID] })
 }
 
 // memberAccessLevel returns the caller's own level, and how many users have a higher one.
@@ -552,7 +494,7 @@ func memberQueue(list []policy.QueuedRequestSnapshot, callerID string) *[]portal
 			Id:        int64(q.ID), //nolint:gosec // request IDs are a counter that never reaches 2^63
 			Client:    q.ClientID,
 			Model:     q.Model,
-			Group:     q.Group,
+			Pool:      q.Pool,
 			QueuedAt:  q.QueuedAt,
 			TimeoutAt: q.TimeoutAt,
 			Reason:    portalapi.MemberQueuedRequestReason(q.Reason),
@@ -565,36 +507,36 @@ func memberQueue(list []policy.QueuedRequestSnapshot, callerID string) *[]portal
 	return &out
 }
 
-func applyMemberGroupAccess(
-	out *portalapi.MemberGroupStatus,
-	g policy.GroupSnapshot,
+func applyMemberPoolAccess(
+	out *portalapi.MemberPoolStatus,
+	g policy.PoolSnapshot,
 	state policy.AccessState,
 	pauseReason string,
 	isAdmin bool,
 ) {
 	switch state {
 	case policy.AccessAllowed:
-		out.Access = portalapi.MemberGroupStatusAccessAllowed
+		out.Access = portalapi.MemberPoolStatusAccessAllowed
 		out.Available = true
 		out.Status = optional("available")
 	case policy.AccessLow:
-		out.Access = portalapi.MemberGroupStatusAccessLow
+		out.Access = portalapi.MemberPoolStatusAccessLow
 		out.Available = true
 		out.Status = optional("low")
 	case policy.AccessHigh:
-		out.Access = portalapi.MemberGroupStatusAccessHigh
+		out.Access = portalapi.MemberPoolStatusAccessHigh
 		out.Available = true
 		out.Status = optional("high")
 	case policy.AccessTop:
-		out.Access = portalapi.MemberGroupStatusAccessTop
+		out.Access = portalapi.MemberPoolStatusAccessTop
 		out.Available = true
 		out.Status = optional("top")
 	case policy.AccessExclusive:
-		out.Access = portalapi.MemberGroupStatusAccessExclusive
+		out.Access = portalapi.MemberPoolStatusAccessExclusive
 		out.Available = true
 		out.Status = optional("exclusive")
 	case policy.AccessDeniedExclusive:
-		out.Access = portalapi.MemberGroupStatusAccessWaiting
+		out.Access = portalapi.MemberPoolStatusAccessWaiting
 		out.Available = false
 		out.Status = optional("exclusive_by_other")
 		holder := g.AccessLevels[0] // exclusive is the highest level
@@ -603,25 +545,20 @@ func applyMemberGroupAccess(
 		}
 		out.AvailableAt = optional(holder.Until.UTC())
 	case policy.AccessDeniedBlocked, policy.AccessDeniedBlockedIndef:
-		out.Access = portalapi.MemberGroupStatusAccessPaused
+		out.Access = portalapi.MemberPoolStatusAccessPaused
 		out.Available = false
 		out.Status = optional("paused")
 		out.Reason = optional(pauseReason)
 	}
 }
 
-func (s *Server) buildMemberGroups(
+func buildMemberPools(
 	snap policy.Snapshot,
 	callerID string,
 	allowedModels map[string]bool,
 	isAdmin bool,
-	upGroupMap map[string]string,
 	budgets []policy.BudgetStatus,
-) *[]portalapi.MemberGroupStatus {
-	if len(snap.Groups) <= 1 {
-		return nil
-	}
-
+) []portalapi.MemberPoolStatus {
 	var pauseReason string
 	for _, u := range snap.Users {
 		if u.ID == callerID {
@@ -640,22 +577,21 @@ func (s *Server) buildMemberGroups(
 		}
 	}
 
-	visibleGroups := visibleMemberGroups(snap, allowedModels, upGroupMap, isAdmin)
-	out := make([]portalapi.MemberGroupStatus, 0, len(snap.Groups))
-	for _, g := range snap.Groups {
-		if !visibleGroups[g.ID] {
-			continue
-		}
-		item := portalapi.MemberGroupStatus{
+	out := make([]portalapi.MemberPoolStatus, 0, len(snap.Pools))
+	for _, g := range visibleMemberPools(snap, allowedModels, isAdmin) {
+		item := portalapi.MemberPoolStatus{
 			Id:        g.ID,
 			Name:      g.Name,
-			Access:    portalapi.MemberGroupStatusAccessAllowed,
+			Access:    portalapi.MemberPoolStatusAccessAllowed,
 			Available: true,
 			Status:    optional("available"),
 			Concurrency: portalapi.Concurrency{
 				InFlight: g.TotalActiveInFlight,
 				Counted:  g.CountedActiveInFlight,
 				Max:      g.MaxConcurrentRequests,
+
+				Streaming:      optional(g.StreamingRequests),
+				StreamedTokens: optional(g.StreamedTokens),
 			},
 		}
 		item.AccessLevel = memberAccessLevel(g.AccessLevels, callerID)
@@ -663,11 +599,11 @@ func (s *Server) buildMemberGroups(
 			q := g.QueuedRequests
 			item.QueuedRequests = &q
 		}
-		applyMemberGroupStatus(&item, snap, g, callerID, pauseReason, exhaustedBudget, isAdmin)
+		applyMemberPoolStatus(&item, snap, g, callerID, pauseReason, exhaustedBudget, isAdmin)
 		out = append(out, item)
 	}
 
-	return &out
+	return out
 }
 
 func buildMemberCaller(
@@ -683,24 +619,6 @@ func buildMemberCaller(
 
 			break
 		}
-	}
-
-	access := portalapi.MemberCallerAccessAllowed
-	switch meSnap.AccessState {
-	case policy.AccessLow:
-		access = portalapi.MemberCallerAccessLow
-	case policy.AccessHigh:
-		access = portalapi.MemberCallerAccessHigh
-	case policy.AccessTop:
-		access = portalapi.MemberCallerAccessTop
-	case policy.AccessExclusive:
-		access = portalapi.MemberCallerAccessExclusive
-	case policy.AccessDeniedExclusive:
-		access = portalapi.MemberCallerAccessWaiting
-	case policy.AccessDeniedBlocked, policy.AccessDeniedBlockedIndef:
-		access = portalapi.MemberCallerAccessPaused
-	case policy.AccessAllowed:
-		access = portalapi.MemberCallerAccessAllowed
 	}
 
 	clients := make([]portalapi.Client, 0, len(meSnap.Clients))
@@ -726,18 +644,6 @@ func buildMemberCaller(
 		}
 	}
 
-	var availableAt *time.Time
-	var indef *bool
-	switch meSnap.AvailableAt {
-	case -1:
-		v := true
-		indef = &v
-	case 0:
-	default:
-		t := time.Unix(meSnap.AvailableAt, 0).UTC()
-		availableAt = &t
-	}
-
 	role := portalapi.Member
 	if caller.Role == "admin" || (foundMe && meSnap.Role == "admin") {
 		role = portalapi.Admin
@@ -748,9 +654,6 @@ func buildMemberCaller(
 		Name:            caller.UserName,
 		Role:            role,
 		Client:          caller.ClientID,
-		Access:          access,
-		AvailableAt:     availableAt,
-		Indefinite:      indef,
 		Pause:           pause,
 		Clients:         clients,
 		SessionRequests: meSnap.SessionRequests,
@@ -791,13 +694,15 @@ func buildMemberCaller(
 	return me, meSnap.Budgets
 }
 
+// buildMemberActivitySummary returns the running requests of the caller, and the active users in the given pools.
 func buildMemberActivitySummary(
-	list []policy.ActiveRequestSnapshot, callerID string, isAdmin bool,
+	list []policy.ActiveRequestSnapshot, pools []portalapi.MemberPoolStatus, callerID string, isAdmin bool,
 ) ([]portalapi.ActiveRequest, []string) {
 	activeByID := make(map[string]string)
 	myReqs := []portalapi.ActiveRequest{}
 	for _, r := range list {
-		if r.UserID != "" && r.UserName != "" {
+		visible := slices.ContainsFunc(pools, func(p portalapi.MemberPoolStatus) bool { return p.Id == r.Pool })
+		if visible && r.UserID != "" && r.UserName != "" {
 			activeByID[r.UserID] = r.UserName
 		}
 		if r.UserID == callerID {
@@ -844,16 +749,16 @@ func buildMemberActivitySummary(
 	return myReqs, activeUsers
 }
 
-func applyMemberGroupStatus(
-	item *portalapi.MemberGroupStatus,
+func applyMemberPoolStatus(
+	item *portalapi.MemberPoolStatus,
 	snap policy.Snapshot,
-	g policy.GroupSnapshot,
+	g policy.PoolSnapshot,
 	callerID, pauseReason string,
 	exhaustedBudget *policy.BudgetStatus,
 	isAdmin bool,
 ) {
 	if snap.Maintenance {
-		item.Access = portalapi.MemberGroupStatusAccessWaiting
+		item.Access = portalapi.MemberPoolStatusAccessWaiting
 		item.Available = false
 		item.Status = optional("maintenance")
 		item.Reason = optional(snap.MaintenanceReason)
@@ -861,8 +766,8 @@ func applyMemberGroupStatus(
 		item.Indefinite = &v
 		return
 	}
-	if stMap := snap.GroupUserAccess[g.ID]; stMap != nil {
-		applyMemberGroupAccess(item, g, stMap[callerID], pauseReason, isAdmin)
+	if stMap := snap.PoolUserAccess[g.ID]; stMap != nil {
+		applyMemberPoolAccess(item, g, stMap[callerID].State, pauseReason, isAdmin)
 	}
 	if item.Available && exhaustedBudget != nil {
 		item.Available = false
@@ -875,62 +780,42 @@ func applyMemberGroupStatus(
 	}
 }
 
-func (s *Server) buildMemberUpstreams(
-	snap policy.Snapshot, allowedModels map[string]bool, upGroupMap map[string]string,
-) (portalapi.MemberUpstream, *[]portalapi.MemberUpstream) {
+// buildMemberUpstreams returns the upstreams of the given pools, without internal URLs and error texts.
+func buildMemberUpstreams(
+	snap policy.Snapshot, pools []portalapi.MemberPoolStatus, allowedModels map[string]bool,
+) []portalapi.MemberUpstream {
 	// Count only models accessible to the caller so hidden model counts cannot leak.
-	countsByUpstream := make(map[string]int)
-	for _, m := range snap.DiscoveredModels {
-		if !allowedModels[m] {
+	counts := make(map[string]int)
+	for m := range allowedModels {
+		upstreamID, _ := config.SplitModelID(m)
+		counts[upstreamID]++
+	}
+
+	out := make([]portalapi.MemberUpstream, 0, len(snap.Upstreams))
+	for _, u := range snap.Upstreams {
+		if !slices.ContainsFunc(pools, func(p portalapi.MemberPoolStatus) bool { return p.Id == u.Pool }) {
 			continue
 		}
-		if upID := snap.ModelUpstreams[m]; upID != "" {
-			countsByUpstream[upID]++
-		}
+		out = append(out, portalapi.MemberUpstream{
+			Id:         u.ID,
+			Name:       u.Name,
+			Type:       u.Type,
+			Pool:       u.Pool,
+			Healthy:    u.Healthy,
+			CheckedAt:  optional(u.LastCheck),
+			ModelCount: counts[u.ID],
+		})
 	}
 
-	topID := defaultUpstreamID(s.meta.UpstreamURL, snap.Upstreams)
-	topCount := countsByUpstream[topID]
-	if len(snap.Upstreams) <= 1 {
-		topCount = len(allowedModels)
-	}
-
-	// Redacted upstream summaries: never expose internal URLs or raw error text.
-	topUpstream := portalapi.MemberUpstream{
-		Id:         optional(topID),
-		Name:       optional(s.meta.UpstreamName),
-		Type:       optional(s.meta.UpstreamType),
-		Healthy:    snap.Upstream.Healthy,
-		CheckedAt:  optional(snap.Upstream.LastCheck),
-		ModelCount: optional(topCount),
-	}
-
-	var upstreams *[]portalapi.MemberUpstream
-	if len(snap.Upstreams) > 0 {
-		list := make([]portalapi.MemberUpstream, 0, len(snap.Upstreams))
-		for _, u := range snap.Upstreams {
-			list = append(list, portalapi.MemberUpstream{
-				Id:         optional(u.ID),
-				Name:       optional(u.Name),
-				Type:       optional(u.Type),
-				Group:      optional(upGroupMap[u.ID]),
-				Healthy:    u.Healthy,
-				CheckedAt:  optional(u.LastCheck),
-				ModelCount: optional(countsByUpstream[u.ID]),
-			})
-		}
-		upstreams = &list
-	}
-
-	return topUpstream, upstreams
+	return out
 }
 
 func (s *Server) buildMemberModels(
 	snap policy.Snapshot,
 	allowedModels map[string]bool,
 	isAdmin bool,
-	upGroupMap map[string]string,
 ) []portalapi.MemberModel {
+	poolOf := upstreamPools(snap)
 	allowedList := make([]string, 0, len(allowedModels))
 	for _, m := range snap.DiscoveredModels {
 		if allowedModels[m] {
@@ -946,7 +831,7 @@ func (s *Server) buildMemberModels(
 		if allowed {
 			rank = ranks[m]
 		}
-		models = append(models, s.buildMemberModel(snap, m, allowed, isAdmin, rank, scoredTotal, upGroupMap))
+		models = append(models, s.buildMemberModel(snap, m, allowed, isAdmin, rank, scoredTotal, poolOf))
 	}
 
 	return models
@@ -959,7 +844,7 @@ func (s *Server) buildMemberModel(
 	isAdmin bool,
 	rank int,
 	scoredTotal int,
-	upGroupMap map[string]string,
+	poolOf map[string]string,
 ) portalapi.MemberModel {
 	mc := s.meta.Models[modelID]
 	kind := portalapi.Chat
@@ -969,24 +854,14 @@ func (s *Server) buildMemberModel(
 		kind = portalapi.ModelKind(dk)
 	}
 
-	var modelUpstreams *[]string
-	var groupID string
-	if allowed {
-		if cands := snap.ModelUpstreamLists[modelID]; len(cands) > 1 {
-			cp := slices.Clone(cands)
-			modelUpstreams = &cp
-		}
-		if primary := snap.ModelUpstreams[modelID]; primary != "" {
-			groupID = upGroupMap[primary]
-		}
-	}
+	upstreamID, _ := config.SplitModelID(modelID)
 	pm := portalapi.MemberModel{
 		Id:        modelID,
 		Enabled:   allowed,
 		Kind:      &kind,
-		Upstream:  optional(snap.ModelUpstreams[modelID]),
-		Upstreams: modelUpstreams,
-		Group:     optional(groupID),
+		ShortName: optional(snap.ModelShortNames[modelID]),
+		Upstream:  upstreamID,
+		Pool:      poolOf[upstreamID],
 		Url:       optional(resolveModelURL(modelID, mc.URL, s.meta.ModelURLTemplate)),
 	}
 	if isAdmin && !snap.ModelMemberEnabled[modelID] {
@@ -1061,5 +936,3 @@ func memberContextWindow(snap policy.Snapshot, modelID string, mc config.ModelCo
 
 	return nil
 }
-
-// Keep in sync with web/src/portalPreview.ts (admin read-only "View as user" preview).

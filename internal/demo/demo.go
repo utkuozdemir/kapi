@@ -24,7 +24,7 @@ const (
 	// ActivityCapacity is the number of requests which the demo keeps in memory.
 	ActivityCapacity = 30_000
 
-	chatUpstream  = "default"
+	chatUpstream  = "mac_studio"
 	imageUpstream = "images"
 	keyPrefix     = "sk-demo-"
 )
@@ -141,6 +141,10 @@ func (m model) upstream() string {
 	}
 
 	return chatUpstream
+}
+
+func (m model) fullName() string {
+	return config.ModelID(m.upstream(), m.id)
 }
 
 func modelByID(id string) model {
@@ -265,18 +269,20 @@ func BuildConfig(proxyListen, adminListen string, servers *Servers) config.Confi
 	cfg.AdminListen = adminListen
 	cfg.StateFile = ""
 	cfg.Storage = config.StorageConfig{Path: ":memory:", Retention: historyDays * 24 * time.Hour}
-	cfg.Upstream.Name = "mac-studio"
-	cfg.Upstream.Type = "omlx"
-	cfg.Upstream.URL = servers.Chat.URL
-	cfg.Upstream.MaxConcurrentRequests = 8
-	cfg.Upstreams = map[string]config.NamedUpstreamConfig{
+	cfg.Upstreams = map[string]config.UpstreamConfig{
+		chatUpstream: {Name: "mac-studio", Type: "omlx", URL: servers.Chat.URL},
 		imageUpstream: {
 			Name:             "image-server",
 			Type:             "generic",
 			URL:              servers.Images.URL,
+			Pool:             chatUpstream,
 			DefaultModelKind: string(activity.KindImage),
 		},
 	}
+	cfg.Pools = map[string]config.PoolConfig{
+		chatUpstream: {Name: "mac-studio", MaxConcurrentRequests: 8},
+	}
+	cfg.DefaultUpstreams = []string{chatUpstream, imageUpstream}
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Policy.MaxUserAPIKeys = 5
 	cfg.Policy.Budgets = map[string]config.BudgetConfig{
@@ -295,12 +301,8 @@ func BuildConfig(proxyListen, adminListen string, servers *Servers) config.Confi
 	cfg.Clients = map[string]config.ClientConfig{}
 	for _, u := range users {
 		cfg.Users[u.id] = config.UserConfig{Name: u.name, Role: u.role}
-		for i, id := range u.clients() {
-			client := config.ClientConfig{User: u.id, Key: keyPrefix + id}
-			if i == 0 {
-				client.Identity = u.id + "@example.com"
-			}
-			cfg.Clients[id] = client
+		for _, id := range u.clients() {
+			cfg.Clients[id] = config.ClientConfig{User: u.id, Key: keyPrefix + id}
 		}
 	}
 
@@ -319,7 +321,7 @@ func BuildConfig(proxyListen, adminListen string, servers *Servers) config.Confi
 				Tools: new(true), Reasoning: new(true), Vision: new(m.apiType == "vlm"),
 			}
 		}
-		cfg.Models[m.id] = mc
+		cfg.Models[m.fullName()] = mc
 	}
 
 	return cfg
@@ -330,24 +332,24 @@ func Seed(store *activity.Store, engine *policy.Engine, now time.Time) error {
 	discovered := make([]policy.DiscoveredModel, 0, len(models))
 	for _, m := range models {
 		discovered = append(discovered, policy.DiscoveredModel{
-			ID: m.id, Kind: string(m.kind), Upstream: m.upstream(), ContextWindow: m.contextWindow,
+			ID: m.fullName(), Kind: string(m.kind), ContextWindow: m.contextWindow,
 		})
 	}
 	engine.UpdateDiscoveredModelsWithMeta(discovered)
 
-	if err := engine.SetModelMemberEnabled(decision, false); err != nil {
+	if err := engine.SetModelMemberEnabled(modelByID(decision).fullName(), false); err != nil {
 		return err
 	}
 	if err := engine.SetUserModelAccessBatch([]policy.UserModelAccessRule{
-		{User: "frank", Model: decision, Access: policy.ModelAccessAllow},
-		{User: "elena", Model: qwen4, Access: policy.ModelAccessDeny},
+		{User: "frank", Model: modelByID(decision).fullName(), Access: policy.ModelAccessAllow},
+		{User: "elena", Model: modelByID(qwen4).fullName(), Access: policy.ModelAccessDeny},
 	}); err != nil {
 		return err
 	}
-	if err := engine.SetAccessLevel("", "david", policy.AccessLevelHigh, 2*time.Hour); err != nil {
+	if err := engine.SetAccessLevel(chatUpstream, "david", policy.AccessLevelHigh, 2*time.Hour); err != nil {
 		return err
 	}
-	if err := engine.SetAccessLevel("", "frank", policy.AccessLevelLow, 0); err != nil {
+	if err := engine.SetAccessLevel(chatUpstream, "frank", policy.AccessLevelLow, 0); err != nil {
 		return err
 	}
 	if err := engine.SetUserPauseWithReason("grace", 4*24*time.Hour, "", "On vacation"); err != nil {

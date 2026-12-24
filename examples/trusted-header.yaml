@@ -14,9 +14,12 @@ trusted_header: Tailscale-User-Login
 # trusted_auto_provision: disabled # disabled, allow, or paused (creates member users in state.yaml)
 admin_listen: "127.0.0.1:9090"
 
-upstream:
-  type: omlx
-  url: http://127.0.0.1:8000
+upstreams:
+  mac:
+    type: omlx
+    url: http://127.0.0.1:8000
+
+default_upstreams: [mac]
 
 policy:
   max_user_api_keys: 0 # optional per-user cap for portal-minted API keys on --proxy-listen (0 disables)
@@ -28,14 +31,8 @@ users:
   alice:
     name: Alice
     role: admin
+    identity: alice@example.com # compared with Tailscale-User-Login, upper and lower case are the same
   bob:
     name: Bob
     role: member
-
-clients:
-  alice_tailnet:
-    user: alice
-    identity: alice@example.com # matched case-insensitively against Tailscale-User-Login
-  bob_tailnet:
-    user: bob
     identity: bob@example.com

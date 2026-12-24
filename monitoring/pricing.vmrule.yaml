@@ -8,19 +8,19 @@ spec:
       interval: 1m
       rules:
         # Static USD-per-token reference prices (keep retired models listed so historical queries remain intact).
-        # Replace model names and prices to match your upstream models.
+        # Replace the names (the upstream, a slash and the model) and the prices with those of your models.
         - record: kapi_model_price_usd_per_token
           expr: vector(0.000000024)
           labels:
-            model: "example-model-a"
+            model: "mac/example-model-a"
             kind: "input"
         - record: kapi_model_price_usd_per_token
           expr: vector(0.0000000012)
           labels:
-            model: "example-model-a"
+            model: "mac/example-model-a"
             kind: "cache_read"
         - record: kapi_model_price_usd_per_token
           expr: vector(0.000000144)
           labels:
-            model: "example-model-a"
+            model: "mac/example-model-a"
             kind: "output"

@@ -26,3 +26,7 @@ Built-in activity exploration and upcoming Usage panels need multi-day filtering
 ## Addendum (2026-12-23, ADR 0017)
 
 The browser demo uses `github.com/ncruces/go-sqlite3`, because `modernc.org/sqlite` does not support `js/wasm`. All other builds keep `modernc.org/sqlite`.
+
+## Addendum (2026-12-24, ADR 0018)
+
+Schema version 5 replaces the names of **Models** in stored events with the full names of [ADR 0018](0018-pools-upstreams-models-and-names.md), once. `policy.activity_buffer_size` is now `storage.activity_buffer_size`.

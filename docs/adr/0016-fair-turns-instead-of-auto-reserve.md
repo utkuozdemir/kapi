@@ -137,3 +137,7 @@ The **Upstream** would load a **Model** to count tokens, and this could take the
 - Several **Upstreams** which share the memory of one host. An idle **Model** of one **Upstream** still takes memory which another **Upstream** needs.
 - Sending a signal to streaming clients while they wait. `kapi` would have to answer with `200` before it knows whether the request can run.
 - Choosing between several **Groups** for the same **Model**. The existing routing stays.
+
+## Addendum (2026-12-24, ADR 0018)
+
+[ADR 0018](0018-pools-upstreams-models-and-names.md) replaces the **Group** with the **Pool**, so `groups.<id>` in this document is now `pools.<id>`. Both memory limits apply when both are known: `pools.<id>.memory` to all **Models** of the **Pool**, and the reported one to the **Models** of the **Upstream**. `kapi_user_access_state` is removed, `kapi_pool_user_access_state` has the values for each **Pool**.

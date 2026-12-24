@@ -11,14 +11,14 @@ People who share an AI server compete for two things:
 
 Without `kapi`, the second request often fails with an error. With `kapi`, it waits until its model fits.
 
-A request starts when its model fits next to the models in use. All of these models together can take at most 90% of the memory. The rest is left for the context of the requests. A running request is never interrupted.
+A request starts when its model fits next to the models in use. All of these models together can take at most 90% of the memory. The rest is left for the context of the requests. A model which is alone always starts. A running request is never interrupted.
 
 To check this, `kapi` must know the memory limit and the sizes of the models:
 
 - `omlx` reports both. There is nothing to set.
-- For all other servers, set the limit in [`groups.<id>.memory`](CONFIGURE.md#groups). If the server does not report the size of a model, set [`models.<id>.memory`](CONFIGURE.md#models).
+- For all other servers, and when several servers share the memory, set the limit in [`pools.<id>.memory`](CONFIGURE.md#pools). If the server does not report the size of a model, set [`models.<id>.memory`](CONFIGURE.md#models).
 
-When the limit or the size is unknown, the request starts, and the AI server decides.
+When both limits are known, the model must fit into both. When the limit or the size is unknown, the request starts, and the AI server decides.
 
 ## Turns
 
@@ -30,7 +30,7 @@ When the models of two users do not fit together, the users take turns. For exam
 
 Turns only matter while somebody waits. A user who is alone can use everything for as long as they like.
 
-`groups.<id>.turn_duration` changes the 30 seconds. With longer turns, less time is lost to loading models, but the others wait longer.
+`pools.<id>.turn_duration` changes the 30 seconds. With longer turns, less time is lost to loading models, but the others wait longer.
 
 ## How long a request waits
 
@@ -38,7 +38,7 @@ A request waits for 4 minutes at most (`queue_timeout`). After that, the caller 
 
 Some tools give up after 5 minutes without an answer, so keep `queue_timeout` below that. With less than 2 minutes, some requests fail before their turn comes.
 
-Up to 32 requests can wait per group. `queue_timeout: 0s` turns the queue off.
+Up to 32 requests can wait per pool. `queue_timeout: 0s` turns the queue off.
 
 ## Requests at the same time
 
@@ -95,10 +95,16 @@ A paused user cannot send requests, either for a set time or until an admin resu
 
 Admins can always use every model.
 
-## Several machines
+## Several servers
 
-Servers which share the same hardware belong to one group. By default, there is one group, and all servers are in it. When your servers run on different machines, declare a [group](CONFIGURE.md#groups) for each machine. Each group has its own queue, memory limit and access levels. [examples/multi-host.yaml](../examples/multi-host.yaml) shows two machines.
+A **pool** is a set of servers which share the same memory and computing power. Each pool has its own queue, limits and access levels, and requests in different pools never wait for each other.
+
+Every server has its own pool. This is right for two machines ([two-machines.yaml](../examples/two-machines.yaml)), for two GPUs in one machine ([two-gpus.yaml](../examples/two-gpus.yaml)), and for a remote API ([remote-api.yaml](../examples/remote-api.yaml)).
+
+When two servers run on the same machine, put them into one [pool](CONFIGURE.md#pools) and set its `memory` ([two-servers.yaml](../examples/two-servers.yaml)). Otherwise, each of them loads models as if it were alone.
+
+Usage limits, pauses and maintenance apply to all pools.
 
 ## Further reading
 
-[ADR 0016](adr/0016-fair-turns-instead-of-auto-reserve.md) has the exact rules and the reasons for them.
+[ADR 0016](adr/0016-fair-turns-instead-of-auto-reserve.md) has the exact rules and the reasons for them. [ADR 0018](adr/0018-pools-upstreams-models-and-names.md) explains pools and model names.

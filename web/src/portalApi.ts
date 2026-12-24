@@ -2,7 +2,7 @@ import { apiRequest } from './api'
 import type { components } from './portal.api.gen'
 
 export type MemberStatus = components['schemas']['MemberStatus']
-export type MemberGroupStatus = components['schemas']['MemberGroupStatus']
+export type MemberPoolStatus = components['schemas']['MemberPoolStatus']
 export type MemberCaller = components['schemas']['MemberCaller']
 export type MemberAccessLevel = components['schemas']['MemberAccessLevel']
 export type MemberModel = components['schemas']['MemberModel']
