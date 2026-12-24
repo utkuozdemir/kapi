@@ -276,6 +276,8 @@ func configurePragmas(ctx context.Context, db *sql.DB, isDisk bool) error {
 	pragmas := []string{
 		`PRAGMA busy_timeout = 5000`,
 		`PRAGMA foreign_keys = ON`,
+		// a container with a read-only filesystem has no directory for temporary files
+		`PRAGMA temp_store = MEMORY`,
 	}
 	if isDisk {
 		pragmas = append(pragmas,
