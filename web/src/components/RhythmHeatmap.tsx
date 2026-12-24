@@ -15,6 +15,15 @@ export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProp
   const [activeDays, setActiveDays] = useState(0)
 
   useEffect(() => {
+    // Preview without a user would fall back to /me/usage and show the
+    // admin's own report, so render nothing instead.
+    if (previewMode && !userId) {
+      setDays(null)
+      return
+    }
+    setDays(null)
+    setStreak(0)
+    setActiveDays(0)
     const ctrl = new AbortController()
     const tzOffsetMinutes = -new Date().getTimezoneOffset()
     const load = previewMode && userId
@@ -23,7 +32,7 @@ export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProp
     void load
       .then((rep) => {
         if (ctrl.signal.aborted) return
-        setDays(buildDayCounts(rep.timeseries))
+        setDays(buildDayCounts(rep.timeseries, new Date(), 30, tzOffsetMinutes, previewMode ? userId : undefined))
         setStreak(rep.records?.current_streak_days ?? 0)
         setActiveDays(rep.records?.active_days ?? 0)
       })
@@ -36,7 +45,9 @@ export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProp
   if (!days || days.length === 0) return null
 
   const max = Math.max(1, ...days.map((d) => d.count))
-  const firstMondayOffset = (new Date(`${days[0].key}T12:00:00`).getDay() + 6) % 7
+  const [y, m, d] = days[0].key.split('-').map(Number)
+  const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay() // 0 Sun
+  const firstMondayOffset = (weekday + 6) % 7
   const cells: (DayCount | null)[] = [...Array<null>(firstMondayOffset).fill(null), ...days]
   const activeCount = days.filter((d) => d.count > 0).length
   const summary =

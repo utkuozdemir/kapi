@@ -17,11 +17,13 @@ test('heatLevel scales by the busiest day and stays empty at zero', () => {
   assert.equal(heatLevel(0, 0), 0)
 })
 
-test('buildDayCounts sums series per local day and fills the last 30 days', () => {
-  const today = new Date(2026, 11, 24, 12)
+test('buildDayCounts sums series per offset day regardless of process timezone', () => {
+  const now = new Date('2026-12-24T11:00:00Z')
   const counts = buildDayCounts(
     ts('2026-12-22T00:00:00+01:00,2026-12-23T00:00:00+01:00,2026-12-24T00:00:00+01:00', [[2, 0, 5], [1, 3, 1]]),
-    today,
+    now,
+    30,
+    60,
   )
   assert.equal(counts.length, 30)
   assert.equal(counts[27].count, 3)
@@ -30,11 +32,26 @@ test('buildDayCounts sums series per local day and fills the last 30 days', () =
   assert.equal(counts[0].count, 0)
 })
 
-test('buildDayCounts ignores unparseable timestamps and missing report', () => {
-  const today = new Date(2026, 11, 24, 12)
-  assert.equal(buildDayCounts(undefined, today).every((d) => d.count === 0), true)
-  assert.equal(
-    buildDayCounts(ts('not-a-date', [[7]]), today).every((d) => d.count === 0),
-    true,
+test('buildDayCounts selects one user series when asked', () => {
+  const now = new Date('2026-12-24T11:00:00Z')
+  const counts = buildDayCounts(
+    {
+      timestamps: ['2026-12-24T00:00:00+01:00'],
+      series: [
+        { key: 'bob', requests: [4] },
+        { key: 'alice', requests: [99] },
+      ],
+    },
+    now,
+    1,
+    60,
+    'bob',
   )
+  assert.equal(counts[0].count, 4)
+})
+
+test('buildDayCounts ignores unparseable timestamps and missing report', () => {
+  const now = new Date('2026-12-24T11:00:00Z')
+  assert.equal(buildDayCounts(undefined, now, 30, 60).every((d) => d.count === 0), true)
+  assert.equal(buildDayCounts(ts('not-a-date', [[7]]), now, 30, 60).every((d) => d.count === 0), true)
 })
