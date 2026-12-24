@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
 import { accessLevelLabel, accessLevelTone } from '../accessLevels'
 import {
@@ -31,6 +31,7 @@ import {
   waitReasonLabel,
 } from '../format'
 import {
+  getMyActivity,
   cancelMyRequest,
   getMyUsage,
   getPortalSharedUsage,
@@ -41,6 +42,7 @@ import {
   type PortalSharedUsageReport,
   type PortalUsageReport,
 } from '../portalApi'
+import { watchPhases, watchTransition } from '../requestWatch'
 import { useHashScroll } from '../router'
 import { patchURL } from '../urlState'
 import { rowKeys } from '../components/rowKeys'
@@ -135,6 +137,8 @@ export function PortalOverviewView({
   const [search, setSearch] = useState(urlQuery)
   const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null)
   const [cancelingId, setCancelingId] = useState<number | null>(null)
+  const [watched, setWatched] = useState<ReadonlySet<number>>(new Set())
+  const prevPhases = useRef(new Map<number, 'queued' | 'running'>())
   const [recentEvents, setRecentEvents] = useState<AnyActivityEvent[]>([])
   const [recentTotal, setRecentTotal] = useState(0)
   const [myUsage7d, setMyUsage7d] = useState<AnyUsageReport | null>(null)
@@ -169,6 +173,62 @@ export function PortalOverviewView({
   }
 
   const queue = status.queue ?? []
+  const runningIds = status.requests.map((r) => r.id)
+  const queuedIds = queue.map((q) => q.id)
+  const modelById = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const r of status.requests) map.set(r.id, r.model)
+    for (const q of queue) map.set(q.id, q.model)
+    return map
+  }, [status.requests, queue])
+
+  const notifyWatch = (title: string, body: string) => {
+    onNotify?.('info', title)
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification(title, { body })
+    }
+  }
+
+  const toggleWatch = (id: number) => {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      void Notification.requestPermission()
+    }
+    setWatched((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (watched.size === 0) {
+      prevPhases.current = new Map()
+      return
+    }
+    const transition = watchTransition(prevPhases.current, queuedIds, runningIds)
+    prevPhases.current = watchPhases(watched, queuedIds, runningIds)
+    if (transition.started.length === 0 && transition.finished.length === 0 && transition.dropped.length === 0) {
+      return
+    }
+    for (const id of transition.started) {
+      notifyWatch('Request started', modelById.get(id) ?? `Request ${id}`)
+    }
+    for (const id of [...transition.finished, ...transition.dropped]) {
+      void getMyActivity(id)
+        .then((ev) => {
+          if (transition.finished.includes(id)) {
+            notifyWatch(ev.status >= 400 ? 'Request failed' : 'Request finished', `${ev.model} (${ev.status})`)
+          } else {
+            notifyWatch('Request left the queue', `${ev.model}: ${ev.reason ?? 'no longer waiting'}`)
+          }
+        })
+        .catch(() => {
+          notifyWatch(transition.finished.includes(id) ? 'Request finished' : 'Request left the queue', `Request ${id}`)
+        })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watched, queuedIds, runningIds])
   const showUpstreamCol = (status.upstreams?.length ?? 0) > 1
   const badge = accessLabel(status.me.access, Boolean(exhaustedBudgetSummary(status.me.budgets)))
   const scoreRanges = useMemo(() => computeScoreRanges(status.models), [status.models])
@@ -322,6 +382,22 @@ export function PortalOverviewView({
     } finally {
       setCancelingId(null)
     }
+  }
+
+  const watchButton = ({ id, model, client }: { id: number; model: string; client: string }) => {
+    const isWatched = watched.has(id)
+    return (
+      <button
+        type="button"
+        className={`btn sm${isWatched ? ' active' : ''}`}
+        aria-pressed={isWatched}
+        aria-label={isWatched ? `Stop watching the request of ${client} for ${model}` : `Watch the request of ${client} for ${model}`}
+        title={isWatched ? 'Stop watching this request' : 'Notify me when this request starts or finishes'}
+        onClick={() => toggleWatch(id)}
+      >
+        🔔
+      </button>
+    )
   }
 
   const cancelButtons = ({ id, model, client }: { id: number; model: string; client: string }) =>
@@ -533,7 +609,7 @@ export function PortalOverviewView({
                         </span>
                       </td>
                       <td class="right mono num">{formatElapsedMs(elapsed)}</td>
-                      {!previewMode && <td class="right">{cancelButtons(req)}</td>}
+                      {!previewMode && <td class="right">{watchButton(req)}{cancelButtons(req)}</td>}
                     </tr>
                   )
                 })}
@@ -552,7 +628,7 @@ export function PortalOverviewView({
                       {formatElapsedMs(Math.max(0, nowMs - Date.parse(q.queued_at)))} /{' '}
                       {formatElapsedMs(Date.parse(q.timeout_at) - Date.parse(q.queued_at))}
                     </td>
-                    {!previewMode && <td class="right">{cancelButtons(q)}</td>}
+                    {!previewMode && <td class="right">{watchButton(q)}{cancelButtons(q)}</td>}
                   </tr>
                 ))}
               </tbody>
