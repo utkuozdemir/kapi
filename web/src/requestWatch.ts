@@ -39,9 +39,11 @@ export function watchPhases(
   runningIds: readonly number[],
 ): Map<number, WatchPhase> {
   const phases = new Map<number, WatchPhase>()
+  const queued = new Set(queuedIds)
+  const running = new Set(runningIds)
   for (const id of watched) {
-    if (runningIds.includes(id)) phases.set(id, 'running')
-    else if (queuedIds.includes(id)) phases.set(id, 'queued')
+    if (running.has(id)) phases.set(id, 'running')
+    else if (queued.has(id)) phases.set(id, 'queued')
   }
   return phases
 }
