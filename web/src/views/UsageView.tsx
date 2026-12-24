@@ -1754,7 +1754,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                     text={
                       params.shared
                         ? 'In shared view, only your own rejection counts are shown when previewing as a user.'
-                        : 'Requests blocked by exclusive access, pauses, maintenance, disabled models, or concurrency limits.'
+                        : 'Requests blocked by exclusive access, pauses, maintenance, models which are not available, or concurrency limits.'
                     }
                     label="About policy denials"
                   />

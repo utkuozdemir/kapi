@@ -1290,6 +1290,7 @@ components:
           format: date-time
         upstream:
           type: string
+          description: Empty when the requested model is not known to `kapi`, or is not enabled for the user.
         listener:
           type: string
           enum: [proxy, trusted_proxy]
@@ -2197,6 +2198,11 @@ components:
           enum: [disabled, allow, paused]
         admin_listen:
           type: string
+        admin_hosts:
+          type: array
+          description: The public host names under which the admin address can be opened.
+          items:
+            type: string
         state_file:
           type: string
         storage:
@@ -2237,11 +2243,12 @@ components:
             $ref: "#/components/schemas/ConfigClient"
     ConfigMCP:
       type: object
-      required: [mode]
+      description: Omitted while MCP is off.
+      required: [role]
       properties:
-        mode:
+        role:
           type: string
-          enum: [disabled, read_only, read_write]
+          enum: [viewer, operator]
     ConfigBudget:
       type: object
       required: [window, max_active_time, enforce]

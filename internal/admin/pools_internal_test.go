@@ -48,7 +48,7 @@ func newMultiPoolTestServers(t *testing.T) (*Server, *policy.Engine, config.Conf
 
 func TestMultiPoolAdminAndPortalAPI(t *testing.T) {
 	srv, eng, cfg := newMultiPoolTestServers(t)
-	h := srv.Handler()
+	h := srv.LocalHandler()
 
 	// Unknown pool on DELETE /api/v1/requests -> 404.
 	rec := httptest.NewRecorder()
@@ -134,7 +134,7 @@ func TestAdminPortalPreviewEndpoint(t *testing.T) {
 		t.Fatalf("admin.New: %v", err)
 	}
 	srv.SetMeta(Meta{Config: &cfg, ProxyURL: "https://proxy.example/v1"})
-	h := srv.Handler()
+	h := srv.LocalHandler()
 
 	serve := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -203,7 +203,7 @@ func TestPortalPreviewUsesLatestExhaustedBudgetRecovery(t *testing.T) {
 	srv.SetMeta(Meta{Config: &cfg})
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/users/bob/portal-preview", nil)
 	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
+	srv.LocalHandler().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
 	}

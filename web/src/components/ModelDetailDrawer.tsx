@@ -86,9 +86,8 @@ export function ModelDetailDrawer({
         <div class="model-drawer">
           <div class="pill-list" style={{ marginBottom: '12px' }}>
             <KindPill kind={model.kind} />
-            {!model.enabled && <span class="pill">Disabled by admin</span>}
-            {model.enabled && model.admin_only && <span class="pill purple">Admin only</span>}
-            {model.enabled && <ModelRuntimeBadge runtime={model.runtime} />}
+            {model.admin_only && <span class="pill purple">Admin only</span>}
+            <ModelRuntimeBadge runtime={model.runtime} />
             {caps.map((cap) => (
               <span key={cap} class="pill info">
                 {cap}
@@ -97,18 +96,16 @@ export function ModelDetailDrawer({
           </div>
 
           <div class="row-actions" style={{ marginBottom: '14px', flexWrap: 'wrap' }}>
-            {model.enabled && (
-              <button
-                type="button"
-                class="btn sm primary"
-                onClick={() => {
-                  onClose()
-                  onNavigate(`/connect?model=${encodeURIComponent(model.id)}`)
-                }}
-              >
-                Use in Connect
-              </button>
-            )}
+            <button
+              type="button"
+              class="btn sm primary"
+              onClick={() => {
+                onClose()
+                onNavigate(`/connect?model=${encodeURIComponent(model.id)}`)
+              }}
+            >
+              Use in Connect
+            </button>
             <button
               type="button"
               class="btn sm"
@@ -144,15 +141,11 @@ export function ModelDetailDrawer({
           <dl class="dl">
             <dt>Status</dt>
             <dd>
-              {!model.enabled
+              {model.admin_only
                 ? model.disabled_since
-                  ? `Turned off for members (since ${formatTimestamp(model.disabled_since)})`
-                  : 'Turned off for members'
-                : model.admin_only
-                  ? model.disabled_since
-                    ? `Enabled for admins only (off for members since ${formatTimestamp(model.disabled_since)})`
-                    : 'Enabled for admins only'
-                  : 'Enabled'}
+                  ? `Enabled for admins only (off for members since ${formatTimestamp(model.disabled_since)})`
+                  : 'Enabled for admins only'
+                : 'Enabled'}
             </dd>
             {model.short_name && (
               <>
@@ -233,7 +226,7 @@ export function ModelDetailDrawer({
             )}
           </dl>
 
-          {model.enabled && (myStats || serverStats) && (
+          {(myStats || serverStats) && (
             <div class="drawer-section">
               <h3 class="drawer-section-title">7-day performance compared to the server</h3>
               <div class="table-wrap">

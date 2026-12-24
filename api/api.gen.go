@@ -66,21 +66,18 @@ func (e ActivityEventListener) Valid() bool {
 	}
 }
 
-// Defines values for ConfigMCPMode.
+// Defines values for ConfigMCPRole.
 const (
-	ConfigMCPModeDisabled  ConfigMCPMode = "disabled"
-	ConfigMCPModeReadOnly  ConfigMCPMode = "read_only"
-	ConfigMCPModeReadWrite ConfigMCPMode = "read_write"
+	Operator ConfigMCPRole = "operator"
+	Viewer   ConfigMCPRole = "viewer"
 )
 
-// Valid indicates whether the value is a known member of the ConfigMCPMode enum.
-func (e ConfigMCPMode) Valid() bool {
+// Valid indicates whether the value is a known member of the ConfigMCPRole enum.
+func (e ConfigMCPRole) Valid() bool {
 	switch e {
-	case ConfigMCPModeDisabled:
+	case Operator:
 		return true
-	case ConfigMCPModeReadOnly:
-		return true
-	case ConfigMCPModeReadWrite:
+	case Viewer:
 		return true
 	default:
 		return false
@@ -441,9 +438,11 @@ type ActivityEvent struct {
 	Status       int             `json:"status"`
 	Stream       bool            `json:"stream"`
 	TtftMs       *int64          `json:"ttft_ms,omitempty"`
-	Upstream     string          `json:"upstream"`
-	User         string          `json:"user"`
-	UserName     string          `json:"user_name"`
+
+	// Upstream Empty when the requested model is not known to `kapi`, or is not enabled for the user.
+	Upstream string `json:"upstream"`
+	User     string `json:"user"`
+	UserName string `json:"user_name"`
 }
 
 // ActivityEventListener defines model for ActivityEvent.Listener.
@@ -538,13 +537,13 @@ type ConfigClient struct {
 	User       string       `json:"user"`
 }
 
-// ConfigMCP defines model for ConfigMCP.
+// ConfigMCP Omitted while MCP is off.
 type ConfigMCP struct {
-	Mode ConfigMCPMode `json:"mode"`
+	Role ConfigMCPRole `json:"role"`
 }
 
-// ConfigMCPMode defines model for ConfigMCP.Mode.
-type ConfigMCPMode string
+// ConfigMCPRole defines model for ConfigMCP.Role.
+type ConfigMCPRole string
 
 // ConfigPolicy defines model for ConfigPolicy.
 type ConfigPolicy struct {
@@ -579,12 +578,16 @@ type ConfigStorage struct {
 
 // ConfigSummary defines model for ConfigSummary.
 type ConfigSummary struct {
+	// AdminHosts The public host names under which the admin address can be opened.
+	AdminHosts  *[]string      `json:"admin_hosts,omitempty"`
 	AdminListen string         `json:"admin_listen"`
 	Clients     []ConfigClient `json:"clients"`
 
 	// DefaultUpstreams The upstreams which a model name without an upstream can lead to, in this order.
-	DefaultUpstreams     *[]string                          `json:"default_upstreams,omitempty"`
-	MaxBodyBytes         int64                              `json:"max_body_bytes"`
+	DefaultUpstreams *[]string `json:"default_upstreams,omitempty"`
+	MaxBodyBytes     int64     `json:"max_body_bytes"`
+
+	// Mcp Omitted while MCP is off.
 	Mcp                  *ConfigMCP                         `json:"mcp,omitempty"`
 	Policy               ConfigPolicy                       `json:"policy"`
 	Pools                []ConfigPool                       `json:"pools"`

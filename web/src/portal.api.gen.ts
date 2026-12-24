@@ -289,13 +289,11 @@ export interface components {
             id: string;
             /** @description The name without the upstream. Present only when this name leads to this model. */
             short_name?: string;
-            /** @description Whether the authenticated caller is currently allowed to call this model. False when disabled by admin. */
-            enabled: boolean;
             /** @description Present and true only for admin callers when the model is turned off for members. */
             admin_only?: boolean;
             /**
              * Format: date-time
-             * @description Timestamp when the model was last turned off for members, when known.
+             * @description When the model was turned off for members. Present only for admin callers, when known.
              */
             disabled_since?: string;
             kind?: components["schemas"]["ModelKind"];
@@ -401,6 +399,7 @@ export interface components {
             id: number;
             /** Format: date-time */
             at: string;
+            /** @description Empty when the requested model is not known to `kapi`, or is not enabled for the user. */
             upstream: string;
             /** @enum {string} */
             listener?: "proxy" | "trusted_proxy";

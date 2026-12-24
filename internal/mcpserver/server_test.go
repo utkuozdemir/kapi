@@ -19,13 +19,13 @@ import (
 	"github.com/utkuozdemir/kapi/internal/policy"
 )
 
-func newMCPTestServer(t *testing.T, mode string) (*httptest.Server, *policy.Engine) {
+func newMCPTestServer(t *testing.T, role config.MCPRole) (*httptest.Server, *policy.Engine) {
 	t.Helper()
 
 	cfg := config.Default()
 	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
 	cfg.DefaultUpstreams = []string{"mac"}
-	cfg.MCP.Mode = mode
+	cfg.MCP.Role = role
 	cfg.Policy.Budgets = map[string]config.BudgetConfig{"session": {Window: time.Hour, MaxActiveTime: time.Minute}}
 	cfg.Users = map[string]config.UserConfig{
 		"alice": {Name: "Alice", Role: config.RoleMember},
@@ -45,7 +45,7 @@ func newMCPTestServer(t *testing.T, mode string) (*httptest.Server, *policy.Engi
 	srv, err := admin.New(eng, nil, store, nil)
 	require.NoError(t, err)
 	srv.SetMeta(admin.Meta{Version: "test", Config: &cfg})
-	require.NoError(t, srv.SetMCPMode(mode))
+	require.NoError(t, srv.SetMCPRole(role))
 
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -81,8 +81,8 @@ func mcpPost(t *testing.T, url, origin string, body any) (int, map[string]any) {
 	return resp.StatusCode, parsed
 }
 
-func TestMCPReadOnlyAndReadWrite(t *testing.T) {
-	roSrv, roEng := newMCPTestServer(t, config.MCPModeReadOnly)
+func TestMCPRoles(t *testing.T) {
+	roSrv, roEng := newMCPTestServer(t, config.MCPRoleViewer)
 	mcpURL := roSrv.URL + "/mcp"
 
 	// GET and DELETE return 405 in stateless mode.
@@ -144,7 +144,7 @@ func TestMCPReadOnlyAndReadWrite(t *testing.T) {
 	require.False(t, roEng.Snapshot().Maintenance)
 
 	// Read-write mode exposes all tools and executes validated writes.
-	rwSrv, rwEng := newMCPTestServer(t, config.MCPModeReadWrite)
+	rwSrv, rwEng := newMCPTestServer(t, config.MCPRoleOperator)
 	rwURL := rwSrv.URL + "/mcp"
 
 	status, out = mcpPost(t, rwURL, "", map[string]any{
@@ -199,7 +199,7 @@ func FuzzMCPHandler(f *testing.F) {
 	require.NoError(f, err)
 	srv, err := admin.New(eng, nil, nil, nil)
 	require.NoError(f, err)
-	require.NoError(f, srv.SetMCPMode(config.MCPModeReadWrite))
+	require.NoError(f, srv.SetMCPRole(config.MCPRoleOperator))
 	handler := srv.Handler()
 
 	f.Fuzz(func(_ *testing.T, method, origin string, body []byte) {
@@ -209,6 +209,7 @@ func FuzzMCPHandler(f *testing.F) {
 			method = http.MethodPost
 		}
 		req := httptest.NewRequestWithContext(context.Background(), method, "/mcp", bytes.NewReader(body))
+		req.Host = "localhost"
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		if origin != "" {

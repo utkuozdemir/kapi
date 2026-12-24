@@ -32,3 +32,7 @@ Administrators can adjust each contention group's `max_concurrent_requests` and 
 ## Addendum (2026-12-24, ADR 0018)
 
 [ADR 0018](0018-pools-upstreams-models-and-names.md) changes the shape of the config and adds a `version` to `state.yaml`. A file without the expected version stops the startup. `group_capacity_overrides` is now `pool_capacity_overrides`, and the API path is `/api/v1/pools/{pool}/capacity`. The keys in `state.yaml` which contain a **Model** use its full name.
+
+## Addendum (2026-12-25, ADR 0019)
+
+[ADR 0019](0019-settings-owners-and-member-view.md) defines which settings belong to the config files and which to `kapi`. `state.yaml` no longer contains a copy of `default_member_access` for each **Model**, only the decisions of admins.

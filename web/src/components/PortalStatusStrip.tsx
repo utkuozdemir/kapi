@@ -168,7 +168,7 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
     detail = exhaustedBudget.available_at
       ? `${exhaustedBudget.label} exhausted, available again at ${formatClockWithRemaining(exhaustedBudget.available_at, nowMs)}.`
       : `${exhaustedBudget.label} exhausted.`
-  } else if (!status.models.some((m) => m.enabled)) {
+  } else if (status.models.length === 0) {
     stateClass = 'state-maint'
     badgeTone = 'warn'
     badgeText = 'NO MODELS'

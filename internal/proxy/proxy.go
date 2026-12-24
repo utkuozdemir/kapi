@@ -694,10 +694,8 @@ func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredM
 		}
 
 		ctxWindow := item.ContextWindow
-		ctxFixed := false
 		if ctxWindow <= 0 && item.MaxModelLen > 0 {
 			ctxWindow = item.MaxModelLen
-			ctxFixed = true // the other fields can change when the model is loaded, e.g. on llama.cpp
 		}
 		if ctxWindow <= 0 {
 			ctxWindow = parseOptionalPositiveInt(item.ContextLength)
@@ -713,7 +711,6 @@ func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredM
 			ID:            config.ModelID(upstreamID, item.ID),
 			Kind:          kind,
 			ContextWindow: ctxWindow,
-			ContextFixed:  ctxFixed,
 			Capabilities:  caps,
 			LoadState:     parseLlamaCPPStatus(item.Status),
 		})
@@ -828,6 +825,9 @@ func (s *Server) recordRequest(cl clientEntry, rec activity.Record) {
 	if s.metrics != nil {
 		mrec := rec
 		mrec.ClientID = cl.metricsClient()
+		if rec.Upstream == "" {
+			mrec.Model = "" // clients can send any name, and each one would be a new time series
+		}
 		s.metrics.Record(mrec)
 	}
 }
@@ -891,8 +891,9 @@ func (s *Server) handleInference(
 		return
 	}
 
-	model, err := s.lookupModel(r.Context(), meta.Model)
+	model, err := s.lookupModel(r.Context(), cl.userID, meta.Model)
 	if err != nil {
+		s.recordUnknownModel(cl, listener, spec, meta, err)
 		writeLookupError(w, r, meta.Model, err)
 
 		return
@@ -935,7 +936,31 @@ func writeLookupError(w http.ResponseWriter, r *http.Request, name string, err e
 
 		return
 	}
-	writeError(w, r, http.StatusNotFound, "model_not_found", fmt.Sprintf("model %q not found", name), false)
+	writeError(w, r, http.StatusNotFound, policy.ReasonModelNotFound, policy.ModelNotFoundMessage(name), false)
+}
+
+// recordUnknownModel records the name which the client sent. Only the detail, which only admins see, tells whether the
+// model exists.
+func (s *Server) recordUnknownModel(
+	cl clientEntry, listener activity.Listener, spec routeSpec, meta usage.RequestMeta, err error,
+) {
+	if errors.Is(err, policy.ErrUpstreamUnknown) {
+		return
+	}
+	s.recordRequest(cl, activity.Record{
+		Listener:     listener,
+		UserID:       cl.userID,
+		UserName:     cl.userName,
+		ClientID:     cl.id,
+		Model:        meta.Model,
+		Endpoint:     string(spec.Endpoint),
+		Kind:         spec.Kind,
+		Stream:       meta.Stream,
+		Status:       http.StatusNotFound,
+		Denied:       true,
+		Reason:       policy.ReasonModelNotFound,
+		ReasonDetail: err.Error(),
+	})
 }
 
 func extractInferenceMeta(spec routeSpec, contentType string, body []byte) (usage.RequestMeta, string, string) {

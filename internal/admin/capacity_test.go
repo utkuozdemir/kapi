@@ -50,7 +50,7 @@ func newCapacityTestServer(t *testing.T) (*httptest.Server, *admin.Server, *poli
 	require.NoError(t, err)
 	srv.SetMeta(admin.Meta{Version: "test", Config: &cfg})
 
-	ts := httptest.NewServer(srv.Handler())
+	ts := httptest.NewServer(srv.LocalHandler())
 	t.Cleanup(ts.Close)
 
 	return ts, srv, eng
@@ -356,7 +356,7 @@ func FuzzPoolCapacityAPI(f *testing.F) {
 		)
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(w, req)
+		srv.LocalHandler().ServeHTTP(w, req)
 
 		require.Contains(t, []int{http.StatusNoContent, http.StatusBadRequest, http.StatusUnsupportedMediaType}, w.Code)
 	})

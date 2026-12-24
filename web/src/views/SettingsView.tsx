@@ -150,12 +150,18 @@ export function SettingsView({ status, search = '', hash = '', nowMs = Date.now(
               {cfg.trusted_auto_provision || 'disabled'}
             </span>
           </dd>
-          <dt>MCP mode</dt>
-          <dd class="mono">{cfg.mcp?.mode || 'disabled'}</dd>
+          <dt>MCP role</dt>
+          <dd class="mono">{cfg.mcp?.role || 'none (MCP is off)'}</dd>
           <dt>Max body</dt>
           <dd class="mono num">{formatBytes(cfg.max_body_bytes)}</dd>
           <dt>Admin listen</dt>
           <dd class="mono">{cfg.admin_listen}</dd>
+          {cfg.admin_hosts && cfg.admin_hosts.length > 0 && (
+            <>
+              <dt>Admin host names</dt>
+              <dd class="mono">{cfg.admin_hosts.join(', ')}</dd>
+            </>
+          )}
           <dt>State file</dt>
           <dd class="mono">{cfg.state_file || 'in-memory'}</dd>
           <dt>Event storage</dt>

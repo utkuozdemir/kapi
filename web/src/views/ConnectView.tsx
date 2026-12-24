@@ -281,7 +281,7 @@ export function ConnectView({
   }, [isAdminAPIKeyMode, adminProxyURL, showPortalAuthToggle, portalAuthTab, portalProxyURL, previewMode])
 
   const allModels: ConnectModel[] = useMemo(
-    () => (adminStatus ? adminStatus.models : (status?.models.filter((m) => m.enabled) ?? [])),
+    () => (adminStatus ? adminStatus.models : (status?.models ?? [])),
     [adminStatus, status],
   )
   const scoreRanges = useMemo(() => computeScoreRanges(allModels), [allModels])

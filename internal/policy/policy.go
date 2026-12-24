@@ -301,7 +301,6 @@ type DiscoveredModel struct {
 	ID            string // the full name
 	Kind          string
 	ContextWindow int
-	ContextFixed  bool // ContextWindow does not depend on whether the model is loaded
 	Capabilities  config.ModelCapabilities
 	LoadState     ModelLoadState
 }
@@ -350,7 +349,6 @@ type Snapshot struct {
 	ModelMemberChangedAt map[string]time.Time
 	ModelKinds           map[string]string
 	ModelContextWindows  map[string]int
-	ModelFixedContexts   map[string]int // only those which do not depend on whether the model is loaded
 	ModelCapabilities    map[string]config.ModelCapabilities
 	UserModelAccess      []UserModelAccessRule
 	ModelLastUsed        map[string]time.Time
@@ -383,7 +381,6 @@ type Engine struct {
 	shortNames           map[string]string // by full name, only for models which a short name leads to
 	modelKinds           map[string]string
 	modelContextWindows  map[string]int
-	modelFixedContexts   map[string]int
 	modelCapabilities    map[string]config.ModelCapabilities
 	upstreamDefaultKinds map[string]string
 	nextReqID            uint64
@@ -940,12 +937,13 @@ func (e *Engine) checkPolicyLocked(poolID string, w *queueWaiter, now time.Time)
 		}, true
 	}
 
-	// Admins are exempt. Per-user overrides take precedence over the toggle for all members.
+	// LookupModel has checked this already, but the access can change while the request waits.
 	if !e.isModelAllowedForUserLocked(w.userID, w.model) {
 		return Decision{
-			HTTPStatus: http.StatusForbidden,
-			Reason:     "model_disabled",
-			Message:    fmt.Sprintf("Model %q is not enabled for your account", w.model),
+			HTTPStatus:   http.StatusNotFound,
+			Reason:       ReasonModelNotFound,
+			Message:      ModelNotFoundMessage(w.model),
+			AdminMessage: fmt.Sprintf("%v: %q", ErrModelNotAllowed, w.model),
 		}, true
 	}
 
@@ -1473,10 +1471,11 @@ func (e *Engine) SetModelMemberEnabledWithOptions(model string, enabled, clearOv
 	}
 
 	prev, existed := e.state.ModelMemberEnabled[model]
+	wasEnabled := e.isModelEnabledForMemberLocked(model)
 	prevChangedAt, hadChangedAt := e.state.ModelMemberChangedAt[model]
 	prevRules := slices.Clone(e.state.UserModelAccess)
 	e.state.ModelMemberEnabled[model] = enabled
-	if !existed || prev != enabled {
+	if wasEnabled != enabled {
 		e.state.ModelMemberChangedAt[model] = e.now().UTC()
 	}
 	if clearOverrides && len(e.state.UserModelAccess) > 0 {
@@ -1529,7 +1528,7 @@ func (e *Engine) SetAllModelsMemberEnabledWithOptions(enabled, clearOverrides bo
 	now := e.now().UTC()
 	discovered := make(map[string]struct{}, len(e.discoveredModels))
 	for _, m := range e.discoveredModels {
-		if old, existed := e.state.ModelMemberEnabled[m]; !existed || old != enabled {
+		if e.isModelEnabledForMemberLocked(m) != enabled {
 			e.state.ModelMemberChangedAt[m] = now
 		}
 		e.state.ModelMemberEnabled[m] = enabled
@@ -1583,7 +1582,7 @@ func (e *Engine) SetUserModelAccessBatch(rules []UserModelAccessRule) error {
 			return errors.New("model must not be empty")
 		}
 
-		if _, known := e.state.ModelMemberEnabled[model]; !known && !e.isDiscoveredLocked(model) {
+		if !e.isDiscoveredLocked(model) && !slices.Contains(e.savedModelsLocked(), model) {
 			return fmt.Errorf("%w %q", ErrUnknownModel, model)
 		}
 
@@ -1630,10 +1629,11 @@ func (e *Engine) PruneModel(model string) error {
 		return fmt.Errorf("%w: %q", ErrModelInUse, model)
 	}
 
-	prev, existed := e.state.ModelMemberEnabled[model]
-	if !existed {
+	if !slices.Contains(e.savedModelsLocked(), model) {
 		return fmt.Errorf("%w %q", ErrUnknownModel, model)
 	}
+
+	prev, existed := e.state.ModelMemberEnabled[model]
 
 	prevChangedAt, hadChangedAt := e.state.ModelMemberChangedAt[model]
 	prevRules := slices.Clone(e.state.UserModelAccess)
@@ -1649,7 +1649,9 @@ func (e *Engine) PruneModel(model string) error {
 	}
 
 	if err := e.saveStateLocked(); err != nil {
-		e.state.ModelMemberEnabled[model] = prev
+		if existed {
+			e.state.ModelMemberEnabled[model] = prev
+		}
 		if hadChangedAt {
 			e.state.ModelMemberChangedAt[model] = prevChangedAt
 		}
@@ -1661,7 +1663,7 @@ func (e *Engine) PruneModel(model string) error {
 	return nil
 }
 
-// UpdateDiscoveredModels replaces the upstream-present model list while keeping defaults for new models.
+// UpdateDiscoveredModels replaces the models which the upstreams offer.
 func (e *Engine) UpdateDiscoveredModels(models []string) {
 	meta := make([]DiscoveredModel, 0, len(models))
 	for _, id := range models {
@@ -1680,7 +1682,6 @@ func (e *Engine) UpdateDiscoveredModelsWithMeta(models []DiscoveredModel) {
 	out := make([]string, 0, len(models))
 	kinds := make(map[string]string, len(models))
 	contextWindows := make(map[string]int, len(models))
-	fixedContexts := make(map[string]int, len(models))
 	capabilities := make(map[string]config.ModelCapabilities)
 
 	for _, dm := range models {
@@ -1702,9 +1703,6 @@ func (e *Engine) UpdateDiscoveredModelsWithMeta(models []DiscoveredModel) {
 
 		if dm.ContextWindow > 0 {
 			contextWindows[id] = dm.ContextWindow
-			if dm.ContextFixed {
-				fixedContexts[id] = dm.ContextWindow
-			}
 		}
 
 		if dm.Capabilities.HasAny() {
@@ -1717,7 +1715,6 @@ func (e *Engine) UpdateDiscoveredModelsWithMeta(models []DiscoveredModel) {
 	e.updateShortNamesLocked()
 	e.modelKinds = kinds
 	e.modelContextWindows = contextWindows
-	e.modelFixedContexts = fixedContexts
 	e.modelCapabilities = capabilities
 
 	if e.state.ModelMemberEnabled == nil {
@@ -1726,20 +1723,6 @@ func (e *Engine) UpdateDiscoveredModelsWithMeta(models []DiscoveredModel) {
 
 	if e.state.ModelMemberChangedAt == nil {
 		e.state.ModelMemberChangedAt = make(map[string]time.Time)
-	}
-
-	defaultAllow := e.cfg.Policy.DefaultMemberAccess == config.MemberAccessAllow
-	changed := false
-
-	for _, m := range out {
-		if _, exists := e.state.ModelMemberEnabled[m]; !exists {
-			e.state.ModelMemberEnabled[m] = defaultAllow
-			changed = true
-		}
-	}
-
-	if changed {
-		_ = e.saveStateLocked()
 	}
 }
 
@@ -1790,7 +1773,6 @@ func (e *Engine) Snapshot() Snapshot {
 		ModelMemberChangedAt: maps.Clone(e.state.ModelMemberChangedAt),
 		ModelKinds:           maps.Clone(e.modelKinds),
 		ModelContextWindows:  maps.Clone(e.modelContextWindows),
-		ModelFixedContexts:   maps.Clone(e.modelFixedContexts),
 		ModelCapabilities:    maps.Clone(e.modelCapabilities),
 		UserModelAccess:      slices.Clone(e.state.UserModelAccess),
 		ModelLastUsed:        maps.Clone(e.modelLastUsed),
@@ -1849,7 +1831,7 @@ func (e *Engine) staleModelsLocked() []string {
 	}
 
 	var stale []string
-	for m := range e.state.ModelMemberEnabled {
+	for _, m := range e.savedModelsLocked() {
 		upstreamID, _ := config.SplitModelID(m)
 		if _, configured := e.upstreamPools[upstreamID]; configured && !e.upstreamAnswered[upstreamID] {
 			continue
@@ -1859,9 +1841,19 @@ func (e *Engine) staleModelsLocked() []string {
 		}
 	}
 
-	slices.Sort(stale)
-
 	return stale
+}
+
+// savedModelsLocked returns the models for which an admin has decided who may use them. The others follow
+// default_member_access.
+func (e *Engine) savedModelsLocked() []string {
+	models := slices.Collect(maps.Keys(e.state.ModelMemberEnabled))
+	for _, r := range e.state.UserModelAccess {
+		models = append(models, r.Model)
+	}
+	slices.Sort(models)
+
+	return slices.Compact(models)
 }
 
 func (e *Engine) populateActiveLocked(snap *Snapshot, now time.Time) map[string]map[string]struct{} {

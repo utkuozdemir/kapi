@@ -33,7 +33,7 @@ var schemaEnums = map[string][]any{
 	"trusted_auto_provision": {
 		config.TrustedAutoProvisionDisabled, config.TrustedAutoProvisionAllow, config.TrustedAutoProvisionPaused,
 	},
-	"mcp.mode":                       {config.MCPModeDisabled, config.MCPModeReadOnly, config.MCPModeReadWrite},
+	"mcp.role":                       {config.MCPRoleViewer, config.MCPRoleOperator},
 	"policy.default_member_access":   {config.MemberAccessAllow, config.MemberAccessDeny},
 	"users.*.role":                   {config.RoleAdmin, config.RoleMember},
 	"upstreams.*.type":               {"omlx", "ollama", "lmstudio", "llamacpp", "vllm", "sglang", "generic"},

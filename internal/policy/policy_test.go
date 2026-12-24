@@ -49,8 +49,8 @@ func TestPolicyPrecedence(t *testing.T) {
 		require.Equal(t, reason, dec.Reason)
 	}
 
-	requireDenied("bob", "mac/m2", http.StatusForbidden, "model_disabled")
-	requireDenied("bob", "", http.StatusForbidden, "model_disabled")
+	requireDenied("bob", "mac/m2", http.StatusNotFound, "model_not_found")
+	requireDenied("bob", "", http.StatusNotFound, "model_not_found")
 	require.NoError(t, eng.SetUserPause("bob", 0, "indef"))
 	requireDenied("bob", "mac/m2", http.StatusServiceUnavailable, "paused")
 	require.NoError(t, eng.SetAccessLevel("mac", "alice", policy.AccessLevelExclusive, 0))
@@ -431,7 +431,7 @@ func TestUserModelAccessPrecedenceAndPersistence(t *testing.T) {
 
 	dec, lease := eng.Admit("bob", "bob_cli", "mac/m_open", func() {})
 	require.False(t, dec.Allowed)
-	require.Equal(t, "model_disabled", dec.Reason)
+	require.Equal(t, "model_not_found", dec.Reason)
 	require.Nil(t, lease)
 
 	dec, lease = eng.Admit("bob", "bob_cli", "mac/m_closed", func() {})
@@ -465,6 +465,41 @@ func TestUserModelAccessPrecedenceAndPersistence(t *testing.T) {
 	require.True(t, reloaded.IsModelAllowedForUser("bob", "mac/m_closed"))
 	require.NoError(t, reloaded.SetModelMemberEnabledWithOptions("mac/m_closed", false, true))
 	require.False(t, reloaded.IsModelAllowedForUser("bob", "mac/m_closed"))
+}
+
+// Models follow default_member_access until an admin decides, also after a restart with another default.
+func TestDefaultMemberAccessIsNotSaved(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.yaml")
+	load := func(access config.MemberAccess) *policy.Engine {
+		cfg := testConfig()
+		cfg.Policy.DefaultMemberAccess = access
+		eng, err := policy.New(cfg, statePath, time.Now)
+		require.NoError(t, err)
+		eng.RecordUpstreamHealth("mac", true, 1, "")
+		eng.UpdateDiscoveredModels([]string{"mac/decided", "mac/new"})
+
+		return eng
+	}
+
+	eng := load(config.MemberAccessDeny)
+	require.NoFileExists(t, statePath, "finding models is not a decision of an admin")
+	require.NoError(t, eng.SetModelMemberEnabled("mac/decided", false))
+
+	eng = load(config.MemberAccessAllow)
+	require.True(t, eng.IsModelAllowedForUser("bob", "mac/new"))
+	require.False(t, eng.IsModelAllowedForUser("bob", "mac/decided"))
+	require.True(t, eng.Snapshot().ModelMemberEnabled["mac/new"])
+
+	// A model which is gone is stale only when an admin has decided something about it.
+	require.NoError(t, eng.SetUserModelAccessBatch([]policy.UserModelAccessRule{
+		{User: "bob", Model: "mac/new", Access: policy.ModelAccessDeny},
+	}))
+	eng.UpdateDiscoveredModels([]string{"mac/other"})
+	require.Equal(t, []string{"mac/decided", "mac/new"}, eng.Snapshot().StaleModels)
+	require.NoError(t, eng.PruneModel("mac/new"))
+	require.ErrorIs(t, eng.PruneModel("mac/new"), policy.ErrUnknownModel)
+	eng.UpdateDiscoveredModels(nil)
+	require.Equal(t, []string{"mac/decided"}, eng.Snapshot().StaleModels)
 }
 
 func TestModelMemberChangedAtPersistence(t *testing.T) {

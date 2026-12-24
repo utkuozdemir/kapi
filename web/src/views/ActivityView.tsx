@@ -72,6 +72,7 @@ const REASON_OPTIONS = [
   'exclusive',
   'paused',
   'maintenance',
+  'model_not_found',
   'model_disabled',
   'budget_exceeded',
   'server_busy',
@@ -1098,7 +1099,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
               <dd class="mono">{selectedEvent.at}</dd>
               <dt>Upstream</dt>
               <dd class="mono" title={selectedEvent.upstream || undefined}>
-                {upstreamDisplayName(selectedEvent.upstream, upstreams)}
+                {selectedEvent.upstream ? upstreamDisplayName(selectedEvent.upstream, upstreams) : '-'}
               </dd>
               <dt>Listener</dt>
               <dd class="mono">{selectedEvent.listener || '-'}</dd>

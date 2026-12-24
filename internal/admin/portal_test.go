@@ -178,7 +178,7 @@ func newPortalFixture(t *testing.T) *portalFixture {
 		reg:       reg,
 		adminSrv:  adminSrv,
 		proxySrv:  proxySrv,
-		adminH:    adminSrv.Handler(),
+		adminH:    adminSrv.LocalHandler(),
 		trustedH:  proxySrv.TrustedHeaderHandler(),
 		proxyH:    proxySrv.Handler(),
 		now:       now,
@@ -407,28 +407,18 @@ func TestPortalIsolationAndZeroLeaks(t *testing.T) {
 	require.Equal(t, "bob", st.Me.Id)
 	require.Empty(t, st.Requests)
 	require.Equal(t, []string{"User #1"}, st.ActiveUsers)
-	require.Len(t, st.Models, 2)
-	byID := make(map[string]portalapi.MemberModel, len(st.Models))
-	for _, m := range st.Models {
-		byID[m.Id] = m
-	}
-	memberModel, ok := byID[portalMemberModelID]
-	require.True(t, ok)
-	require.True(t, memberModel.Enabled)
+	require.Len(t, st.Models, 1, "a member does not see models which they cannot use")
+	memberModel := st.Models[0]
+	require.Equal(t, portalMemberModelID, memberModel.Id)
 	require.Nil(t, memberModel.AdminOnly)
 	require.NotNil(t, memberModel.Runtime)
 	require.Equal(t, portalapi.Loaded, memberModel.Runtime.State)
-	adminOnlyModel, ok := byID[portalAdminOnlyModelID]
-	require.True(t, ok)
-	require.False(t, adminOnlyModel.Enabled)
-	require.Nil(t, adminOnlyModel.AdminOnly)
-	require.Nil(t, adminOnlyModel.Runtime)
 	require.NotContains(t, body, "memory_used_bytes")
 	require.NotContains(t, body, "memory_limit_bytes")
 	require.NotContains(t, body, "memory_bytes")
 	require.Equal(t, 1, st.Upstreams[0].ModelCount)
 
-	// Admin caller sees both models enabled, with admin_only set only on the model turned off for members.
+	// Admin caller sees both models, with admin_only set only on the model turned off for members.
 	adminStRec := doReq(f.trustedH, http.MethodGet, "/api/v1/me/status", portalAliceIdentity, "", nil)
 	require.Equal(t, http.StatusOK, adminStRec.Code)
 	var adminSt portalapi.MemberStatus
@@ -438,9 +428,7 @@ func TestPortalIsolationAndZeroLeaks(t *testing.T) {
 	for _, m := range adminSt.Models {
 		adminByID[m.Id] = m
 	}
-	require.True(t, adminByID[portalMemberModelID].Enabled)
 	require.Nil(t, adminByID[portalMemberModelID].AdminOnly)
-	require.True(t, adminByID[portalAdminOnlyModelID].Enabled)
 	require.NotNil(t, adminByID[portalAdminOnlyModelID].AdminOnly)
 	require.True(t, *adminByID[portalAdminOnlyModelID].AdminOnly)
 
@@ -869,46 +857,6 @@ func TestPortalModelMetadataAndPrivacy(t *testing.T) {
 	}
 }
 
-func TestPortalContextWindowOfDisabledModel(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name  string
-		fixed bool
-		want  *int
-	}{
-		{name: "does not depend on loading", fixed: true, want: new(262144)},
-		{name: "can depend on loading", fixed: false, want: nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			f := newPortalFixture(t)
-			f.eng.UpdateDiscoveredModelsWithMeta([]policy.DiscoveredModel{
-				{ID: portalAdminOnlyModelID, ContextWindow: 262144, ContextFixed: tc.fixed},
-			})
-
-			for _, state := range []policy.ModelLoadState{policy.ModelStateUnloaded, policy.ModelStateLoaded} {
-				f.eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{
-					Models: map[string]policy.ModelRuntime{
-						upstreamName(portalAdminOnlyModelID): {State: state, ContextWindow: 8192},
-					},
-				})
-
-				rec := doReq(f.trustedH, http.MethodGet, "/api/v1/me/status", portalBobIdentity, "", nil)
-				require.Equal(t, http.StatusOK, rec.Code)
-
-				var st portalapi.MemberStatus
-				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &st))
-				require.Len(t, st.Models, 1)
-				require.False(t, st.Models[0].Enabled)
-				require.Equal(t, tc.want, st.Models[0].ContextWindow)
-				require.Nil(t, st.Models[0].Runtime)
-			}
-		})
-	}
-}
-
 func TestPortalHidesUserWithExclusiveAccessFromMembers(t *testing.T) {
 	t.Parallel()
 
@@ -1087,7 +1035,7 @@ func TestPortalPreviewClientOfProvisionedUser(t *testing.T) {
 	rec := doReq(h, http.MethodPost, "/api/v1/me/keys", "dave@example.com", `{"name":"laptop"}`, nil)
 	t.Log(rec.Code, rec.Body.String())
 	me := jsonOf(t, h, "/api/v1/me/status", "dave@example.com")["me"].(map[string]any)
-	pv := jsonOf(t, as.Handler(), "/api/v1/users/"+me["id"].(string)+"/portal-preview", "")["me"].(map[string]any)
+	pv := jsonOf(t, as.LocalHandler(), "/api/v1/users/"+me["id"].(string)+"/portal-preview", "")["me"].(map[string]any)
 	require.Equal(t, me["client"], pv["client"])
 }
 

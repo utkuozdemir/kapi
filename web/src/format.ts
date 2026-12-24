@@ -276,6 +276,8 @@ export function denialReasonLabel(reason: string | undefined): string {
       return 'Paused'
     case 'maintenance':
       return 'Maintenance'
+    case 'model_not_found':
+      return 'Model not found'
     case 'model_disabled':
       return 'Model disabled'
     case 'budget_exceeded':
@@ -313,6 +315,8 @@ export function denialReasonDescription(reason: string | undefined): string {
       return 'This user account was paused by an admin or is waiting for approval.'
     case 'maintenance':
       return 'Maintenance drain mode was enabled, stopping new inference requests.'
+    case 'model_not_found':
+      return 'The model does not exist, or it is not enabled for this account.'
     case 'model_disabled':
       return 'This model was not enabled for this member account.'
     case 'budget_exceeded':

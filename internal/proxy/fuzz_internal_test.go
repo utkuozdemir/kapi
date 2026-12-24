@@ -78,10 +78,6 @@ func TestParseDiscoveredModelsContextWindow(t *testing.T) {
 	require.Equal(t, 0, got[3].ContextWindow)
 	require.Equal(t, 4096, got[4].ContextWindow)
 	require.Equal(t, 2048, got[5].ContextWindow)
-
-	for _, m := range got {
-		require.Equal(t, m.ID == "mac/falls-back", m.ContextFixed, m.ID)
-	}
 }
 
 func FuzzModelsFilterByKind(f *testing.F) {

@@ -1153,14 +1153,6 @@ table.data tbody tr.row-offline {
   opacity: 0.72;
 }
 
-table.data tbody tr.row-disabled {
-  opacity: 0.58;
-}
-
-table.data tbody tr.row-disabled:hover {
-  opacity: 0.78;
-}
-
 table.data th.right,
 table.data td.right {
   text-align: right;

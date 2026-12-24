@@ -792,6 +792,7 @@ export interface components {
             id: number;
             /** Format: date-time */
             at: string;
+            /** @description Empty when the requested model is not known to `kapi`, or is not enabled for the user. */
             upstream: string;
             /** @enum {string} */
             listener?: "proxy" | "trusted_proxy";
@@ -1229,6 +1230,8 @@ export interface components {
             /** @enum {string} */
             trusted_auto_provision?: "disabled" | "allow" | "paused";
             admin_listen: string;
+            /** @description The public host names under which the admin address can be opened. */
+            admin_hosts?: string[];
             state_file: string;
             storage: components["schemas"]["ConfigStorage"];
             mcp?: components["schemas"]["ConfigMCP"];
@@ -1244,9 +1247,10 @@ export interface components {
             users: components["schemas"]["ConfigUser"][];
             clients: components["schemas"]["ConfigClient"][];
         };
+        /** @description Omitted while MCP is off. */
         ConfigMCP: {
             /** @enum {string} */
-            mode: "disabled" | "read_only" | "read_write";
+            role: "viewer" | "operator";
         };
         ConfigBudget: {
             window: string;

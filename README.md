@@ -41,7 +41,7 @@ It is a single binary with no other services to run.
 Look around first, without an AI server:
 
 ```sh
-docker run --rm -p 8080:8080 -p 127.0.0.1:9090:9090 ghcr.io/utkuozdemir/kapi:latest --demo
+docker run --rm -p 8080:8080 -p 127.0.0.1:9090:9090 ghcr.io/utkuozdemir/kapi:latest --demo --admin-listen :9090
 ```
 
 Open <http://localhost:9090>.

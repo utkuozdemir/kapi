@@ -61,7 +61,7 @@ type AnyActivityEvent = ActivityEvent | PortalActivityEvent
 type AnyUsageReport = UsageReport | PortalUsageReport
 type AnySharedReport = SharedUsageReport | PortalSharedUsageReport
 
-type StatusFilter = 'all' | 'enabled' | 'loaded' | 'disabled'
+type StatusFilter = 'all' | 'loaded'
 type CapFilter = '' | 'tools' | 'vision' | 'reasoning'
 
 function accessLabel(
@@ -122,9 +122,7 @@ export function PortalOverviewView({
 }: PortalOverviewViewProps) {
   const urlParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch])
   const urlQuery = urlParams.get('q') ?? ''
-  const rawStatus = urlParams.get('status')
-  const statusFilter: StatusFilter =
-    rawStatus === 'enabled' || rawStatus === 'loaded' || rawStatus === 'disabled' ? rawStatus : 'all'
+  const statusFilter: StatusFilter = urlParams.get('status') === 'loaded' ? 'loaded' : 'all'
   const kindFilter = urlParams.get('kind') ?? ''
   const rawCap = urlParams.get('cap')
   const capFilter: CapFilter =
@@ -175,21 +173,16 @@ export function PortalOverviewView({
   const heldPools = status.pools.filter((p) => p.access === 'waiting').map((p) => p.name)
   // Several pools can have different levels, and the pool cards show them.
   const shownAccess = ownAccess === 'allowed' && status.pools.length === 1 ? status.pools[0].access : ownAccess
-  const noModels = !status.models.some((m) => m.enabled)
+  const noModels = status.models.length === 0
   const badge =
     noModels && ownAccess === 'allowed'
       ? { tone: 'warn', label: 'No models' }
       : accessLabel(shownAccess, Boolean(exhaustedBudgetSummary(status.me.budgets)))
   const scoreRanges = useMemo(() => computeScoreRanges(status.models), [status.models])
-  const enabledModels = useMemo(() => status.models.filter((m) => m.enabled), [status.models])
-  const disabledCount = status.models.length - enabledModels.length
-  const adminOnlyCount = useMemo(
-    () => status.models.filter((m) => m.enabled && m.admin_only).length,
-    [status.models],
-  )
+  const adminOnlyCount = useMemo(() => status.models.filter((m) => m.admin_only).length, [status.models])
   const loadedModels = useMemo(
-    () => enabledModels.filter((m) => m.runtime?.state === 'loaded'),
-    [enabledModels],
+    () => status.models.filter((m) => m.runtime?.state === 'loaded'),
+    [status.models],
   )
   const availableKinds = useMemo(() => {
     const set = new Set<string>()
@@ -295,16 +288,13 @@ export function PortalOverviewView({
   const filteredModels = useMemo(() => {
     const q = search.trim().toLowerCase()
     return status.models.filter((m) => {
-      if (statusFilter === 'enabled' && !m.enabled) return false
-      if (statusFilter === 'disabled' && m.enabled) return false
-      if (statusFilter === 'loaded' && (!m.enabled || m.runtime?.state !== 'loaded')) return false
+      if (statusFilter === 'loaded' && m.runtime?.state !== 'loaded') return false
       if (kindFilter && m.kind !== kindFilter) return false
       if (capFilter && !m.capabilities?.[capFilter]) return false
       if (upstreamFilter && m.upstream !== upstreamFilter) return false
       if (!q) return true
       if (m.id.toLowerCase().includes(q)) return true
       if (m.kind?.toLowerCase().includes(q)) return true
-      if (!m.enabled && ('disabled'.includes(q) || 'admin'.includes(q))) return true
       if (m.admin_only && 'admin'.includes(q)) return true
       return Boolean(m.tags?.some((t) => t.toLowerCase().includes(q)))
     })
@@ -405,18 +395,16 @@ export function PortalOverviewView({
               label="About available models"
             />
           </div>
-          <div class="kpi-value num">{enabledModels.length}</div>
+          <div class="kpi-value num">{status.models.length}</div>
           <div class="kpi-sub">
             {(() => {
               const parts: string[] = []
               const allKnown =
-                enabledModels.length > 0 && enabledModels.every((m) => Boolean(m.runtime))
+                status.models.length > 0 && status.models.every((m) => Boolean(m.runtime))
               if (allKnown) {
                 parts.push(`${loadedModels.length} loaded`)
               }
-              if (disabledCount > 0) {
-                parts.push(`${disabledCount} disabled`)
-              } else if (adminOnlyCount > 0) {
+              if (adminOnlyCount > 0) {
                 parts.push(`${adminOnlyCount} admin only`)
               }
               return parts.length > 0 ? `${parts.join(' · ')} · ` : ''
@@ -670,13 +658,6 @@ export function PortalOverviewView({
             >
               All ({status.models.length})
             </button>
-            <button
-              type="button"
-              class={`seg${statusFilter === 'enabled' ? ' active' : ''}`}
-              onClick={() => setStatusFilter('enabled')}
-            >
-              Enabled ({enabledModels.length})
-            </button>
             {(loadedModels.length > 0 || statusFilter === 'loaded') && (
               <button
                 type="button"
@@ -684,15 +665,6 @@ export function PortalOverviewView({
                 onClick={() => setStatusFilter('loaded')}
               >
                 Loaded ({loadedModels.length})
-              </button>
-            )}
-            {(disabledCount > 0 || statusFilter === 'disabled') && (
-              <button
-                type="button"
-                class={`seg${statusFilter === 'disabled' ? ' active' : ''}`}
-                onClick={() => setStatusFilter('disabled')}
-              >
-                Disabled ({disabledCount})
               </button>
             )}
           </div>
@@ -747,7 +719,7 @@ export function PortalOverviewView({
                   return (
                     <tr
                       key={m.id}
-                      class={`clickable${m.enabled ? '' : ' row-disabled'}`}
+                      class="clickable"
                       {...rowKeys}
                       onClick={() => setSelectedModel(m)}
                     >
@@ -758,32 +730,15 @@ export function PortalOverviewView({
                               href={m.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              class={m.enabled ? 'mono' : 'mono muted'}
+                              class="mono"
                               onClick={(e) => e.stopPropagation()}
                             >
                               {m.id}
                             </a>
                           ) : (
-                            <span class={m.enabled ? 'mono' : 'mono muted'}>{m.id}</span>
+                            <span class="mono">{m.id}</span>
                           )}
-                          {!m.enabled && (
-                            <>
-                              <span class="pill">
-                                {m.disabled_since
-                                  ? `Turned off · ${formatAge(m.disabled_since, nowMs)}`
-                                  : 'Turned off'}
-                              </span>
-                              <InfoTip
-                                text={
-                                  m.disabled_since
-                                    ? `Turned off for members by the administrator (since ${formatTimestamp(m.disabled_since)}).`
-                                    : 'Turned off for members by the administrator.'
-                                }
-                                label="Model turned off for members"
-                              />
-                            </>
-                          )}
-                          {m.enabled && m.admin_only && (
+                          {m.admin_only && (
                             <>
                               <span class="pill purple">Admin only</span>
                               <InfoTip

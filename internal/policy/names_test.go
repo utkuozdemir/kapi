@@ -2,6 +2,7 @@ package policy_test
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -83,21 +84,53 @@ func TestLookupModel(t *testing.T) {
 		{name: "MAC/qwen", wantErr: policy.ErrUnknownModel},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := eng.LookupModel(tt.name)
+			got, err := eng.LookupModel("alice", tt.name)
 			require.ErrorIs(t, err, tt.wantErr)
 			require.Equal(t, tt.want, got)
 		})
 	}
 
-	_, err := namesEngine(t).LookupModel("qwen")
+	_, err := namesEngine(t).LookupModel("alice", "qwen")
 	require.ErrorIs(t, err, policy.ErrUnknownModel, "without default upstreams, only full names work")
 
 	eng = namesEngine(t, "off", "mac")
-	got, err := eng.LookupModel("qwen")
+	got, err := eng.LookupModel("alice", "qwen")
 	require.NoError(t, err)
 	require.Equal(t, "mac/qwen", got)
-	_, err = eng.LookupModel("typo")
+	_, err = eng.LookupModel("alice", "typo")
 	require.ErrorIs(t, err, policy.ErrUpstreamUnknown, "off could have this model")
+}
+
+func TestLookupModelOfMember(t *testing.T) {
+	eng := namesEngine(t, "off", "mac")
+	require.NoError(t, eng.SetModelMemberEnabled("mac/only-mac", true))
+
+	got, err := eng.LookupModel("bob", "only-mac")
+	require.NoError(t, err)
+	require.Equal(t, "mac/only-mac", got)
+	for _, name := range []string{"qwen", "mac/qwen", "local/desktop/qwen"} {
+		_, err = eng.LookupModel("bob", name)
+		require.ErrorIs(t, err, policy.ErrModelNotAllowed, name)
+	}
+	_, err = eng.LookupModel("bob", "off/x")
+	require.ErrorIs(t, err, policy.ErrUnknownModel, "bob must not learn that there is an upstream which is off")
+}
+
+func TestLookupModelOfUpstreamWhichHasNotAnswered(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.yaml")
+	cfg := testConfig()
+	cfg.Upstreams = map[string]config.UpstreamConfig{"desktop": {URL: "http://127.0.0.1:11434", Type: "ollama"}}
+	eng, err := policy.New(cfg, statePath, time.Now)
+	require.NoError(t, err)
+	eng.UpdateDiscoveredModels([]string{"desktop/llama:latest"})
+	require.NoError(t, eng.SetModelMemberEnabled("desktop/llama:latest", true))
+
+	eng, err = policy.New(cfg, statePath, time.Now)
+	require.NoError(t, err)
+	_, err = eng.LookupModel("bob", "desktop/llama")
+	require.ErrorIs(t, err, policy.ErrUpstreamUnknown, "bob can use this model")
+	_, err = eng.LookupModel("bob", "desktop/other")
+	require.ErrorIs(t, err, policy.ErrUnknownModel)
 }
 
 func TestModelName(t *testing.T) {
@@ -123,10 +156,14 @@ func FuzzLookupModel(f *testing.F) {
 		f.Add(name)
 	}
 	eng := namesEngine(f, "mac", "desktop")
+	require.NoError(f, eng.SetModelMemberEnabled("mac/qwen", true))
 	models := eng.Snapshot().DiscoveredModels
 
 	f.Fuzz(func(t *testing.T, name string) {
-		id, err := eng.LookupModel(name)
+		ofBob, err := eng.LookupModel("bob", name)
+		require.Equal(t, err == nil, ofBob == "mac/qwen", "bob can use only this model")
+
+		id, err := eng.LookupModel("alice", name)
 		if err != nil {
 			require.Empty(t, id)
 			require.True(t, errors.Is(err, policy.ErrUnknownModel) || errors.Is(err, policy.ErrUpstreamUnknown))
@@ -143,7 +180,7 @@ func FuzzLookupModel(f *testing.F) {
 		}
 
 		// The name which clients get leads back to the same model.
-		again, err := eng.LookupModel(eng.ModelName(id))
+		again, err := eng.LookupModel("alice", eng.ModelName(id))
 		require.NoError(t, err)
 		require.Equal(t, id, again)
 	})

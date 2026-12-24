@@ -32,7 +32,7 @@ pools:
     max_concurrent_requests: 4
 
 policy:
-  default_member_access: deny # new models stay hidden from members until enabled in the UI
+  default_member_access: deny # members see a model only after you turn it on for them
   budgets:
     session:
       window: 5h

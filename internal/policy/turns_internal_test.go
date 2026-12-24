@@ -830,7 +830,7 @@ func TestPolicyChangesReachWaitingRequests(t *testing.T) {
 		waiting := t.send("bob", "mac/big-b")
 		require.NoError(t, t.eng.SetModelMemberEnabled("mac/big-b", false))
 		synctest.Wait()
-		require.Equal(t, "model_disabled", waiting.dec.Reason)
+		require.Equal(t, "model_not_found", waiting.dec.Reason)
 	})
 
 	synctest.Test(t, func(t *testing.T) {

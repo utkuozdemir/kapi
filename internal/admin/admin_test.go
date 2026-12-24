@@ -73,7 +73,7 @@ func TestAdminSPAAndMetricsEndpoints(t *testing.T) {
 		"assets/index-test.js":  {Data: []byte("console.log('ok')")},
 		"assets/index-test.css": {Data: []byte("body{}")},
 	})
-	h := srv.Handler()
+	h := srv.LocalHandler()
 
 	// All SPA routes serve index.html without caching.
 	for _, path := range []string{"/", "/users", "/models", "/activity", "/usage", "/settings"} {
@@ -148,7 +148,7 @@ func TestAdminUnbuiltUIFallback(t *testing.T) {
 	srv, err := admin.New(eng, nil, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	srv.SetUIFS(fstest.MapFS{".keep": {Data: nil}})
-	h := srv.Handler()
+	h := srv.LocalHandler()
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
@@ -178,7 +178,7 @@ func TestAdminStatusModelURLsAndMaintenance(t *testing.T) {
 		ModelURLTemplate: "https://huggingface.co/models?search={{.ID}}",
 		Models:           map[string]config.ModelConfig{"mac/custom-model": {URL: "https://example.com/custom"}},
 	})
-	h := srv.Handler()
+	h := srv.LocalHandler()
 
 	rec := doAPI(t, h, http.MethodGet, "/api/v1/status", "")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -216,7 +216,7 @@ func TestAdminFaviconAssets(t *testing.T) {
 
 	srv, err := admin.New(eng, nil, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	h := srv.Handler()
+	h := srv.LocalHandler()
 
 	for _, path := range []string{
 		"/static/logo.png",
@@ -271,7 +271,7 @@ func FuzzAdminEndpoints(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	h := srv.Handler()
+	h := srv.LocalHandler()
 
 	f.Fuzz(func(_ *testing.T, method, path, body string) {
 		if method == "" {

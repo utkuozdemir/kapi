@@ -153,3 +153,7 @@ A config without `clients` is valid when people can sign in with an identity. A 
 - Tools with short names keep working when the server is in `default_upstreams`.
 - No other server takes over when one is off, except for the gap in section 5. A later feature can give a name to a list of **Models**, which also helps to replace a **Model** or to use the free machine.
 - Groups of **Users**, limits for one **Pool** in a **Budget**, and maintenance for one **Pool** can be added without breaking a config.
+
+## Addendum (2026-12-25, ADR 0019)
+
+Since [ADR 0019](0019-settings-owners-and-member-view.md), the lookup of a name also checks whether the **User** may use the **Model**. For a member, a **Model** which they may not use gives the same `404` as an unknown name. The meaning of a name does not depend on the **User**.

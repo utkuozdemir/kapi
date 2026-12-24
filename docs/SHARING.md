@@ -91,7 +91,9 @@ A paused user cannot send requests, either for a set time or until an admin resu
 
 ## Access to models
 
-`policy.default_member_access` decides whether members can use a model which `kapi` sees for the first time. After that, an admin turns each model on or off for members on the **Models** page, and can make an exception for a single user.
+`policy.default_member_access` decides whether members can use a model for which you have not decided anything. On the **Models** page, you turn each model on or off for members, and can make an exception for a single user.
+
+Members do not see models which they cannot use, also not their servers. A request for such a model gets the same error as a typo. In the activity, you see which one it was.
 
 Admins can always use every model.
 

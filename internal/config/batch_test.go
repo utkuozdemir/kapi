@@ -8,7 +8,7 @@ import (
 	"github.com/utkuozdemir/kapi/internal/config"
 )
 
-func TestMaxUserAPIKeysAndMCPModeValidation(t *testing.T) {
+func TestMaxUserAPIKeysAndMCPRoleValidation(t *testing.T) {
 	base := `
 upstreams:
   mac:
@@ -26,21 +26,21 @@ clients:
 	cfg, err := config.LoadBytes([]byte(base))
 	require.NoError(t, err)
 	require.Equal(t, 0, cfg.Policy.MaxUserAPIKeys)
-	require.Equal(t, config.MCPModeDisabled, cfg.MCP.Mode)
+	require.Equal(t, config.MCPRole(""), cfg.MCP.Role)
 
-	cfg, err = config.LoadBytes([]byte(base + "\npolicy:\n  max_user_api_keys: 5\nmcp:\n  mode: READ_ONLY\n"))
+	cfg, err = config.LoadBytes([]byte(base + "\npolicy:\n  max_user_api_keys: 5\nmcp:\n  role: Viewer\n"))
 	require.NoError(t, err)
 	require.Equal(t, 5, cfg.Policy.MaxUserAPIKeys)
-	require.Equal(t, config.MCPModeReadOnly, cfg.MCP.Mode)
+	require.Equal(t, config.MCPRoleViewer, cfg.MCP.Role)
 
-	cfg, err = config.LoadBytes([]byte(base + "\nmcp:\n  mode: read_write\n"))
+	cfg, err = config.LoadBytes([]byte(base + "\nmcp:\n  role: operator\n"))
 	require.NoError(t, err)
-	require.Equal(t, config.MCPModeReadWrite, cfg.MCP.Mode)
+	require.Equal(t, config.MCPRoleOperator, cfg.MCP.Role)
 
 	_, err = config.LoadBytes([]byte(base + "\npolicy:\n  max_user_api_keys: -1\n"))
 	require.Error(t, err)
 
-	_, err = config.LoadBytes([]byte(base + "\nmcp:\n  mode: bogus\n"))
+	_, err = config.LoadBytes([]byte(base + "\nmcp:\n  role: bogus\n"))
 	require.Error(t, err)
 }
 

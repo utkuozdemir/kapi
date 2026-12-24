@@ -348,9 +348,11 @@ type ActivityEvent struct {
 	Status       int             `json:"status"`
 	Stream       bool            `json:"stream"`
 	TtftMs       *int64          `json:"ttft_ms,omitempty"`
-	Upstream     string          `json:"upstream"`
-	User         string          `json:"user"`
-	UserName     string          `json:"user_name"`
+
+	// Upstream Empty when the requested model is not known to `kapi`, or is not enabled for the user.
+	Upstream string `json:"upstream"`
+	User     string `json:"user"`
+	UserName string `json:"user_name"`
 }
 
 // ActivityEventListener defines model for ActivityEvent.Listener.
@@ -506,11 +508,8 @@ type MemberModel struct {
 	Capabilities  *ModelCapabilities `json:"capabilities,omitempty"`
 	ContextWindow *int               `json:"context_window,omitempty"`
 
-	// DisabledSince Timestamp when the model was last turned off for members, when known.
+	// DisabledSince When the model was turned off for members. Present only for admin callers, when known.
 	DisabledSince *time.Time `json:"disabled_since,omitempty"`
-
-	// Enabled Whether the authenticated caller is currently allowed to call this model. False when disabled by admin.
-	Enabled bool `json:"enabled"`
 
 	// Id The full name, `<upstream>/<model>`.
 	Id              string              `json:"id"`

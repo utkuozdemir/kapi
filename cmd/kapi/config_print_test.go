@@ -24,7 +24,7 @@ trusted_header: "X-Auth-User"
 trusted_name_header: "X-Auth-Name"
 trusted_auto_provision: "paused"
 mcp:
-  mode: "read_only"
+  role: "viewer"
 upstreams:
   primary:
     url: "http://alice:hunter2@127.0.0.1:8000/v1?token=secret-query#frag"
@@ -113,8 +113,8 @@ policy:
 	if summary.TrustedNameHeader == nil || *summary.TrustedNameHeader != "X-Auth-Name" {
 		t.Fatalf("trusted_name_header = %v, want X-Auth-Name", summary.TrustedNameHeader)
 	}
-	if summary.Mcp == nil || summary.Mcp.Mode != "read_only" {
-		t.Fatalf("mcp = %v, want read_only", summary.Mcp)
+	if summary.Mcp == nil || summary.Mcp.Role != "viewer" {
+		t.Fatalf("mcp = %v, want viewer", summary.Mcp)
 	}
 	if len(summary.Upstreams) != 2 || summary.Upstreams[1].Id != "primary" || summary.Upstreams[1].Pool != "primary" {
 		t.Fatalf("upstreams = %+v, want images and primary in their own pools", summary.Upstreams)

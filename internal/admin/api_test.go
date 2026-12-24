@@ -81,7 +81,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	f.eng = eng
 	f.activity = actStore
 	f.srv = srv
-	f.h = srv.Handler()
+	f.h = srv.LocalHandler()
 
 	return f
 }
@@ -483,7 +483,7 @@ func TestAPIConfigRedactsSecrets(t *testing.T) {
 	require.True(t, cfg.Upstreams[0].HasApiKey)
 	require.Len(t, cfg.Users, 2)
 	require.Len(t, cfg.Clients, 2)
-	require.NotNil(t, cfg.Mcp)
+	require.Nil(t, cfg.Mcp, "MCP is off without a role")
 	require.NotNil(t, cfg.TrustedAutoProvision)
 	require.Equal(t, api.ConfigSummaryTrustedAutoProvisionDisabled, *cfg.TrustedAutoProvision)
 }
@@ -518,7 +518,7 @@ func TestAPIDeleteProvisionedUser(t *testing.T) {
 	srv, err := admin.New(eng, nil, nil, nil)
 	require.NoError(t, err)
 	srv.SetMeta(admin.Meta{Config: &cfg})
-	ts := httptest.NewServer(srv.Handler())
+	ts := httptest.NewServer(srv.LocalHandler())
 	t.Cleanup(ts.Close)
 
 	// Status redacts upstream URL credentials and query parameters.

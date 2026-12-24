@@ -49,12 +49,12 @@ AI agents can use `kapi` through MCP. It is off by default:
 
 ```yaml
 mcp:
-  mode: read_only # or read_write
+  role: viewer # or operator
 ```
 
 The endpoint is `/mcp` on the admin address, for example `http://localhost:9090/mcp`.
 
-- `read_only` offers status, activity, usage and config.
-- `read_write` adds tools which change something, such as pausing a user.
+- `viewer` offers status, activity, usage and config.
+- `operator` adds tools which change something, such as pausing a user or turning a model on for members.
 
-`read_only` protects against mistakes of an agent. It is not a security boundary, because an agent which can reach `/mcp` can also reach the API on the same address.
+`viewer` protects against mistakes of an agent. It is not a security boundary, because an agent which can reach `/mcp` can also reach the API on the same address.

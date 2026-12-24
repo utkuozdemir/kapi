@@ -58,3 +58,21 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "kapi.adminPort" -}}
 {{- regexFind "[0-9]+$" (.Values.config.admin_listen | default ":9090") | default "9090" -}}
 {{- end -}}
+
+{{/* The config, with the host names of the admin Ingress and HTTPRoute in admin_hosts, which takes no wildcards. */}}
+{{- define "kapi.config" -}}
+{{- $hosts := .Values.config.admin_hosts | default list -}}
+{{- if .Values.ingress.admin.enabled -}}
+{{- $hosts = concat $hosts .Values.ingress.admin.hosts -}}
+{{- end -}}
+{{- if .Values.httpRoute.admin.enabled -}}
+{{- $hosts = concat $hosts .Values.httpRoute.admin.hostnames -}}
+{{- end -}}
+{{- $config := deepCopy .Values.config -}}
+{{- range $hosts | uniq -}}
+{{- if not (contains "*" .) -}}
+{{- $_ := set $config "admin_hosts" (append ($config.admin_hosts | default list) . | uniq) -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $config -}}
+{{- end -}}

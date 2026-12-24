@@ -56,9 +56,9 @@ func (s *Server) SetMeta(m Meta) {
 	s.meta = m
 }
 
-// SetMCPMode configures the optional stateless Streamable HTTP /mcp endpoint on --admin-listen.
-func (s *Server) SetMCPMode(mode string) error {
-	h, err := mcpserver.NewHandler(s.api, s.meta.Version, mode)
+// SetMCPRole configures the optional stateless Streamable HTTP /mcp endpoint on --admin-listen.
+func (s *Server) SetMCPRole(role config.MCPRole) error {
+	h, err := mcpserver.NewHandler(s.api, s.meta.Version, role)
 	if err != nil {
 		return err
 	}
@@ -130,7 +130,7 @@ func (w *statusTrackWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-// Handler returns the HTTP handler for --admin-listen, protected by CrossOriginProtection.
+// Handler returns the HTTP handler for --admin-listen, protected by CrossOriginProtection and checkHost.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -171,7 +171,11 @@ func (s *Server) Handler() http.Handler {
 		writeError(w, r, http.StatusForbidden, "cross-origin request rejected")
 	}))
 
-	protected := cop.Handler(mux)
+	var adminHosts []string
+	if s.meta.Config != nil {
+		adminHosts = s.meta.Config.AdminHosts
+	}
+	protected := checkHost(adminHosts, cop.Handler(mux))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tw := &statusTrackWriter{ResponseWriter: w}

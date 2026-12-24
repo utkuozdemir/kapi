@@ -19,14 +19,13 @@ const (
 )
 
 // NewHandler constructs a stateless Streamable HTTP MCP handler backed by apiHandler
-// (the validated Control API mux). It returns (nil, nil) when mode is disabled.
-func NewHandler(apiHandler http.Handler, version, mode string) (http.Handler, error) {
-	mode = strings.ToLower(strings.TrimSpace(mode))
-	if mode == "" || mode == config.MCPModeDisabled {
-		return nil, nil //nolint:nilnil // nil handler means MCP endpoint is disabled
+// (the validated Control API mux). It returns (nil, nil) without a role.
+func NewHandler(apiHandler http.Handler, version string, role config.MCPRole) (http.Handler, error) {
+	if role == "" {
+		return nil, nil //nolint:nilnil // nil handler means that MCP is off
 	}
-	if mode != config.MCPModeReadOnly && mode != config.MCPModeReadWrite {
-		return nil, fmt.Errorf("invalid mcp mode %q", mode)
+	if role != config.MCPRoleViewer && role != config.MCPRoleOperator {
+		return nil, fmt.Errorf("invalid mcp role %q", role)
 	}
 
 	if version == "" {
@@ -43,7 +42,7 @@ func NewHandler(apiHandler http.Handler, version, mode string) (http.Handler, er
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "kapi", Version: version}, nil)
 	registerReadTools(srv, client)
-	if mode == config.MCPModeReadWrite {
+	if role == config.MCPRoleOperator {
 		registerWriteTools(srv, client)
 	}
 

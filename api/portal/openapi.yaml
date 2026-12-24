@@ -567,7 +567,7 @@ components:
             Omitted for a level which stays until an admin changes it.
     MemberModel:
       type: object
-      required: [id, enabled, upstream, pool]
+      required: [id, upstream, pool]
       properties:
         id:
           type: string
@@ -575,16 +575,13 @@ components:
         short_name:
           type: string
           description: The name without the upstream. Present only when this name leads to this model.
-        enabled:
-          type: boolean
-          description: Whether the authenticated caller is currently allowed to call this model. False when disabled by admin.
         admin_only:
           type: boolean
           description: Present and true only for admin callers when the model is turned off for members.
         disabled_since:
           type: string
           format: date-time
-          description: Timestamp when the model was last turned off for members, when known.
+          description: When the model was turned off for members. Present only for admin callers, when known.
         kind:
           $ref: "#/components/schemas/ModelKind"
         upstream:
@@ -775,6 +772,7 @@ components:
           format: date-time
         upstream:
           type: string
+          description: Empty when the requested model is not known to `kapi`, or is not enabled for the user.
         listener:
           type: string
           enum: [proxy, trusted_proxy]

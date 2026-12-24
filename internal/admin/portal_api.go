@@ -318,7 +318,8 @@ func redactActivityReasonDetail(reason, detail string, isAdmin bool) *string {
 		return optional(detail)
 	}
 	switch reason {
-	case "exclusive", "auto_reserve", "reservation": // stored records of older versions have the last two
+	case policy.ReasonModelNotFound, "exclusive",
+		"model_disabled", "auto_reserve", "reservation": // only in records of older versions
 		return nil
 	default:
 		return optional(detail)
@@ -365,6 +366,9 @@ func toPortalActivityEvent(rec activity.Record, isAdmin bool) portalapi.Activity
 		Denied:       rec.Denied,
 		Reason:       optional(rec.Reason),
 		ReasonDetail: redactActivityReasonDetail(rec.Reason, rec.ReasonDetail, isAdmin),
+	}
+	if !isAdmin && rec.Reason == "model_disabled" {
+		ev.Upstream = ""
 	}
 	if rec.RuntimeState != "" {
 		rs := portalapi.ModelLoadState(rec.RuntimeState)
@@ -434,7 +438,7 @@ func (s *Server) buildMemberStatus(caller PortalCaller) portalapi.MemberStatus {
 			Enabled: snap.Maintenance,
 			Reason:  optional(snap.MaintenanceReason),
 		},
-		Upstreams:   buildMemberUpstreams(snap, memberPools, allowedModels),
+		Upstreams:   buildMemberUpstreams(snap, allowedModels, me.Role == portalapi.Admin),
 		Pools:       memberPools,
 		MaxApiKeys:  maxAPIKeys,
 		ProxyUrl:    proxyURL,
@@ -780,11 +784,11 @@ func applyMemberPoolStatus(
 	}
 }
 
-// buildMemberUpstreams returns the upstreams of the given pools, without internal URLs and error texts.
+// buildMemberUpstreams returns the upstreams on which the caller can use a model, without internal URLs and error
+// texts. Admins get all upstreams.
 func buildMemberUpstreams(
-	snap policy.Snapshot, pools []portalapi.MemberPoolStatus, allowedModels map[string]bool,
+	snap policy.Snapshot, allowedModels map[string]bool, isAdmin bool,
 ) []portalapi.MemberUpstream {
-	// Count only models accessible to the caller so hidden model counts cannot leak.
 	counts := make(map[string]int)
 	for m := range allowedModels {
 		upstreamID, _ := config.SplitModelID(m)
@@ -793,7 +797,7 @@ func buildMemberUpstreams(
 
 	out := make([]portalapi.MemberUpstream, 0, len(snap.Upstreams))
 	for _, u := range snap.Upstreams {
-		if !slices.ContainsFunc(pools, func(p portalapi.MemberPoolStatus) bool { return p.Id == u.Pool }) {
+		if counts[u.ID] == 0 && !isAdmin {
 			continue
 		}
 		out = append(out, portalapi.MemberUpstream{
@@ -816,22 +820,11 @@ func (s *Server) buildMemberModels(
 	isAdmin bool,
 ) []portalapi.MemberModel {
 	poolOf := upstreamPools(snap)
-	allowedList := make([]string, 0, len(allowedModels))
-	for _, m := range snap.DiscoveredModels {
-		if allowedModels[m] {
-			allowedList = append(allowedList, m)
-		}
-	}
-
-	ranks, scoredTotal := computeOverallRanks(allowedList, s.meta.Models)
-	models := make([]portalapi.MemberModel, 0, len(snap.DiscoveredModels))
-	for _, m := range snap.DiscoveredModels {
-		allowed := allowedModels[m]
-		rank := 0
-		if allowed {
-			rank = ranks[m]
-		}
-		models = append(models, s.buildMemberModel(snap, m, allowed, isAdmin, rank, scoredTotal, poolOf))
+	allowed := slices.DeleteFunc(slices.Clone(snap.DiscoveredModels), func(m string) bool { return !allowedModels[m] })
+	ranks, scoredTotal := computeOverallRanks(allowed, s.meta.Models)
+	models := make([]portalapi.MemberModel, 0, len(allowed))
+	for _, m := range allowed {
+		models = append(models, s.buildMemberModel(snap, m, isAdmin, ranks[m], scoredTotal, poolOf))
 	}
 
 	return models
@@ -840,7 +833,6 @@ func (s *Server) buildMemberModels(
 func (s *Server) buildMemberModel(
 	snap policy.Snapshot,
 	modelID string,
-	allowed bool,
 	isAdmin bool,
 	rank int,
 	scoredTotal int,
@@ -857,7 +849,6 @@ func (s *Server) buildMemberModel(
 	upstreamID, _ := config.SplitModelID(modelID)
 	pm := portalapi.MemberModel{
 		Id:        modelID,
-		Enabled:   allowed,
 		Kind:      &kind,
 		ShortName: optional(snap.ModelShortNames[modelID]),
 		Upstream:  upstreamID,
@@ -867,8 +858,6 @@ func (s *Server) buildMemberModel(
 	if isAdmin && !snap.ModelMemberEnabled[modelID] {
 		v := true
 		pm.AdminOnly = &v
-	}
-	if !snap.ModelMemberEnabled[modelID] && (isAdmin || !allowed) {
 		pm.DisabledSince = optional(snap.ModelMemberChangedAt[modelID])
 	}
 
@@ -890,14 +879,14 @@ func (s *Server) buildMemberModel(
 			Source:  optional(strings.TrimSpace(mc.Scores.Source)),
 			Url:     optional(strings.TrimSpace(mc.Scores.URL)),
 		}
-		if allowed && rank > 0 && scoredTotal >= 2 {
+		if rank > 0 && scoredTotal >= 2 {
 			ps.Rank = &rank
 			ps.ScoredTotal = &scoredTotal
 		}
 		pm.Scores = ps
 	}
 
-	pm.ContextWindow = memberContextWindow(snap, modelID, mc, allowed)
+	pm.ContextWindow = memberContextWindow(snap, modelID, mc)
 	if mc.MaxOutputTokens != nil {
 		pm.MaxOutputTokens = mc.MaxOutputTokens
 	}
@@ -909,28 +898,21 @@ func (s *Server) buildMemberModel(
 			Vision:    caps.Vision,
 		}
 	}
-	if allowed {
-		if mr, ok := snap.ModelRuntime[modelID]; ok && mr.State != "" {
-			pm.Runtime = &portalapi.MemberModelRuntime{
-				State: portalapi.ModelLoadState(mr.State),
-			}
+	if mr, ok := snap.ModelRuntime[modelID]; ok && mr.State != "" {
+		pm.Runtime = &portalapi.MemberModelRuntime{
+			State: portalapi.ModelLoadState(mr.State),
 		}
 	}
 
 	return pm
 }
 
-func memberContextWindow(snap policy.Snapshot, modelID string, mc config.ModelConfig, allowed bool) *int {
+func memberContextWindow(snap policy.Snapshot, modelID string, mc config.ModelConfig) *int {
 	if mc.ContextWindow != nil {
 		return mc.ContextWindow
 	}
 
-	windows := snap.ModelContextWindows
-	if !allowed {
-		windows = snap.ModelFixedContexts // the others can reveal whether the model is loaded
-	}
-
-	if cw := windows[modelID]; cw > 0 {
+	if cw := snap.ModelContextWindows[modelID]; cw > 0 {
 		return &cw
 	}
 

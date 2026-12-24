@@ -1316,8 +1316,8 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 	}
 
 	var mcpCfg *api.ConfigMCP
-	if cfg.MCP.Mode != "" {
-		mcpCfg = &api.ConfigMCP{Mode: api.ConfigMCPMode(cfg.MCP.Mode)}
+	if cfg.MCP.Role != "" {
+		mcpCfg = &api.ConfigMCP{Role: api.ConfigMCPRole(cfg.MCP.Role)}
 	}
 
 	var budgets *map[string]api.ConfigBudget
@@ -1342,6 +1342,7 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 		TrustedNameHeader:    optional(cfg.TrustedNameHeader),
 		TrustedAutoProvision: autoProv,
 		AdminListen:          cfg.AdminListen,
+		AdminHosts:           optionalList(cfg.AdminHosts),
 		StateFile:            cfg.StateFile,
 		Storage: api.ConfigStorage{
 			Path:               optional(cfg.Storage.Path),

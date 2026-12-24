@@ -104,7 +104,7 @@ func TestProxyAllowlistAuthModelsAndStreaming(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `"m1"`)
 	require.NotContains(t, rec.Body.String(), `"m2"`)
 
-	// Member denied 403 on disabled m2.
+	// For a member, the disabled m2 does not exist.
 	req = httptest.NewRequestWithContext(t.Context(),
 		http.MethodPost,
 		"/v1/chat/completions",
@@ -113,7 +113,7 @@ func TestProxyAllowlistAuthModelsAndStreaming(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer sk-bob")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.Equal(t, http.StatusNotFound, rec.Code)
 
 	// Admin streams m2 successfully.
 	req = httptest.NewRequestWithContext(t.Context(),
@@ -399,7 +399,7 @@ func TestTrustedHeaderHandlerAndStripping(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer sk-alice")
 	rec = httptest.NewRecorder()
 	trustedH.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusForbidden, rec.Code, "bob must not inherit alice's admin role via alice's key")
+	require.Equal(t, http.StatusNotFound, rec.Code, "bob must not inherit alice's admin role via alice's key")
 
 	// 4. Missing, blank, multi-value, and unknown identity headers fail closed with 401 and Warn log,
 	// even when a valid API key is also sent, and never log the API key.

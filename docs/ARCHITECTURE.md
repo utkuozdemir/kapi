@@ -8,7 +8,7 @@ Domain terms (**User**, **Client**, **Upstream**, **Pool**, **Model**, **Turn**,
 
 - `--proxy-listen :8080`: API-key inference routes (`/v1/*`, `/openai/v1/*`) and `/healthz` only.
 - `--trusted-proxy-listen`: Optional header-authenticated inference routes plus the member self-service portal (`/`, `/activity`, `/usage`, `/connect`) and member portal API (`/api/v1/me/*`, `/api/v1/shared/usage`, spec in `api/portal/openapi.yaml`).
-- `--admin-listen :9090`: Loginless control UI (`/`), the Control API (`/api/v1`, spec in `api/openapi.yaml`, ADR 0008), Prometheus `/metrics`, and `/healthz`.
+- `--admin-listen 127.0.0.1:9090`: Loginless control UI (`/`), the Control API (`/api/v1`, spec in `api/openapi.yaml`, ADR 0008), Prometheus `/metrics`, and `/healthz`.
 
 Admin routes and `/metrics` are never mounted on proxy listeners, and `/api/v1/me/*` routes are never mounted on the admin or API-key proxy listeners.
 
@@ -43,7 +43,7 @@ Evaluated atomically under one lock against `time.Now()` for the selected upstre
 0. Global maintenance drain mode (`503`).
 1. Exclusive access of another **User** to the target pool. The request waits when Exclusive ends within `queue_timeout`, otherwise it gets `503`.
 2. **Pause** (timed or indefinite). Paused users get `503`.
-3. **Model** member access (`admin` exempt). Denied requests get `403`.
+3. **Model** member access (`admin` exempt). The lookup of the name checks it before the queue, and it is checked again here because it can change while a request waits. Denied requests get `404` (ADR 0019).
 4. Rolling active-time **Budgets** which are enforced for the **User** (by default for `member` only, or for nobody with `enforce: false`). Exhausted budgets get `429`.
 
 A request which passes these checks starts when its **Model** fits into memory and a slot is free. Otherwise it waits in the queue of the **Pool** ([ADR 0016](adr/0016-fair-turns-instead-of-auto-reserve.md)), and the checks run again before it starts:

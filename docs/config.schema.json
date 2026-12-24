@@ -24,6 +24,12 @@
     "admin_listen": {
       "type": "string"
     },
+    "admin_hosts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "state_file": {
       "type": "string"
     },
@@ -47,12 +53,11 @@
     "mcp": {
       "type": "object",
       "properties": {
-        "mode": {
+        "role": {
           "type": "string",
           "enum": [
-            "disabled",
-            "read_only",
-            "read_write"
+            "viewer",
+            "operator"
           ]
         }
       },

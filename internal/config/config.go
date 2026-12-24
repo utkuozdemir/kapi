@@ -71,6 +71,7 @@ type Config struct {
 	TrustedNameHeader    string                    `koanf:"trusted_name_header"`
 	TrustedAutoProvision string                    `koanf:"trusted_auto_provision"`
 	AdminListen          string                    `koanf:"admin_listen"`
+	AdminHosts           []string                  `koanf:"admin_hosts"`
 	StateFile            string                    `koanf:"state_file"`
 	Storage              StorageConfig             `koanf:"storage"`
 	MCP                  MCPConfig                 `koanf:"mcp"`
@@ -368,14 +369,16 @@ func (b BudgetConfig) EnforcedFor(role Role) bool {
 
 // MCPConfig controls the optional Streamable HTTP MCP endpoint on --admin-listen.
 type MCPConfig struct {
-	Mode string `koanf:"mode"`
+	Role MCPRole `koanf:"role"`
 }
 
-// MCP mode constants.
+// MCPRole is what MCP clients may do. Each role includes the ones before it. MCP is off without a role.
+type MCPRole string
+
+// The roles of MCP clients.
 const (
-	MCPModeDisabled  = "disabled"
-	MCPModeReadOnly  = "read_only"
-	MCPModeReadWrite = "read_write"
+	MCPRoleViewer   MCPRole = "viewer"
+	MCPRoleOperator MCPRole = "operator"
 )
 
 // PolicyConfig holds default policy timings, member model access behavior, and rolling budgets.
@@ -416,14 +419,11 @@ func Default() Config {
 	return Config{
 		ProxyListen:          ":8080",
 		TrustedAutoProvision: TrustedAutoProvisionDisabled,
-		AdminListen:          ":9090",
+		AdminListen:          "127.0.0.1:9090",
 		StateFile:            "state.yaml",
 		Storage: StorageConfig{
 			Retention:          defaultStorageRetention,
 			ActivityBufferSize: defaultActivityBufferSize,
-		},
-		MCP: MCPConfig{
-			Mode: MCPModeDisabled,
 		},
 		MaxBodyBytes: defaultMaxBodyBytes,
 		Policy: PolicyConfig{
@@ -577,10 +577,10 @@ func unmarshalAndValidate(k *koanf.Koanf) (Config, error) {
 	}
 	cfg.AdminListen = strings.TrimSpace(cfg.AdminListen)
 	cfg.Storage.Path = strings.TrimSpace(cfg.Storage.Path)
-	cfg.MCP.Mode = strings.ToLower(strings.TrimSpace(cfg.MCP.Mode))
-	if cfg.MCP.Mode == "" {
-		cfg.MCP.Mode = MCPModeDisabled
+	for i, host := range cfg.AdminHosts {
+		cfg.AdminHosts[i] = strings.ToLower(strings.TrimSpace(host))
 	}
+	cfg.MCP.Role = MCPRole(strings.ToLower(strings.TrimSpace(string(cfg.MCP.Role))))
 	cfg.UI.ModelURLTemplate = strings.TrimSpace(cfg.UI.ModelURLTemplate)
 
 	if err := cfg.Validate(); err != nil {
@@ -607,6 +607,9 @@ func checkRemovedKeys(raw map[string]any) error {
 	}
 	if policy, ok := raw["policy"].(map[string]any); ok && policy["activity_buffer_size"] != nil {
 		return removed("policy.activity_buffer_size", "storage.activity_buffer_size")
+	}
+	if mcp, ok := raw["mcp"].(map[string]any); ok && mcp["mode"] != nil {
+		return removed("mcp.mode", "mcp.role (viewer for read_only, operator for read_write, no role for disabled)")
 	}
 
 	for _, k := range []struct{ section, key, replacement string }{
@@ -671,6 +674,12 @@ func (c Config) Validate() error {
 
 	if strings.TrimSpace(c.AdminListen) == "" {
 		return errors.New("admin_listen must not be empty")
+	}
+
+	for _, host := range c.AdminHosts {
+		if host == "" || strings.ContainsAny(host, ":/*") {
+			return fmt.Errorf("admin_hosts: %q must be a host name without scheme, port or wildcard", host)
+		}
 	}
 
 	if c.ProxyListen == c.AdminListen {
@@ -1103,16 +1112,10 @@ func (c Config) validatePolicy() error {
 		return errors.New("policy.max_user_api_keys must not be negative")
 	}
 
-	switch strings.ToLower(strings.TrimSpace(c.MCP.Mode)) {
-	case "", MCPModeDisabled, MCPModeReadOnly, MCPModeReadWrite:
+	switch c.MCP.Role {
+	case "", MCPRoleViewer, MCPRoleOperator:
 	default:
-		return fmt.Errorf(
-			"mcp.mode must be %q, %q, or %q (got %q)",
-			MCPModeDisabled,
-			MCPModeReadOnly,
-			MCPModeReadWrite,
-			c.MCP.Mode,
-		)
+		return fmt.Errorf("mcp.role must be %q or %q (got %q)", MCPRoleViewer, MCPRoleOperator, c.MCP.Role)
 	}
 
 	return nil

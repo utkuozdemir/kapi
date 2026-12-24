@@ -14,3 +14,7 @@ The member self-service portal and its API (`api/portal/openapi.yaml`, mounted u
 ## Addendum (Optional MCP endpoint)
 
 When `mcp.mode` is `read_only` or `read_write`, `--admin-listen` mounts a stateless Streamable HTTP MCP endpoint at `/mcp`. It is never mounted on `--proxy-listen` or `--trusted-proxy-listen`, and rejects any request carrying an `Origin` header with `403 Forbidden`. Setting `mcp.mode` to `read_only` limits the exposed MCP tools to read operations, but it does not restrict direct access to the loginless `/api/v1` endpoints on `--admin-listen`. Operators exposing read-only MCP to a remote caller should route only `/mcp` through their reverse proxy and keep direct admin listener access isolated. When proxying `/mcp` to a loopback listener, send a loopback upstream `Host` header so the SDK DNS-rebinding protection allows the request.
+
+## Addendum (2026-12-25, ADR 0019)
+
+[ADR 0019](0019-settings-owners-and-member-view.md) replaces `mcp.mode` with `mcp.role` (`viewer` instead of `read_only`, `operator` instead of `read_write`, no role instead of `disabled`). `--admin-listen` is `127.0.0.1:9090` by default, and refuses host names which it does not know (`admin_hosts`).

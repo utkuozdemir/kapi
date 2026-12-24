@@ -153,7 +153,7 @@ func TestDisabledModelAppliesToNameWithoutTag(t *testing.T) {
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		t.Log(m, resp.StatusCode)
-		if resp.StatusCode != http.StatusForbidden {
+		if resp.StatusCode != http.StatusNotFound {
 			t.Errorf("%s: member reached a disabled model, status %d", m, resp.StatusCode)
 		}
 	}

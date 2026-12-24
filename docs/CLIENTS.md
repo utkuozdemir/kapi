@@ -50,8 +50,7 @@ Errors have the format of the API which the tool uses, OpenAI or Anthropic.
 | Status | Code | Meaning |
 |---|---|---|
 | `401` | | The API key is wrong or missing. |
-| `403` | `model_disabled` | An admin turned the model off for this user. |
-| `404` | `model_not_found` | No server has this model. |
+| `404` | `model_not_found` | No server has this model, or it is not enabled for this user. An admin sees which one in the activity. |
 | `429` | `budget_exceeded` | The usage limit is reached. |
 | `502` | `upstream_error` | The AI server does not answer. |
 | `503` | `server_busy` | The request waited for too long, or the queue is full. Try again. |

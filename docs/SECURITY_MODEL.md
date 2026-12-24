@@ -8,9 +8,10 @@ This page explains which parts of `kapi` you can expose, and what `kapi` stores.
 |---|---|---|---|
 | `proxy_listen` | `:8080` | API key | Your users |
 | `trusted_proxy_listen` | off | Header from your proxy | Only that proxy |
-| `admin_listen` | `:9090` | None | Only you |
+| `admin_listen` | `127.0.0.1:9090` | None | Only you |
 
-- **The admin address has no login.** Whoever can open it can change everything and see the activity of all users. Listen on `127.0.0.1`, or put a proxy with a login in front of it. It is never served on the other two addresses.
+- **The admin address has no login.** Whoever can open it can change everything and see the activity of all users. By default, only programs on the same machine can open it. For access from elsewhere, put a proxy with a login in front of it. It is never served on the other two addresses.
+- **The admin address accepts only names it knows.** Otherwise a website could point its own domain at `kapi` and use it through your browser. IP addresses and local names such as `localhost` or `nas.local` always work. Add the public name of your proxy to `admin_hosts`. The check does not replace a login: another program which can open the address can send any name.
 - **The trusted address believes the header.** Whoever can open it directly can claim to be any user. Allow only your proxy.
 - **`kapi` does not do TLS.** Use a reverse proxy, a VPN such as Tailscale, or an Ingress when the traffic leaves your network.
 
@@ -28,7 +29,11 @@ API keys in your own config are in plain text. Put them into a separate file or 
 
 `kapi` connects only to the AI servers in your config. It sends no telemetry and does not look for updates.
 
-## What users see about each other
+## What users see
+
+Members see only the models which they can use, and the servers and pools of these models. A request for another model gets the same answer as a request for a model which does not exist.
+
+The headers and error messages of an AI server go to the user without changes. For a paid API, they can contain details of your account, such as an organization name or the remaining quota.
 
 In the portal, the names of other users are hidden. Users see that somebody has a higher access level, and how much everyone uses together, but not who.
 

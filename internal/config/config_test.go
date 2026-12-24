@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -587,9 +588,27 @@ func TestRemovedKeysAreRejected(t *testing.T) {
 		"groups":                "groups:\n  mac:\n    name: Mac\n",
 		"identity":              "    identity: a@example.com\n",
 		"activity_buffer_size":  "policy:\n  activity_buffer_size: 10\n",
+		"mcp.role":              "mcp:\n  mode: disabled\n",
 	} {
 		_, err := config.LoadBytes([]byte(raw + extra))
 		require.ErrorContains(t, err, key)
+	}
+}
+
+func TestAdminAddress(t *testing.T) {
+	raw := "upstreams:\n  mac:\n    url: http://127.0.0.1:8000\nusers:\n  a:\n    name: A\n    role: member\nclients:\n  c1:\n    user: a\n    key: k1\n"
+	cfg, err := config.LoadBytes([]byte(raw))
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:9090", cfg.AdminListen, "the admin UI has no login")
+	require.Empty(t, cfg.AdminHosts)
+
+	cfg, err = config.LoadBytes([]byte(raw + "admin_hosts: [Kapi.Example.com]\n"))
+	require.NoError(t, err)
+	require.Equal(t, []string{"kapi.example.com"}, cfg.AdminHosts)
+
+	for _, host := range []string{"https://kapi.example.com", "kapi.example.com:443", "*.example.com", ""} {
+		_, err = config.LoadBytes(fmt.Appendf([]byte(raw), "admin_hosts: [%q]\n", host))
+		require.ErrorContains(t, err, "admin_hosts", host)
 	}
 }
 

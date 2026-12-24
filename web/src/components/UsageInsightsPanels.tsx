@@ -45,8 +45,9 @@ function actionHintForReason(reason: string): string {
       return 'Wait until older usage expires. The time is shown on Overview under Usage Limits.'
     case 'server_busy':
       return 'Send fewer parallel requests, or retry. A retry keeps your place in the order of turns.'
+    case 'model_not_found':
     case 'model_disabled':
-      return 'Pick an enabled model from Available Models or ask your admin to enable this one.'
+      return 'Check the name against Available Models, or ask your admin to enable the model.'
     case 'paused':
       return 'Your account is paused. Check the status banner or ask your admin.'
     case 'maintenance':

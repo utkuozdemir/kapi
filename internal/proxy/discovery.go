@@ -170,16 +170,16 @@ func (s *Server) discoveredModelNames(upstreamID string) []string {
 	return names
 }
 
-// lookupModel returns the full name of the model which a client means. When it is unknown, kapi asks the upstreams for
+// lookupModel returns the full name of the model which a user means. When it is unknown, kapi asks the upstreams for
 // their models again, so that a new model works at once.
-func (s *Server) lookupModel(ctx context.Context, name string) (string, error) {
-	id, err := s.engine.LookupModel(name)
-	if err == nil {
-		return id, nil
+func (s *Server) lookupModel(ctx context.Context, userID, name string) (string, error) {
+	id, err := s.engine.LookupModel(userID, name)
+	if err == nil || errors.Is(err, policy.ErrModelNotAllowed) {
+		return id, err
 	}
 	s.askAgain(ctx)
 
-	return s.engine.LookupModel(name)
+	return s.engine.LookupModel(userID, name)
 }
 
 func (s *Server) askAgain(ctx context.Context) {

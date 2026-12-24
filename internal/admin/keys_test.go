@@ -58,7 +58,7 @@ func TestPortalAPIKeyEndpointsAndIsolation(t *testing.T) {
 	})
 
 	portalH := proxySrv.TrustedHeaderHandler()
-	adminH := adminSrv.Handler()
+	adminH := adminSrv.LocalHandler()
 
 	// Create key as Alice -> 201 with secret returned once.
 	rec = doReq(portalH, http.MethodPost, "/api/v1/me/keys", "alice@example.com", `{"name":"laptop"}`, nil)

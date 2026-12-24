@@ -75,7 +75,7 @@ func newServerFlagSet(name string, configFiles *[]string) *pflag.FlagSet {
 		"",
 		"HTTP header carrying the authenticated client identity on --trusted-proxy-listen",
 	)
-	flags.String("admin-listen", ":9090", "Address for control UI and Prometheus /metrics listener")
+	flags.String("admin-listen", "127.0.0.1:9090", "Address for control UI and Prometheus /metrics listener")
 	flags.String("state-file", "state.yaml", "Path to persistent runtime state file")
 
 	return flags
@@ -265,7 +265,7 @@ func run() error {
 		Models:           cfg.Models,
 		Config:           &cfg,
 	})
-	if err = adminSrv.SetMCPMode(cfg.MCP.Mode); err != nil {
+	if err = adminSrv.SetMCPRole(cfg.MCP.Role); err != nil {
 		return err
 	}
 	proxySrv.SetPortalHandler(func(w http.ResponseWriter, r *http.Request, id proxy.TrustedIdentity) {

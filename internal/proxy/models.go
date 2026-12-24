@@ -3,7 +3,6 @@ package proxy
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"slices"
 
@@ -40,7 +39,7 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request, cl clientEn
 		return
 	}
 	if len(items) == 0 {
-		writeError(w, r, http.StatusNotFound, "model_not_found", fmt.Sprintf("model %q not found", id), false)
+		writeError(w, r, http.StatusNotFound, policy.ReasonModelNotFound, policy.ModelNotFoundMessage(id), false)
 
 		return
 	}
@@ -73,7 +72,7 @@ func (s *Server) modelItems(
 	id string,
 ) ([]json.RawMessage, bool) {
 	if id != "" {
-		model, err := s.lookupModel(r.Context(), id)
+		model, err := s.lookupModel(r.Context(), cl.userID, id)
 		if err != nil {
 			writeLookupError(w, r, id, err)
 
@@ -99,7 +98,7 @@ func (s *Server) modelItems(
 			if id != "" && dm.ID != id {
 				continue
 			}
-			if cl.role != config.RoleAdmin && !s.engine.IsModelAllowedForUser(cl.userID, dm.ID) {
+			if !s.engine.IsModelAllowedForUser(cl.userID, dm.ID) {
 				continue
 			}
 			meta := s.engine.ModelMetadata(dm)

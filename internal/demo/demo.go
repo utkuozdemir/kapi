@@ -289,7 +289,7 @@ func BuildConfig(proxyListen, adminListen string, servers *Servers) config.Confi
 		"session": {Window: 5 * time.Hour, MaxActiveTime: fiveHourLimit},
 		"weekly":  {Window: 7 * 24 * time.Hour, MaxActiveTime: weeklyLimit},
 	}
-	cfg.MCP.Mode = config.MCPModeReadWrite
+	cfg.MCP.Role = config.MCPRoleOperator
 
 	proxyAddr := proxyListen
 	if strings.HasPrefix(proxyAddr, ":") {

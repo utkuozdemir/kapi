@@ -102,15 +102,15 @@ func TestErrorFormatFollowsThePath(t *testing.T) {
 		checkAnthropic(rec, http.StatusUnauthorized, "authentication_error", "invalid_api_key")
 		checkAnthropic(send(t, h, http.MethodPost, path, `{`), http.StatusBadRequest,
 			"invalid_request_error", "invalid_request")
-		checkAnthropic(send(t, h, http.MethodPost, path, `{"model":"hidden"}`), http.StatusForbidden,
-			"permission_error", "model_disabled")
+		checkAnthropic(send(t, h, http.MethodPost, path, `{"model":"hidden"}`), http.StatusNotFound,
+			"not_found_error", "model_not_found")
 	}
 	checkAnthropic(send(t, h, http.MethodPost, "/v1/messages/batches", ""), http.StatusNotFound,
 		"not_found_error", "not_found")
 
 	rec := send(t, h, http.MethodPost, "/v1/chat/completions", `{"model":"hidden"}`)
-	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Contains(t, rec.Body.String(), `"code":"model_disabled"`)
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	require.Contains(t, rec.Body.String(), `"code":"model_not_found"`)
 	require.NotContains(t, rec.Body.String(), `"details"`)
 
 	rec = send(t, h, http.MethodPost, "/v1/messages", `{"model":"org/m1"}`)

@@ -80,7 +80,8 @@ kapi --config config.yaml --config secrets.yaml
 | Key | Default | Meaning |
 |---|---|---|
 | `proxy_listen` | `:8080` | Address for tools with an API key. The key is sent as `Authorization: Bearer <key>` or `x-api-key: <key>`. |
-| `admin_listen` | `:9090` | Address of the admin UI, the API and the metrics. It has no login. |
+| `admin_listen` | `127.0.0.1:9090` | Address of the admin UI, the API and the metrics. It has no login. In a container, it must be `:9090`. |
+| `admin_hosts` | `[]` | Public host names of the admin address, such as `kapi.example.com` when a reverse proxy is in front of it. IP addresses, names without a dot and names which end with `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan` or `.svc` always work. The Helm chart adds the names of its own Ingress. |
 | `trusted_proxy_listen` | empty | Address for users who are signed in by another proxy. Needs `trusted_header`. |
 | `trusted_header` | empty | Header which contains the identity of the user, such as `Tailscale-User-Login`. `Authorization`, `Cookie` and `x-api-key` are not allowed. |
 | `trusted_name_header` | empty | Header with the display name for users who are added automatically, such as `Tailscale-User-Name`. |
@@ -208,7 +209,7 @@ A server of the type `omlx` also reports a limit, which applies to its own model
 
 | Key | Default | Meaning |
 |---|---|---|
-| `default_member_access` | `deny` | Whether members can use a model which `kapi` sees for the first time, `allow` or `deny`. The result is saved, so a later change applies only to new models. |
+| `default_member_access` | `deny` | Whether members can use a model for which an admin has not decided anything, `allow` or `deny`. Members do not see models which they cannot use. |
 | `budgets` | none | Usage limits, see below. |
 | `max_user_api_keys` | `0` | How many API keys each user can create in the portal. |
 
@@ -276,7 +277,7 @@ The kind of a model is `chat`, `embedding`, `image`, `audio`, `rerank` or `decis
 
 | Key | Default | Meaning |
 |---|---|---|
-| `mode` | `disabled` | `disabled`, `read_only` or `read_write`. See [API.md](API.md#mcp). |
+| `role` | empty | What MCP clients can do, `viewer` or `operator`. MCP is off without a role. See [API.md](API.md#mcp). |
 
 ## `ui`
 
