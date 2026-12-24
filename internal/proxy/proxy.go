@@ -92,7 +92,6 @@ type Server struct {
 	upstreamHealthy   map[string]bool
 	lastModels        map[string][]policy.DiscoveredModel
 	cachedModels      []policy.DiscoveredModel
-	advertisedModels  map[string]struct{}
 	cachedRawItems    map[string]map[string]json.RawMessage
 	hasHealthyModels  bool
 	engine            *policy.Engine
@@ -858,10 +857,6 @@ func (s *Server) fetchAllModels(ctx context.Context) ([]policy.DiscoveredModel, 
 	s.modelRoutes = routes
 	s.upstreamHealthy = healthyByID
 	s.cachedModels = merged
-	s.advertisedModels = make(map[string]struct{}, len(modelOrder))
-	for _, id := range modelOrder {
-		s.advertisedModels[id] = struct{}{}
-	}
 	s.cachedRawItems = indexRawModelItems(results)
 	s.hasHealthyModels = true
 	s.engine.UpdateDiscoveredModelsWithRoutes(merged, routeIDs)
@@ -931,44 +926,6 @@ func (s *Server) buildMergedModelRoutes(
 		routes[id] = targets
 		routeIDs[id] = ids
 		merged = append(merged, cands[selectedIdx].model)
-	}
-
-	// Publish each configured alias as a discovered model backed by its
-	// target, so GET /v1/models lists the stable name with the target's
-	// capabilities. Aliases whose target is not currently advertised are
-	// omitted, never invented. An alias that collides with a real
-	// advertised model is ignored entirely, so a real model name can
-	// never be hijacked by an alias.
-	for alias, a := range s.cfg.ModelAliases {
-		if alias == "" || a.Target == "" || alias == a.Target {
-			continue
-		}
-		if _, isReal := candidatesByModel[alias]; isReal {
-			continue
-		}
-		target, ok := candidatesByModel[a.Target]
-		if !ok || len(target) == 0 {
-			continue
-		}
-		// Keep a private copy of the target's discovered model, renamed
-		// to the alias, so the alias is listed without touching the
-		// target's own entry. Use the same first healthy candidate the
-		// target itself was published with, so a partial discovery
-		// outage does not associate the alias with a failed upstream.
-		selected := target[0]
-		for _, c := range target {
-			if c.healthy {
-				selected = c
-				break
-			}
-		}
-		entry := selected.model
-		entry.ID = alias
-		merged = append(merged, entry)
-		// Reuse the target's route so the alias resolves to the same
-		// upstream candidates as the underlying model.
-		routes[alias] = routes[a.Target]
-		routeIDs[alias] = routeIDs[a.Target]
 	}
 
 	return routes, routeIDs, merged
@@ -1336,39 +1293,6 @@ func (s *Server) handleInference(
 	}
 
 	meta.Model = s.discoveredModelName(meta.Model)
-	// Resolve a stable public alias to its underlying model before routing,
-	// and rewrite the body so the upstream receives the real model name.
-	// A configured alias whose target is not currently advertised fails
-	// closed instead of forwarding the unresolved alias name upstream.
-	requested := meta.Model
-	resolved, isAlias := s.resolveModelAlias(meta.Model)
-	if isAlias && resolved == meta.Model {
-		writeError(
-			w,
-			r,
-			http.StatusNotFound,
-			"model_not_found",
-			fmt.Sprintf("model %q not found", meta.Model),
-			false,
-		)
-
-		return
-	}
-	if resolved != meta.Model {
-		if spec.BodyFormat == bodyFormatMultipart {
-			ct, rewritten, err := usage.ReplaceMultipartModel(forwardContentType, body, resolved)
-			if err != nil {
-				writeError(w, r, http.StatusBadRequest, "invalid_request", "failed to rewrite request body", false)
-
-				return
-			}
-			forwardContentType = ct
-			body = rewritten
-		} else {
-			body = usage.ReplaceModel(body, resolved)
-		}
-		meta.Model = resolved
-	}
 	target := s.upstreamForModel(meta.Model)
 	s.runInference(
 		w,
@@ -1383,7 +1307,6 @@ func (s *Server) handleInference(
 		&meta,
 		forwardContentType,
 		startedAt,
-		requested,
 	)
 }
 
@@ -1460,7 +1383,6 @@ func (s *Server) runInference(
 	meta *usage.RequestMeta,
 	forwardContentType string,
 	startedAt time.Time,
-	requested string,
 ) {
 	endpoint := spec.Endpoint
 	reqCtx, cancel := context.WithCancel(r.Context())
@@ -1482,14 +1404,10 @@ func (s *Server) runInference(
 		dec   policy.Decision
 		lease *policy.Lease
 	)
-	accessModel := model
-	if _, isAlias := s.aliasForModel(requested); isAlias {
-		accessModel = requested
-	}
 	if endpoint == usage.EndpointCountTokens {
-		dec = s.engine.CheckTokenCount(cl.userID, cl.id, accessModel, target.id)
+		dec = s.engine.CheckTokenCount(cl.userID, cl.id, model, target.id)
 	} else {
-		dec, lease = s.engine.AdmitWait(r.Context(), cl.userID, cl.id, accessModel, cancel, opts)
+		dec, lease = s.engine.AdmitWait(r.Context(), cl.userID, cl.id, model, cancel, opts)
 		defer func() { lease.Release() }() // the lease changes when the request goes back into the queue
 	}
 
@@ -1576,7 +1494,7 @@ func (s *Server) runInference(
 		UserID:       cl.userID,
 		UserName:     cl.userName,
 		ClientID:     cl.id,
-		Model:        requested,
+		Model:        model,
 		Endpoint:     string(endpoint),
 		Kind:         spec.Kind,
 		Stream:       stream,

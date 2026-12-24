@@ -61,15 +61,6 @@ const (
 )
 
 // Config holds the full declarative configuration for kapi.
-
-// ModelAliasConfig maps a stable public model name to one underlying model.
-// Aliases are optional and non-breaking: when none are configured, behavior
-// is unchanged. An alias resolves exactly once, never to another alias, and
-// never falls back silently to a different model at request time.
-type ModelAliasConfig struct {
-	Target string `koanf:"target"`
-}
-
 type Config struct {
 	ProxyListen          string                         `koanf:"proxy_listen"`
 	TrustedProxyListen   string                         `koanf:"trusted_proxy_listen"`
@@ -88,7 +79,6 @@ type Config struct {
 	Users                map[string]UserConfig          `koanf:"users"`
 	Clients              map[string]ClientConfig        `koanf:"clients"`
 	Models               map[string]ModelConfig         `koanf:"models"`
-	ModelAliases         map[string]ModelAliasConfig    `koanf:"model_aliases"`
 }
 
 // ModelScores holds optional 0-100 capability and benchmark scores for display.
@@ -728,10 +718,6 @@ func (c Config) Validate() error {
 		return err
 	}
 
-	if err := c.validateModelAliases(); err != nil {
-		return err
-	}
-
 	if err := c.validateUsersAndClients(); err != nil {
 		return err
 	}
@@ -779,24 +765,6 @@ const (
 	maxScoreSource = 60
 	maxModelScore  = 100
 )
-
-func (c Config) validateModelAliases() error {
-	for id, a := range c.ModelAliases {
-		if strings.TrimSpace(id) == "" {
-			return errors.New("model_aliases map must not contain an empty alias")
-		}
-		if strings.TrimSpace(a.Target) == "" {
-			return fmt.Errorf("model_aliases.%s.target is required", id)
-		}
-		if _, ok := c.ModelAliases[a.Target]; ok {
-			return fmt.Errorf("model_aliases.%s.target %q must be a model, not another alias", id, a.Target)
-		}
-		if id == a.Target {
-			return fmt.Errorf("model_aliases.%s must not point at itself", id)
-		}
-	}
-	return nil
-}
 
 func (c Config) validateModels() error {
 	knownUpstreams := make(map[string]struct{})

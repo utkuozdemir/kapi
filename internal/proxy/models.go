@@ -89,21 +89,7 @@ func (s *Server) modelItems(
 		if cl.role != config.RoleAdmin && !s.engine.IsModelAllowedForUser(cl.userID, dm.ID) {
 			continue
 		}
-		// An alias is published with the target's metadata, but keeps its
-		// own public ID. A colliding alias never reaches here because it
-		// is not published.
-		metaDM := dm
-		alias, isAlias := s.aliasForModel(dm.ID)
-		if isAlias {
-			metaDM = policy.DiscoveredModel{
-				Upstream:      dm.Upstream,
-				ID:            alias.Target,
-				Kind:          dm.Kind,
-				ContextWindow: dm.ContextWindow,
-				Capabilities:  dm.Capabilities,
-			}
-		}
-		meta := s.engine.ModelMetadata(metaDM)
+		meta := s.engine.ModelMetadata(dm)
 		kind := cmp.Or(meta.Kind, string(config.ModelKindChat))
 		if len(cl.modelKinds) > 0 && !slices.Contains(cl.modelKinds, kind) {
 			continue
@@ -116,12 +102,6 @@ func (s *Server) modelItems(
 		if len(raw) > 0 {
 			kindIsSet := s.cfg.Models[dm.ID].Kind != ""
 			items = append(items, publicModelItem(raw, meta, kindIsSet))
-			continue
-		}
-		if isAlias {
-			if targetRaw, ok := rawByUpstream[dm.Upstream][alias.Target]; ok && len(targetRaw) > 0 {
-				items = append(items, publicModelItem(renamedModelItem(targetRaw, dm.ID), meta, false))
-			}
 		}
 	}
 
@@ -192,15 +172,6 @@ func publicModelItem(raw json.RawMessage, meta policy.ModelMetadata, kindIsSet b
 		delete(item, "supported_parameters")
 	}
 
-	return jsonOf(item)
-}
-
-func renamedModelItem(raw json.RawMessage, id string) json.RawMessage {
-	var item map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &item); err != nil || item == nil {
-		return raw
-	}
-	item["id"] = jsonOf(id)
 	return jsonOf(item)
 }
 

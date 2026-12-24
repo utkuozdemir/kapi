@@ -235,24 +235,6 @@ models:
 
 `context_window`, `max_output_tokens` and `capabilities` are used for the configs on the **Connect** page and in `/v1/models`. `kapi` does not check requests against them. A detected context size is the one which the server uses now, not the largest one which the model supports.
 
-## `model_aliases`
-
-Optional stable public names for models. An alias resolves to one underlying model, exactly once, and never to another alias. The alias is listed in `/v1/models` with the target's capabilities, and a request using the alias is forwarded to the target. Change the target later and every client config keeps working.
-
-```yaml
-model_aliases:
-  home/coder:
-    target: qwen3-coder-30b
-  home/chat:
-    target: qwen3-8b
-```
-
-| Key | Default | Meaning |
-|---|---|---|
-| `target` | required | The underlying model name, as the server reports it. |
-
-An alias whose target is not currently advertised is omitted from `/v1/models` and does not resolve, so a request is never silently sent to a different model. Alias names are not checked against the lowercase ID pattern, so names such as `home/coder` are allowed. No aliases configured means no behavior change.
-
 ### Kinds
 
 The kind of a model is `chat`, `embedding`, `image`, `audio`, `rerank` or `decision`. `kapi` uses the first one it finds: `models.<id>.kind`, the model list of the server, the details which `ollama` and `lmstudio` report, `default_model_kind`, and then `chat`.
