@@ -27,6 +27,7 @@ type Collector struct {
 	decodeSecondsTotal  *prometheus.CounterVec
 	ttftSeconds         *prometheus.HistogramVec
 	requestDurationSecs *prometheus.HistogramVec
+	queueWaitSecs       *prometheus.HistogramVec
 	deniedRequestsTotal *prometheus.CounterVec
 	authRejectedTotal   *prometheus.CounterVec
 	storageErrorsTotal  *prometheus.CounterVec
@@ -91,6 +92,11 @@ func New(engine *policy.Engine, reg prometheus.Registerer) *Collector {
 			Help:    "End-to-end upstream inference request duration, in seconds.",
 			Buckets: []float64{0.1, 0.5, 1, 2, 5, 15, 30, 60, 180, 600},
 		}, []string{"user", "client", "model"}),
+		queueWaitSecs: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "kapi_group_queue_wait_seconds",
+			Help:    "Time a request waited in a group queue before admission, in seconds. Only requests which actually waited are observed.",
+			Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120},
+		}, []string{"group", "reason"}),
 		deniedRequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "kapi_denied_requests_total",
 			Help: "Total inference requests denied by kapi policy.",
@@ -216,6 +222,7 @@ func New(engine *policy.Engine, reg prometheus.Registerer) *Collector {
 			c.decodeSecondsTotal,
 			c.ttftSeconds,
 			c.requestDurationSecs,
+			c.queueWaitSecs,
 			c.deniedRequestsTotal,
 			c.authRejectedTotal,
 			c.storageErrorsTotal,
@@ -451,6 +458,10 @@ func (c *Collector) Record(rec activity.Record) {
 
 	c.requestsTotal.WithLabelValues(rec.UserID, rec.ClientID, normModel, rec.Endpoint, strconv.Itoa(rec.Status)).Inc()
 	c.requestDurationSecs.WithLabelValues(rec.UserID, rec.ClientID, normModel).Observe(rec.Duration.Seconds())
+
+	if rec.QueueWait > 0 && rec.Group != "" {
+		c.queueWaitSecs.WithLabelValues(rec.Group, rec.QueueWaitReason).Observe(rec.QueueWait.Seconds())
+	}
 
 	if rec.HasUsage {
 		c.ensureTokenSeries(rec.UserID, rec.ClientID, normModel)

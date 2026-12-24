@@ -45,6 +45,7 @@ The label `user` contains the ID. `kapi_user_info` maps it to the name. A model 
 | Metric | Meaning |
 |---|---|
 | `kapi_group_active_requests`, `kapi_group_queued_requests` | Running and waiting requests. |
+| `kapi_group_queue_wait_seconds` | Total time an admitted request waited in a group queue before admission, by `group` and scheduler `reason` (`memory`, `slot`, `exclusive`). Waits are summed over segments when a rejected attempt goes back into the queue. Only admitted requests which actually waited are observed, so the count is the number of waited admissions, not all requests, and requests which time out or are cancelled in the queue are not included. |
 | `kapi_group_max_concurrent_requests` | Limit of running requests, `0` for no limit. |
 | `kapi_group_access_level` | Highest access level in the group: `0` normal, `1` high, `2` top, `3` exclusive. |
 | `kapi_group_access_level_end_timestamp_seconds` | When this access level ends. `0` means normal, or no end. |

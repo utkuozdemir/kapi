@@ -197,6 +197,35 @@
           ]
         }
       ]
+    }, {
+      "id": 104,
+      "type": "row",
+      "title": "Queue Waits",
+      "adminOnly": true,
+      "collapsed": true,
+      "gridPos": { "x": 0, "y": 15, "w": 24, "h": 1 },
+      "panels": [
+        {
+          "id": 40,
+          "type": "timeseries",
+          "title": "Queue Wait p95 by Group and Reason",
+          "description": "Total queue wait before admission for admitted requests that actually waited. Only waiters are observed, so this is not the wait distribution of all admissions.",
+          "gridPos": { "x": 0, "y": 16, "w": 12, "h": 7 },
+          "targets": [
+            { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, group, reason) (rate(kapi_group_queue_wait_seconds_bucket[$__rate_interval])))" }
+          ]
+        },
+        {
+          "id": 41,
+          "type": "timeseries",
+          "title": "Waited Admissions per Second by Group and Reason",
+          "description": "Rate of admitted requests that actually waited, by group and reason. Requests which time out or are cancelled in the queue are not counted.",
+          "gridPos": { "x": 12, "y": 16, "w": 12, "h": 7 },
+          "targets": [
+            { "refId": "A", "expr": "sum by (group, reason) (rate(kapi_group_queue_wait_seconds_count[$__rate_interval]))" }
+          ]
+        }
+      ]
     }
   ]
 }

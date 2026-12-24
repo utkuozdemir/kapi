@@ -636,6 +636,9 @@ func (e *Engine) dispatchLocked(groupID string, now time.Time) {
 		w.ch <- admitResult{dec: dec, lease: lease}
 	}
 
+	for _, w := range e.waiters[groupID] {
+		w.waited = true
+	}
 	e.scheduleWakeUpLocked(groupID, now)
 }
 

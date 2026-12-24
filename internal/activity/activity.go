@@ -117,6 +117,9 @@ type Record struct {
 	RuntimeState    string
 	Duration        time.Duration
 	LeaseDuration   time.Duration
+	QueueWait       time.Duration
+	QueueWaitReason string
+	Group           string
 	TTFT            time.Duration
 	DecodeSeconds   float64
 	HasUsage        bool

@@ -1182,7 +1182,12 @@ func (s *Server) defaultUpstreamID() string {
 	return "default"
 }
 
-func (s *Server) recordRequest(cl clientEntry, rec activity.Record) {
+func (s *Server) recordRequest(cl clientEntry, rec activity.Record, lease *policy.Lease) {
+	if lease != nil {
+		rec.QueueWait = lease.QueueWait()
+		rec.QueueWaitReason = string(lease.QueueWaitReason())
+		rec.Group = lease.GroupID()
+	}
 	if rec.Endpoint == string(usage.EndpointCountTokens) {
 		return // no inference
 	}
@@ -1433,6 +1438,7 @@ func (s *Server) runInference(
 				runtimeState,
 				startedAt,
 				admittedAt,
+				lease,
 				upErr,
 			)
 
@@ -1503,7 +1509,7 @@ func (s *Server) runInference(
 		Reason:       dec.Reason,
 		ReasonDetail: reasonDetail,
 		Duration:     waitDur,
-	})
+	}, nil)
 	s.logger.Log(r.Context(), logLevel(endpoint), "request denied",
 		"user", cl.userName,
 		"client", cl.id,
@@ -1542,6 +1548,7 @@ func (s *Server) handleUpstreamError(
 	runtimeState string,
 	startedAt time.Time,
 	admittedAt time.Time,
+	lease *policy.Lease,
 	upErr error,
 ) {
 	endpoint := spec.Endpoint
@@ -1585,7 +1592,7 @@ func (s *Server) handleUpstreamError(
 		RuntimeState:  runtimeState,
 		Duration:      dur,
 		LeaseDuration: leaseDur,
-	})
+	}, lease)
 	if writeResp {
 		writeError(w, r, status, code, msg, code == "request_aborted")
 	}
@@ -1717,7 +1724,7 @@ func (s *Server) relayResponse(
 			RuntimeState:  runtimeState,
 			Duration:      dur,
 			LeaseDuration: leaseDur,
-		})
+		}, lease)
 		if writeResp {
 			writeError(w, r, status, reason, msg, reason == "request_aborted")
 		}
@@ -1750,7 +1757,7 @@ func (s *Server) relayResponse(
 			RuntimeState:  runtimeState,
 			Duration:      dur,
 			LeaseDuration: leaseDur,
-		})
+		}, lease)
 		writeError(w, r, http.StatusBadGateway, "upstream_response_too_large", "upstream response too large", false)
 
 		return
@@ -1790,7 +1797,7 @@ func (s *Server) relayResponse(
 		InputTokens:     sum.InputTokens,
 		CacheReadTokens: sum.CacheReadTokens,
 		OutputTokens:    sum.OutputTokens,
-	})
+	}, lease)
 	if resp.StatusCode >= http.StatusInternalServerError {
 		s.logger.Error("upstream returned 5xx response",
 			"user", cl.userName,
@@ -2017,7 +2024,7 @@ func (s *Server) relayPassthrough(
 		RuntimeState:  runtimeState,
 		Duration:      now.Sub(startedAt),
 		LeaseDuration: leaseDurationSince(lease, now),
-	})
+	}, lease)
 	if upstreamErr != nil {
 		panic(http.ErrAbortHandler)
 	}
@@ -2116,7 +2123,7 @@ func (s *Server) relaySSE(
 		InputTokens:     sum.InputTokens,
 		CacheReadTokens: sum.CacheReadTokens,
 		OutputTokens:    sum.OutputTokens,
-	})
+	}, lease)
 	if upstreamErr != nil {
 		if errReason == "stream_interrupted" {
 			s.logger.Error("upstream SSE stream interrupted",

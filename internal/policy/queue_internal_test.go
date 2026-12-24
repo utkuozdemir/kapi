@@ -110,6 +110,104 @@ func TestQueueFewestActiveFirstAndNoBarging(t *testing.T) {
 	require.Equal(t, 0, eng.Snapshot().Groups[0].QueuedRequests)
 }
 
+func TestQueueWaitReportsDurationReasonAndGroup(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	eng := newQueueTestEngine(t, 1, time.Minute, func() time.Time { return now })
+
+	_, alice := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	require.NotNil(t, alice)
+	require.Equal(t, time.Duration(0), alice.QueueWait())
+	require.Equal(t, WaitReason(""), alice.QueueWaitReason())
+
+	type res struct {
+		dec   Decision
+		lease *Lease
+	}
+	ch := make(chan res, 1)
+	go func() {
+		dec, l := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+		ch <- res{dec, l}
+	}()
+	require.Eventually(t, func() bool {
+		return eng.Snapshot().Groups[0].QueuedRequests == 1
+	}, time.Second, 2*time.Millisecond)
+
+	now = now.Add(7 * time.Second)
+	alice.Release()
+
+	got := <-ch
+	require.True(t, got.dec.Allowed)
+	require.Equal(t, 7*time.Second, got.lease.QueueWait())
+	require.Equal(t, WaitForSlot, got.lease.QueueWaitReason())
+	require.Equal(t, "default", got.lease.GroupID())
+	got.lease.Release()
+}
+
+func TestQueueWaitSumsSegmentsAcrossRequeue(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	// A waiter that has already spent 3 seconds in a finished segment and started its
+	// current segment 4 seconds ago reports both segments, not just the last one.
+	w := &queueWaiter{
+		waited:    true,
+		waitTotal: 3 * time.Second,
+		waitStart: now.Add(-4 * time.Second),
+		reason:    WaitForSlot,
+	}
+	lease := &Lease{req: &activeReq{groupID: "default"}, startedAt: now, waiter: w}
+	require.Equal(t, 7*time.Second, lease.QueueWait())
+	require.Equal(t, WaitForSlot, lease.QueueWaitReason())
+	require.Equal(t, "default", lease.GroupID())
+
+	w.waited = false
+	require.Equal(t, time.Duration(0), lease.QueueWait())
+	require.Equal(t, WaitReason(""), lease.QueueWaitReason())
+}
+
+func TestQueueWaitRequeueDoesNotCountUpstreamAttempt(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	eng := newQueueTestEngine(t, 1, time.Minute, func() time.Time { return now })
+
+	_, alice := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	require.NotNil(t, alice)
+
+	type res struct {
+		dec   Decision
+		lease *Lease
+	}
+	ch := make(chan res, 1)
+	go func() {
+		dec, l := eng.AdmitWait(t.Context(), "bob", "bob_cli", "m1", func() {}, AdmitOptions{})
+		ch <- res{dec, l}
+	}()
+	require.Eventually(t, func() bool {
+		return eng.Snapshot().Groups[0].QueuedRequests == 1
+	}, time.Second, 2*time.Millisecond)
+
+	now = now.Add(3 * time.Second)
+	alice.Release()
+	got := <-ch
+	require.True(t, got.dec.Allowed)
+	require.Equal(t, 3*time.Second, got.lease.QueueWait())
+
+	// The upstream attempt takes 30 seconds of clock time. Requeueing must not add it to the wait.
+	now = now.Add(30 * time.Second)
+	dec, lease := got.lease.Requeue(t.Context())
+	require.True(t, dec.Allowed)
+	require.Equal(t, 3*time.Second, lease.QueueWait(), "only the first queue segment, not the upstream attempt")
+	lease.Release()
+}
+
+func TestQueueWaitZeroWhenQueueDisabled(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	eng := newQueueTestEngine(t, 1, 0, func() time.Time { return now })
+
+	_, lease := eng.AdmitWait(t.Context(), "alice", "alice_cli", "m1", func() {}, AdmitOptions{})
+	require.NotNil(t, lease)
+	require.Equal(t, time.Duration(0), lease.QueueWait())
+	require.Equal(t, WaitReason(""), lease.QueueWaitReason())
+	lease.Release()
+}
+
 func TestQueueUsersTakeTurnsWithSingleSlot(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	eng := newQueueTestEngine(t, 1, 5*time.Second, func() time.Time { return now })

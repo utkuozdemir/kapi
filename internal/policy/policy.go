@@ -146,6 +146,39 @@ type Lease struct {
 	mu        sync.Mutex
 }
 
+// QueueWait returns the total time the request spent in the queue before admission, summed over segments when a
+// rejected attempt goes back into the queue. It is zero when the request started without waiting.
+func (l *Lease) QueueWait() time.Duration {
+	if l == nil || l.waiter == nil || !l.waiter.waited {
+		return 0
+	}
+
+	wait := l.waiter.waitTotal
+	if seg := l.startedAt.Sub(l.waiter.waitStart); seg > 0 {
+		wait += seg
+	}
+
+	return wait
+}
+
+// QueueWaitReason reports why the request waited, as recorded by the scheduler. It is empty when it did not wait.
+func (l *Lease) QueueWaitReason() WaitReason {
+	if l == nil || l.waiter == nil || !l.waiter.waited {
+		return ""
+	}
+
+	return l.waiter.reason
+}
+
+// GroupID returns the group the lease was admitted in.
+func (l *Lease) GroupID() string {
+	if l == nil || l.req == nil {
+		return ""
+	}
+
+	return l.req.groupID
+}
+
 // StartedAt returns when the request was admitted under the policy lock.
 func (l *Lease) StartedAt() time.Time {
 	if l == nil {

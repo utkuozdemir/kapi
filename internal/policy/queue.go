@@ -39,6 +39,9 @@ type queueWaiter struct {
 	model     string
 	memory    modelRef
 	queuedAt  time.Time
+	waitStart time.Time     // Start of the current queue wait segment.
+	waitTotal time.Duration // Finished wait segments, accumulated when a rejected attempt goes back into the queue.
+	waited    bool          // Set only when the request actually stays in the queue instead of starting at once.
 	timeoutAt time.Time
 	cancel    context.CancelFunc
 	opts      AdmitOptions
@@ -182,6 +185,7 @@ func (e *Engine) admit(
 		model:     model,
 		memory:    modelRef{upstream: upstream, model: model},
 		queuedAt:  now,
+		waitStart: now,
 		timeoutAt: now.Add(g.QueueTimeout),
 		cancel:    cancel,
 		opts:      opts,
@@ -298,6 +302,12 @@ func (l *Lease) Requeue(ctx context.Context) (Decision, *Lease) {
 
 	w := *l.waiter
 	w.runAlone = true
+	if w.waited { // End the segment at admission, not at requeue, so the upstream attempt is not counted.
+		if seg := l.startedAt.Sub(w.waitStart); seg > 0 {
+			w.waitTotal += seg
+		}
+	}
+	w.waitStart = now // A new segment. queuedAt and timeoutAt keep the original position and deadline.
 	w.ch = make(chan admitResult, 1)
 
 	return e.enqueueAndWait(ctx, l.req.groupID, &w, now)

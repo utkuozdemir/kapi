@@ -125,6 +125,45 @@ func TestCollectorEmitsFreshMetricsWithoutStaleLabels(t *testing.T) {
 	}
 }
 
+func TestQueueWaitHistogramOnlyObservesWaitedRequests(t *testing.T) {
+	cfg := config.Default()
+	cfg.Upstream.URL = "http://127.0.0.1:8000"
+	cfg.Users = map[string]config.UserConfig{"alice": {Name: "Alice", Role: config.RoleAdmin}}
+	cfg.Clients = map[string]config.ClientConfig{"alice_cli": {User: "alice", Key: "k1"}}
+
+	eng, err := policy.New(cfg, "", time.Now)
+	require.NoError(t, err)
+	eng.UpdateDiscoveredModels([]string{"m1"})
+
+	reg := prometheus.NewRegistry()
+	col := metrics.New(eng, reg)
+
+	col.Record(activity.Record{
+		UserID: "alice", ClientID: "alice_cli", Model: "m1", Endpoint: "/v1/chat/completions",
+		Status: 200, Duration: time.Second, Group: "default", QueueWait: 0, QueueWaitReason: "slot",
+	})
+	col.Record(activity.Record{
+		UserID: "alice", ClientID: "alice_cli", Model: "m1", Endpoint: "/v1/chat/completions",
+		Status: 200, Duration: 2 * time.Second, Group: "default", QueueWait: 7 * time.Second, QueueWaitReason: "slot",
+	})
+
+	mfs, err := reg.Gather()
+	require.NoError(t, err)
+	for _, mf := range mfs {
+		if mf.GetName() != "kapi_group_queue_wait_seconds" {
+			continue
+		}
+		require.Len(t, mf.GetMetric(), 1)
+		require.Equal(t, "default", metricLabel(mf.GetMetric()[0], "group"))
+		require.Equal(t, "slot", metricLabel(mf.GetMetric()[0], "reason"))
+		require.Equal(t, uint64(1), mf.GetMetric()[0].GetHistogram().GetSampleCount())
+		require.InDelta(t, 7.0, mf.GetMetric()[0].GetHistogram().GetSampleSum(), 0.001)
+
+		return
+	}
+	t.Fatal("kapi_group_queue_wait_seconds not emitted")
+}
+
 func metricLabel(m *dto.Metric, key string) string {
 	for _, lp := range m.GetLabel() {
 		if lp.GetName() == key {
