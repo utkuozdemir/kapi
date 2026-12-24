@@ -1790,7 +1790,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
             </section>
           </div>
 
-          {isPortal && !previewMode && <RhythmHeatmap />}
+          {isPortal && <RhythmHeatmap previewMode={previewMode} userId={portalUserId} />}
 
           <UsageInsightsPanels
             report={adminReport}

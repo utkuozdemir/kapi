@@ -1,9 +1,15 @@
 import { useEffect, useState } from 'preact/hooks'
 
 import { buildDayCounts, heatLevel, type DayCount } from '../rhythmHeatmap'
+import { getUsage } from '../api'
 import { getMyUsage } from '../portalApi'
 
-export function RhythmHeatmap() {
+interface RhythmHeatmapProps {
+  previewMode?: boolean
+  userId?: string
+}
+
+export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProps) {
   const [days, setDays] = useState<DayCount[] | null>(null)
   const [streak, setStreak] = useState(0)
   const [activeDays, setActiveDays] = useState(0)
@@ -11,7 +17,10 @@ export function RhythmHeatmap() {
   useEffect(() => {
     const ctrl = new AbortController()
     const tzOffsetMinutes = -new Date().getTimezoneOffset()
-    void getMyUsage({ range: '30d', tz_offset_minutes: tzOffsetMinutes }, ctrl.signal)
+    const load = previewMode && userId
+      ? getUsage({ range: '30d', group_by: 'user', user: userId, tz_offset_minutes: tzOffsetMinutes }, ctrl.signal)
+      : getMyUsage({ range: '30d', tz_offset_minutes: tzOffsetMinutes }, ctrl.signal)
+    void load
       .then((rep) => {
         if (ctrl.signal.aborted) return
         setDays(buildDayCounts(rep.timeseries))
@@ -22,7 +31,7 @@ export function RhythmHeatmap() {
         if (!ctrl.signal.aborted) setDays([])
       })
     return () => ctrl.abort()
-  }, [])
+  }, [previewMode, userId])
 
   if (!days || days.length === 0) return null
 
