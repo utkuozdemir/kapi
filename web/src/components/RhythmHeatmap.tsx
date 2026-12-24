@@ -12,8 +12,6 @@ interface RhythmHeatmapProps {
 export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProps) {
   const [days, setDays] = useState<DayCount[] | null>(null)
   const [loadedFor, setLoadedFor] = useState('')
-  const [streak, setStreak] = useState(0)
-  const [activeDays, setActiveDays] = useState(0)
   const loadKey = `${previewMode ? 'preview' : 'portal'}:${userId ?? ''}`
 
   useEffect(() => {
@@ -24,8 +22,6 @@ export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProp
       return
     }
     setDays(null)
-    setStreak(0)
-    setActiveDays(0)
     const ctrl = new AbortController()
     const tzOffsetMinutes = -new Date().getTimezoneOffset()
     const load = previewMode && userId
@@ -36,8 +32,6 @@ export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProp
         if (ctrl.signal.aborted) return
         setDays(buildDayCounts(rep.timeseries, new Date(), 30, tzOffsetMinutes, previewMode ? userId : undefined))
         setLoadedFor(loadKey)
-        setStreak(rep.records?.current_streak_days ?? 0)
-        setActiveDays(rep.records?.active_days ?? 0)
       })
       .catch(() => {
         if (!ctrl.signal.aborted) setDays([])
@@ -56,9 +50,7 @@ export function RhythmHeatmap({ previewMode = false, userId }: RhythmHeatmapProp
   const summary =
     activeCount === 0
       ? 'No requests yet. Your first day lights up here.'
-      : `${activeCount} day${activeCount === 1 ? '' : 's'} with requests${
-          streak > 0 ? `, ${streak} day${streak === 1 ? '' : 's'} streak` : ''
-        }${activeDays > 0 ? `, ${activeDays} active days in this window` : ''}`
+      : `${activeCount} day${activeCount === 1 ? '' : 's'} with requests`
 
   return (
     <section class="panel" aria-label="Your rhythm, last 30 days">
