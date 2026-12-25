@@ -1,5 +1,4 @@
 import type { components } from './api.gen'
-import type { MemberStatus } from './portalApi'
 
 export type Status = components['schemas']['Status']
 export type PoolStatus = components['schemas']['PoolStatus']
@@ -195,7 +194,6 @@ export interface ActivityQuery {
   before?: number
   after?: number
   limit?: number
-  portal_view?: boolean
 }
 
 export function listActivity(query: ActivityQuery, signal?: AbortSignal): Promise<ActivityPage> {
@@ -209,9 +207,8 @@ export function listActivity(query: ActivityQuery, signal?: AbortSignal): Promis
   return apiRequest<ActivityPage>('GET', qs ? `/activity?${qs}` : '/activity', undefined, signal)
 }
 
-export function getActivity(id: number, signal?: AbortSignal, portalView?: boolean): Promise<ActivityEvent> {
-  const qs = portalView ? '?portal_view=true' : ''
-  return apiRequest<ActivityEvent>('GET', `/activity/${encodeURIComponent(String(id))}${qs}`, undefined, signal)
+export function getActivity(id: number, signal?: AbortSignal): Promise<ActivityEvent> {
+  return apiRequest<ActivityEvent>('GET', `/activity/${encodeURIComponent(String(id))}`, undefined, signal)
 }
 
 export interface UsageQueryParams {
@@ -250,13 +247,4 @@ export function getSharedUsage(
     params.set('tz_offset_minutes', String(tzOffsetMinutes))
   }
   return apiRequest<SharedUsageReport>('GET', `/shared/usage?${params.toString()}`, undefined, signal)
-}
-
-export function getUserPortalPreview(userId: string, signal?: AbortSignal): Promise<MemberStatus> {
-  return apiRequest<MemberStatus>(
-    'GET',
-    `/users/${encodeURIComponent(userId)}/portal-preview`,
-    undefined,
-    signal,
-  )
 }

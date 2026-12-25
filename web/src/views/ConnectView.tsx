@@ -27,8 +27,9 @@ import {
   formatTimestamp,
   scoreTone,
 } from '../format'
-import { listMyActivity, type MemberStatus, type PortalActivityEvent } from '../portalApi'
-import { copyTextToClipboard, portalOrigin, PREVIEW_PORTAL_ORIGIN, proxyBaseURL } from '../portalBaseUrl'
+import { READ_ONLY_TITLE, usePortal } from '../portal'
+import type { MemberStatus, PortalActivityEvent } from '../portalApi'
+import { copyTextToClipboard, portalBaseURL, proxyBaseURL } from '../portalBaseUrl'
 import { useHashScroll } from '../router'
 import { patchURL } from '../urlState'
 
@@ -39,7 +40,6 @@ interface ConnectViewProps {
   search?: string
   hash?: string
   nowMs?: number
-  previewMode?: boolean
   onRefresh?: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
   onNavigate?: (to: string, replace?: boolean) => void
@@ -194,11 +194,11 @@ export function ConnectView({
   search = '',
   hash = '',
   nowMs,
-  previewMode,
   onRefresh,
   onNotify,
   onNavigate,
 }: ConnectViewProps) {
+  const { api, readOnly } = usePortal()
   const urlParams = useMemo(() => new URLSearchParams(search), [search])
   const rawClient = urlParams.get('client')
   const client: ClientTab =
@@ -256,7 +256,7 @@ export function ConnectView({
     return models.find((m) => m.id === name || m.short_name === name)?.id ?? name
   }, [search, adminStatus, status])
 
-  const isAdminAPIKeyMode = Boolean(adminStatus) && !previewMode
+  const isAdminAPIKeyMode = Boolean(adminStatus)
   const adminProxyURL = proxyBaseURL(adminStatus?.ui?.proxy_url, proxyListen)
   const portalProxyURL = status?.proxy_url?.trim().replace(/\/+$/, '') || ''
   const hasPortalKeys =
@@ -265,8 +265,8 @@ export function ConnectView({
     (status.max_api_keys > 0 || status.me.clients.some((c) => Boolean(c.key)))
   const showPortalAuthToggle = hasPortalKeys && Boolean(portalProxyURL)
   const useAPIKeySnippets = isAdminAPIKeyMode || (showPortalAuthToggle && portalAuthTab === 'api_key')
-  const actionsDisabled = Boolean(previewMode) || (isAdminAPIKeyMode && !adminProxyURL)
-  const disabledTitle = previewMode ? 'Copy is disabled in admin preview mode' : 'Loading the address of the API'
+  const actionsDisabled = readOnly || (isAdminAPIKeyMode && !adminProxyURL)
+  const disabledTitle = readOnly ? READ_ONLY_TITLE : 'Loading the address of the API'
 
   const target = useMemo(() => {
     if (isAdminAPIKeyMode) {
@@ -275,9 +275,8 @@ export function ConnectView({
     if (showPortalAuthToggle && portalAuthTab === 'api_key') {
       return makeConnectTarget(portalProxyURL, 'api_key')
     }
-    const origin = portalOrigin(previewMode) ?? PREVIEW_PORTAL_ORIGIN
-    return makeConnectTarget(`${origin}/v1`, 'trusted')
-  }, [isAdminAPIKeyMode, adminProxyURL, showPortalAuthToggle, portalAuthTab, portalProxyURL, previewMode])
+    return makeConnectTarget(portalBaseURL(readOnly), 'trusted')
+  }, [isAdminAPIKeyMode, adminProxyURL, showPortalAuthToggle, portalAuthTab, portalProxyURL, readOnly])
 
   const allModels: ConnectModel[] = useMemo(
     () => (adminStatus ? adminStatus.models : (status?.models ?? [])),
@@ -345,13 +344,14 @@ export function ConnectView({
 
   const hasStatus = Boolean(status)
   useEffect(() => {
-    if (!watchingSince || previewMode || !hasStatus) {
+    if (!watchingSince || !hasStatus) {
       return
     }
     let active = true
     const ctrl = new AbortController()
     const poll = () => {
-      listMyActivity({ since: watchingSince, limit: 1, sort: 'newest' }, ctrl.signal)
+      api
+        .listMyActivity({ since: watchingSince, limit: 1, sort: 'newest' }, ctrl.signal)
         .then((page) => {
           if (!active) return
           const [event] = page.events
@@ -373,7 +373,7 @@ export function ConnectView({
       ctrl.abort()
       window.clearInterval(timer)
     }
-  }, [watchingSince, previewMode, hasStatus, onNotify])
+  }, [watchingSince, api, hasStatus, onNotify])
 
   const selectedOpenCodeModels = useMemo(() => {
     const chosen = new Set(openCodeIds)
@@ -424,11 +424,10 @@ export function ConnectView({
 
   return (
     <div class="connect-stack">
-      {previewMode && (
+      {readOnly && (
         <div class="connect-note warn" role="note">
-          <strong>Admin preview mode.</strong> The address{' '}
-          <span class="mono">{target.anthropicBaseURL}</span> is a placeholder so you do not copy
-          the admin listener URL. Copy and download are disabled here.
+          Users see the address of their portal instead of{' '}
+          <span class="mono">https://&lt;your-portal-host&gt;</span>. Copy and download work only there.
         </div>
       )}
 
@@ -443,7 +442,6 @@ export function ConnectView({
         <div id="api-keys">
           <APIKeysPanel
             status={status}
-            previewMode={previewMode}
             onRefresh={onRefresh}
             onNotify={onNotify}
             onNavigate={onNavigate}
@@ -451,7 +449,7 @@ export function ConnectView({
         </div>
       )}
 
-      {status && !isAdminAPIKeyMode && !previewMode && (
+      {status && !isAdminAPIKeyMode && (
         <section class="panel" aria-label="Live connection check">
           <div class="panel-head">
             <h2 class="panel-title">Connection Check</h2>
@@ -464,6 +462,8 @@ export function ConnectView({
                 <button
                   type="button"
                   class="btn sm primary"
+                  disabled={readOnly}
+                  title={readOnly ? READ_ONLY_TITLE : undefined}
                   onClick={() => {
                     setDetectedEvent(null)
                     setWatchingSince(new Date((nowMs ?? Date.now()) - 1000).toISOString())

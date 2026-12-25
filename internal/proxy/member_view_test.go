@@ -101,6 +101,14 @@ func newMemberView(t *testing.T) *memberView {
 	})
 
 	_ = ps.RefreshModels(t.Context()) // hidden_down does not answer
+	used, size := int64(60<<30), int64(20<<30)
+	eng.RecordUpstreamRuntime("home", policy.UpstreamRuntime{
+		MemoryUsedBytes: &used,
+		Models: map[string]policy.ModelRuntime{
+			"open":     {State: policy.ModelStateLoaded, MemoryBytes: &size},
+			"hidden-1": {State: policy.ModelStateLoaded, MemoryBytes: &size},
+		},
+	})
 	require.NoError(t, eng.SetUserModelAccessBatch([]policy.UserModelAccessRule{
 		{User: "bob", Model: "home/open", Access: policy.ModelAccessAllow},
 	}))

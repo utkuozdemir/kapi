@@ -99,11 +99,25 @@ export function useRoute(isPortal = false) {
   return { route, navigate }
 }
 
-function scrollToHash(hash: string) {
+export function scrollToHash(hash: string) {
   const id = hash.startsWith('#') ? hash.slice(1) : hash
   if (id) {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
+}
+
+// Leaves a click with a modifier key to the browser. Otherwise the click handlers of the links open them in this tab.
+export function openLinksInNewTabs() {
+  document.addEventListener(
+    'click',
+    (e) => {
+      const modified = e.metaKey || e.ctrlKey || e.shiftKey
+      if (modified && e.target instanceof Element && e.target.closest('a[href]')) {
+        e.stopPropagation()
+      }
+    },
+    true,
+  )
 }
 
 export function useHashScroll(hash: string, ready = true) {

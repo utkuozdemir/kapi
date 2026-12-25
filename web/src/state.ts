@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 
 import { APIError, getConfig, getStatus, type ConfigSummary, type Status } from './api'
-import { getMyStatus, type MemberStatus } from './portalApi'
+import type { Portal } from './portal'
+import type { MemberStatus } from './portalApi'
 
 const POLL_INTERVAL_MS = 5000
 const POLL_TIMEOUT_MS = 15_000
@@ -19,7 +20,7 @@ export function useNow(intervalMs = 1000): number {
 
 export function usePoller<T extends { now: string }>(
   fetcher: (signal: AbortSignal) => Promise<T>,
-  clearOnUnauthorized = false,
+  clearWithoutUser = false, // the user is signed out or removed
   pollWhenHidden?: () => boolean,
 ) {
   const [status, setStatus] = useState<T | null>(null)
@@ -56,7 +57,7 @@ export function usePoller<T extends { now: string }>(
       if (gen !== genRef.current || (controller.signal.aborted && !timedOut)) {
         return
       }
-      if (clearOnUnauthorized && err instanceof APIError && err.status === 401) {
+      if (clearWithoutUser && err instanceof APIError && (err.status === 401 || err.code === 'not_found')) {
         setStatus(null)
       }
       if (timedOut) {
@@ -70,7 +71,7 @@ export function usePoller<T extends { now: string }>(
         inflightRef.current = null
       }
     }
-  }, [fetcher, clearOnUnauthorized])
+  }, [fetcher, clearWithoutUser])
 
   useEffect(() => {
     void refresh()
@@ -106,8 +107,8 @@ function isPortalAlertArmed(): boolean {
   }
 }
 
-export function usePortalStatusPoller() {
-  return usePoller<MemberStatus>(getMyStatus, true, isPortalAlertArmed)
+export function usePortalStatusPoller({ api, readOnly }: Portal) {
+  return usePoller<MemberStatus>(api.getMyStatus, true, readOnly ? undefined : isPortalAlertArmed)
 }
 
 // The objects with their settings and owners. They change rarely, so they are loaded for every page and after every change

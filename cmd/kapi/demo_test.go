@@ -90,7 +90,7 @@ func demoClick(status api.Status, control, target int) (method, path, body strin
 	case 15:
 		return http.MethodDelete, pool + "/capacity", ""
 	case 16:
-		return http.MethodGet, user + "/portal-preview", ""
+		return http.MethodGet, user + "/portal/me/status", ""
 	case 17:
 		return http.MethodGet, "/api/v1/usage", ""
 	}

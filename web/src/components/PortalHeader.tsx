@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks'
 
 import { appURL } from '../base'
+import { READ_ONLY_TITLE, usePortal } from '../portal'
 import type { MemberStatus } from '../portalApi'
 import { copyTextToClipboard, portalBaseURL } from '../portalBaseUrl'
 import { buildURL } from '../urlState'
@@ -9,7 +10,6 @@ import { UpstreamChip } from './UpstreamChip'
 
 interface PortalHeaderProps {
   status: MemberStatus
-  previewMode?: boolean
   onNavigate: (to: string) => void
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
 }
@@ -18,10 +18,11 @@ function compactURL(raw: string): string {
   return raw.replace(/^https?:\/\//i, '').replace(/\/$/, '')
 }
 
-export function PortalHeader({ status, previewMode, onNavigate, onNotify }: PortalHeaderProps) {
+export function PortalHeader({ status, onNavigate, onNotify }: PortalHeaderProps) {
   const [copied, setCopied] = useState(false)
 
-  const proxyURL = portalBaseURL(previewMode)
+  const { readOnly, href } = usePortal()
+  const proxyURL = portalBaseURL(readOnly)
 
   const poolNames = Object.fromEntries(status.pools.map((g) => [g.id, g.name]))
   const showPools = status.pools.length > 1
@@ -45,7 +46,7 @@ export function PortalHeader({ status, previewMode, onNavigate, onNotify }: Port
       <div class="brand-group">
         <a
           class="brand"
-          href={appURL('/')}
+          href={href('/')}
           onClick={(e) => {
             e.preventDefault()
             onNavigate('/')
@@ -65,7 +66,8 @@ export function PortalHeader({ status, previewMode, onNavigate, onNotify }: Port
             type="button"
             class={`proxy-chip ${copied ? 'copied' : ''}`}
             onClick={() => void copyProxyURL()}
-            title={`Copy proxy URL: ${proxyURL}`}
+            disabled={readOnly}
+            title={readOnly ? READ_ONLY_TITLE : `Copy proxy URL: ${proxyURL}`}
             aria-label={`Copy proxy URL ${proxyURL}`}
           >
             <span class="proxy-chip-text">{compactURL(proxyURL)}</span>

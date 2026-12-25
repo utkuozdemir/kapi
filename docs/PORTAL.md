@@ -3,6 +3,7 @@
 The portal is the page for your users. There, they see:
 
 - their access, their running and waiting requests, and their budgets
+- the memory of the upstreams which report it, and which of their models are loaded
 - their own activity and usage, and the total usage of everyone without names
 - configs for OpenCode, Claude Code, Codex and other tools, ready to copy
 
@@ -57,4 +58,4 @@ If you remove somebody from your proxy, also revoke their keys, or remove the us
 
 ## Looking at the portal as an admin
 
-Choose a user under **View as...** in the admin UI. You see what this user sees, and you cannot change anything there.
+Choose a user under **View as...** in the admin UI. You see the same pages with the same data as this user, and the buttons which change something are disabled.

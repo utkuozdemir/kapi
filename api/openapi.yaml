@@ -16,6 +16,9 @@ info:
     Leaving out the `duration` of a pause means indefinite. Leaving out the `duration` of an access level
     means two hours. Timestamps are RFC 3339.
 
+    `GET /users/{user}/portal/...` answers like the portal API for this user, for example
+    `/users/bob/portal/me/status`. It is read-only and described in `api/portal/openapi.yaml`.
+
     Every error response uses the shape `{"error": {"message", "type", "code"}}`. Besides the responses
     listed per operation, any operation can return 403 for a cross-origin request, 404 or 405 for an
     unknown route or method, and 500.
@@ -131,11 +134,6 @@ paths:
             minimum: 1
             maximum: 500
             default: 50
-        - name: portal_view
-          in: query
-          description: When true, apply member portal redaction and user-scoped summary behavior for the event user so admin preview matches /api/v1/me/activity.
-          schema:
-            type: boolean
       responses:
         "200":
           description: Filtered page of request records.
@@ -158,11 +156,6 @@ paths:
             type: integer
             format: int64
             minimum: 1
-        - name: portal_view
-          in: query
-          description: When true, apply member portal redaction for the event user so admin preview matches /api/v1/me/activity/{id}.
-          schema:
-            type: boolean
       responses:
         "200":
           description: Request record.
@@ -482,26 +475,6 @@ paths:
           description: The setting is stored.
         "400":
           $ref: "#/components/responses/BadRequest"
-        "404":
-          $ref: "#/components/responses/NotFound"
-  /users/{user}/portal-preview:
-    parameters:
-      - $ref: "#/components/parameters/UserID"
-    get:
-      operationId: getUserPortalPreview
-      summary: Return the server-computed member portal status projection for one user.
-      description: |
-        Used by the admin UI "View as user" preview so it shares the exact same server-side
-        access, pool, access level, and budget evaluation as /api/v1/me/status.
-      tags: [users]
-      responses:
-        "200":
-          description: Member portal status projection for the requested user.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
         "404":
           $ref: "#/components/responses/NotFound"
   /clients/{id}:
@@ -1464,6 +1437,8 @@ components:
         memory_limit_bytes:
           type: integer
           format: int64
+          description: |
+            The limit which the upstream reports. Without one, it is the memory of the pool when no other upstream is in it.
         error:
           type: string
     ModelLoadState:

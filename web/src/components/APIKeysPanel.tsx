@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 
-import { getUsage, type ClientUsage } from '../api'
-import { appURL } from '../base'
+import type { ClientUsage } from '../api'
 import { formatAge, formatTokens } from '../format'
-import { createMyAPIKey, getMyUsage, revokeMyAPIKey, type MemberStatus } from '../portalApi'
+import { READ_ONLY_TITLE, usePortal } from '../portal'
+import type { MemberStatus } from '../portalApi'
 import { copyTextToClipboard } from '../portalBaseUrl'
 
 interface APIKeysPanelProps {
   status: MemberStatus
-  previewMode?: boolean
   onRefresh?: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
   onNavigate?: (to: string) => void
@@ -18,11 +17,11 @@ const STALE_KEY_MS = 30 * 24 * 3600 * 1000
 
 export function APIKeysPanel({
   status,
-  previewMode,
   onRefresh,
   onNotify,
   onNavigate,
 }: APIKeysPanelProps) {
+  const { api, readOnly, href } = usePortal()
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [revokingId, setRevokingId] = useState<string | null>(null)
@@ -40,10 +39,8 @@ export function APIKeysPanel({
     }
     let active = true
     const ctrl = new AbortController()
-    const promise = previewMode
-      ? getUsage({ range: '30d', group_by: 'client', user: status.me.id }, ctrl.signal)
-      : getMyUsage({ range: '30d', group_by: 'client' }, ctrl.signal)
-    promise
+    api
+      .getMyUsage({ range: '30d', group_by: 'client' }, ctrl.signal)
       .then((rep) => {
         if (active) {
           setClientStats(rep.clients ?? [])
@@ -55,7 +52,7 @@ export function APIKeysPanel({
       active = false
       ctrl.abort()
     }
-  }, [previewMode, status.me.id, hasRuntimeKeys])
+  }, [api, hasRuntimeKeys])
 
   const statsByClient = useMemo(() => {
     const map = new Map<string, ClientUsage>()
@@ -69,7 +66,7 @@ export function APIKeysPanel({
   const oldestMs = oldestAt ? Date.parse(oldestAt) : 0
 
   const maxKeys = status.max_api_keys
-  const canCreate = !previewMode && maxKeys > 0 && runtimeKeys.length < maxKeys && !created
+  const canCreate = !readOnly && maxKeys > 0 && runtimeKeys.length < maxKeys && !created
   const proxyURL = status.proxy_url?.trim().replace(/\/+$/, '') || ''
 
   if (maxKeys === 0 && runtimeKeys.length === 0) {
@@ -84,7 +81,7 @@ export function APIKeysPanel({
     }
     setBusy(true)
     try {
-      const resp = await createMyAPIKey(trimmed)
+      const resp = await api.createMyAPIKey(trimmed)
       setCreated({
         id: resp.client.id,
         name: resp.client.key?.name || trimmed,
@@ -104,12 +101,9 @@ export function APIKeysPanel({
   }
 
   const handleRevoke = async (id: string, label: string) => {
-    if (previewMode) {
-      return
-    }
     setRevokingId(id)
     try {
-      await revokeMyAPIKey(id)
+      await api.revokeMyAPIKey(id)
       if (created?.id === id) {
         setCreated(null)
       }
@@ -143,11 +137,9 @@ export function APIKeysPanel({
       <div class="panel-head">
         <h2 class="panel-title">API Keys</h2>
         <span class="muted num">
-          {previewMode
-            ? `${runtimeKeys.length} active`
-            : maxKeys > 0
-              ? `${runtimeKeys.length} / ${maxKeys} keys`
-              : `${runtimeKeys.length} active (new keys disabled)`}
+          {maxKeys > 0
+            ? `${runtimeKeys.length} / ${maxKeys} keys`
+            : `${runtimeKeys.length} active (new keys disabled)`}
         </span>
       </div>
       <div class="connect-body api-keys-body">
@@ -194,7 +186,7 @@ export function APIKeysPanel({
           </div>
         )}
 
-        {!previewMode && maxKeys > 0 && (
+        {maxKeys > 0 && (
           <form class="api-key-create-form" onSubmit={(e) => void handleCreate(e)}>
             <input
               type="text"
@@ -210,6 +202,7 @@ export function APIKeysPanel({
               type="submit"
               class="btn primary"
               disabled={busy || !canCreate || !name.trim()}
+              title={readOnly ? READ_ONLY_TITLE : undefined}
             >
               {busy ? 'Creating...' : 'Create key'}
             </button>
@@ -226,7 +219,7 @@ export function APIKeysPanel({
                   <th>Last used</th>
                   <th class="right">30d Activity</th>
                   <th>Created</th>
-                  {!previewMode && <th class="right"></th>}
+                  <th class="right"></th>
                 </tr>
               </thead>
               <tbody>
@@ -271,7 +264,7 @@ export function APIKeysPanel({
                         {usage && usage.requests > 0 ? (
                           onNavigate ? (
                             <a
-                              href={appURL(`/activity?client=${encodeURIComponent(c.id)}`)}
+                              href={href(`/activity?client=${encodeURIComponent(c.id)}`)}
                               onClick={(e) => {
                                 e.preventDefault()
                                 onNavigate(`/activity?client=${encodeURIComponent(c.id)}`)
@@ -288,18 +281,17 @@ export function APIKeysPanel({
                         )}
                       </td>
                       <td class="muted num">{createdLabel}</td>
-                      {!previewMode && (
-                        <td class="right">
-                          <button
-                            type="button"
-                            class="btn sm danger"
-                            disabled={revokingId === c.id}
-                            onClick={() => void handleRevoke(c.id, meta.name)}
-                          >
-                            {revokingId === c.id ? 'Revoking...' : 'Revoke'}
-                          </button>
-                        </td>
-                      )}
+                      <td class="right">
+                        <button
+                          type="button"
+                          class="btn sm danger"
+                          disabled={readOnly || revokingId === c.id}
+                          title={readOnly ? READ_ONLY_TITLE : undefined}
+                          onClick={() => void handleRevoke(c.id, meta.name)}
+                        >
+                          {revokingId === c.id ? 'Revoking...' : 'Revoke'}
+                        </button>
+                      </td>
                     </tr>
                   )
                 })}

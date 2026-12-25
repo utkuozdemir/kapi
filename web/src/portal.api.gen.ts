@@ -271,6 +271,14 @@ export interface components {
             /** Format: date-time */
             checked_at?: string;
             model_count: number;
+            runtime?: components["schemas"]["MemberUpstreamRuntime"];
+        };
+        /** @description The memory of the upstream. It includes the memory of models which the caller cannot use, without naming them. */
+        MemberUpstreamRuntime: {
+            /** Format: int64 */
+            memory_used_bytes: number;
+            /** Format: int64 */
+            memory_limit_bytes?: number;
         };
         /** @description The caller's own access level. Omitted for normal access. */
         MemberAccessLevel: {
@@ -310,6 +318,8 @@ export interface components {
         ModelLoadState: "loaded" | "loading" | "unloaded";
         MemberModelRuntime: {
             state: components["schemas"]["ModelLoadState"];
+            /** Format: int64 */
+            memory_bytes?: number;
         };
         ModelCapabilities: {
             tools?: boolean;

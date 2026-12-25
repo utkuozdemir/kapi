@@ -13,14 +13,14 @@ interface HeaderProps {
   onNavigate: (to: string) => void
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
-  onPreviewUser: (userId: string) => void
+  onViewAs: (userId: string) => void
 }
 
 function compactURL(raw: string): string {
   return raw.replace(/^https?:\/\//i, '').replace(/\/$/, '')
 }
 
-export function Header({ status, onNavigate, onRefresh, onNotify, onPreviewUser }: HeaderProps) {
+export function Header({ status, onNavigate, onRefresh, onNotify, onViewAs }: HeaderProps) {
   const [maintOpen, setMaintOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -127,7 +127,7 @@ export function Header({ status, onNavigate, onRefresh, onNotify, onPreviewUser 
             onChange={(e) => {
               const sel = e.currentTarget
               if (sel.value) {
-                onPreviewUser(sel.value)
+                onViewAs(sel.value)
                 sel.value = ''
               }
             }}

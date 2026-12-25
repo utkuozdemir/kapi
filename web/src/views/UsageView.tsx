@@ -25,17 +25,12 @@ import {
   formatPercent,
   formatTokens,
 } from '../format'
-import {
-  getMyUsage,
-  getPortalSharedUsage,
-  type MemberStatus,
-  type PortalUsageGroupBy,
-} from '../portalApi'
+import { usePortal } from '../portal'
+import type { MemberStatus, PortalUsageGroupBy } from '../portalApi'
 
 interface UsageViewProps {
   status?: Status
   portalStatus?: MemberStatus
-  previewMode?: boolean
   search: string
   onNavigate: (to: string, replace?: boolean) => void
 }
@@ -217,9 +212,9 @@ function buildModelLabels(models: { model: string }[]): string[] {
   })
 }
 
-export function UsageView({ status, portalStatus, previewMode = false, search, onNavigate }: UsageViewProps) {
+export function UsageView({ status, portalStatus, search, onNavigate }: UsageViewProps) {
   const isPortal = Boolean(portalStatus)
-  const portalUserId = portalStatus?.me.id ?? ''
+  const { api } = usePortal()
   const availableModels = portalStatus ? portalStatus.models : (status?.models ?? [])
   const params = useMemo(() => parseParams(search, isPortal), [search, isPortal])
   const [adminReport, setAdminReport] = useState<UsageReport | null>(null)
@@ -262,11 +257,11 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
       try {
         if (params.shared) {
           const rep =
-            isPortal && !previewMode
-              ? await getPortalSharedUsage(params.range, signal, tzOffsetMinutes)
+            isPortal
+              ? await api.getSharedUsage(params.range, signal, tzOffsetMinutes)
               : await getSharedUsage(
                   params.range,
-                  isPortal ? portalUserId : (params.previewUser || undefined),
+                  params.previewUser || undefined,
                   signal,
                   tzOffsetMinutes,
                 )
@@ -277,8 +272,8 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
           const streamVal =
             params.stream === 'true' ? true : params.stream === 'false' ? false : undefined
           const rep =
-            isPortal && !previewMode
-              ? await getMyUsage(
+            isPortal
+              ? await api.getMyUsage(
                   {
                     range: params.range,
                     group_by: params.groupBy as PortalUsageGroupBy,
@@ -295,7 +290,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                   {
                     range: params.range,
                     group_by: params.groupBy,
-                    user: isPortal ? portalUserId : (params.user || undefined),
+                    user: params.user || undefined,
                     client: params.client || undefined,
                     model: params.model || undefined,
                     kind: params.kind || undefined,
@@ -320,8 +315,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
     },
     [
       isPortal,
-      previewMode,
-      portalUserId,
+      api,
       tzOffsetMinutes,
       params.shared,
       params.range,

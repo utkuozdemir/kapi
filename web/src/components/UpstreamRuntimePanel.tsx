@@ -1,20 +1,36 @@
 import { useState } from 'preact/hooks'
 
-import type { ConfigPool, Status } from '../api'
-import { appURL } from '../base'
 import { formatGiB, upstreamTypeLabel } from '../format'
-import { buildMemorySegments, memoryLimit, type MemorySegment } from '../memorySegments'
+import { buildMemorySegments, type MemorySegment } from '../memorySegments'
+import { usePortal } from '../portal'
 import { buildURL } from '../urlState'
 import { InfoTip } from './InfoTip'
 import { LiveHoverCard } from './LiveHoverCard'
 
 interface UpstreamRuntimePanelProps {
-  status: Status
-  pools: ConfigPool[]
+  status: {
+    upstreams: {
+      id: string
+      name: string
+      type?: string
+      runtime?: { memory_used_bytes?: number; memory_limit_bytes?: number; error?: string }
+    }[]
+    models: {
+      id: string
+      upstream: string
+      runtime?: { state: 'loaded' | 'loading' | 'unloaded'; memory_bytes?: number }
+    }[]
+  }
+  portal?: boolean
   onNavigate?: (to: string) => void
 }
 
-export function UpstreamRuntimePanel({ status, pools, onNavigate }: UpstreamRuntimePanelProps) {
+export function UpstreamRuntimePanel({ status, portal = false, onNavigate }: UpstreamRuntimePanelProps) {
+  const { href } = usePortal()
+  const upstreamURL = (id: string) =>
+    portal ? buildURL('/', { upstream: id }, 'models') : buildURL('/upstreams', { upstream: id })
+  const modelsURL = (id: string) => (portal ? upstreamURL(id) : buildURL('/models', { upstream: id }))
+  const modelURL = (id: string) => (portal ? buildURL('/', { model: id }) : buildURL('/models', { q: id }))
   const [hovered, setHovered] = useState<{ key: string; from: 'bar' | 'legend' } | null>(null)
   const hoveredKey = hovered?.key ?? null
   const highlight = (key: string, from: 'bar' | 'legend', on: boolean) =>
@@ -30,7 +46,11 @@ export function UpstreamRuntimePanel({ status, pools, onNavigate }: UpstreamRunt
         <h2 class="panel-title">
           Memory
           <InfoTip
-            text="Loaded models and their memory, read from the upstreams which report them (oMLX, Ollama, LM Studio, llama.cpp). The queue uses the sizes to decide which models fit together."
+            text={
+              portal
+                ? 'Your models which are loaded, and the memory of the upstreams which report it. "Other" is everything else in memory, for example the KV cache.'
+                : 'Loaded models and their memory, read from the upstreams which report them (oMLX, Ollama, LM Studio, llama.cpp). The queue uses the sizes to decide which models fit together.'
+            }
             label="About memory"
           />
         </h2>
@@ -49,7 +69,7 @@ export function UpstreamRuntimePanel({ status, pools, onNavigate }: UpstreamRunt
           const loadedCount = knownModels.filter((m) => m.runtime?.state === 'loaded').length
           const loadingCount = knownModels.filter((m) => m.runtime?.state === 'loading').length
           const used = rt.memory_used_bytes
-          const limit = memoryLimit(id, rt.memory_limit_bytes, pools)
+          const limit = rt.memory_limit_bytes
           const cpuOnly = used === 0 && loadedCount > 0 && u.type === 'ollama'
           const hasLimit = !cpuOnly && used !== undefined && limit !== undefined && limit > 0
           const rawPct = hasLimit ? (used / limit) * 100 : 0
@@ -65,6 +85,7 @@ export function UpstreamRuntimePanel({ status, pools, onNavigate }: UpstreamRunt
                   state: m.runtime?.state ?? 'unloaded',
                   memoryBytes: m.runtime?.memory_bytes,
                 })),
+                portal ? 'Other' : undefined, // members must not learn that a model exists which they cannot use
               )
             : null
           const useSegmented = Boolean(segLayout && segLayout.segments.length > 0)
@@ -75,11 +96,11 @@ export function UpstreamRuntimePanel({ status, pools, onNavigate }: UpstreamRunt
                 <div class="upstream-runtime-name">
                   {onNavigate ? (
                     <a
-                      href={appURL(buildURL('/upstreams', { upstream: id }))}
+                      href={href(upstreamURL(id))}
                       class="cell-main link-plain"
                       onClick={(e) => {
                         e.preventDefault()
-                        onNavigate(buildURL('/upstreams', { upstream: id }))
+                        onNavigate(upstreamURL(id))
                       }}
                     >
                       {label}
@@ -92,11 +113,11 @@ export function UpstreamRuntimePanel({ status, pools, onNavigate }: UpstreamRunt
                 {!rt.error && knownModels.length > 0 ? (
                   onNavigate ? (
                     <a
-                      href={appURL(buildURL('/models', { upstream: id }))}
+                      href={href(modelsURL(id))}
                       class="muted upstream-runtime-sub num link-plain"
                       onClick={(e) => {
                         e.preventDefault()
-                        onNavigate(buildURL('/models', { upstream: id }))
+                        onNavigate(modelsURL(id))
                       }}
                     >
                       {allKnown
@@ -138,7 +159,7 @@ export function UpstreamRuntimePanel({ status, pools, onNavigate }: UpstreamRunt
                             const active = hoveredKey === segKey
                             const targetURL =
                               seg.kind === 'model' && seg.modelId
-                                ? buildURL('/models', { q: seg.modelId })
+                                ? modelURL(seg.modelId)
                                 : null
                             const segEl = (
                               <div
@@ -235,7 +256,7 @@ export function UpstreamRuntimePanel({ status, pools, onNavigate }: UpstreamRunt
                       const dimmed = hoveredKey !== null && hoveredKey !== segKey
                       const targetURL =
                         seg.kind === 'model' && seg.modelId
-                          ? buildURL('/models', { q: seg.modelId })
+                          ? modelURL(seg.modelId)
                           : null
                       const itemClass = `memory-legend-item num${dimmed ? ' dimmed' : ''}`
                       const item = (

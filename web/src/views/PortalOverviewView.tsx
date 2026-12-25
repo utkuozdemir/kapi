@@ -1,21 +1,13 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 
 import { accessLevelLabel, accessLevelTone } from '../accessLevels'
-import {
-  getSharedUsage,
-  getUsage,
-  listActivity,
-  type ActivityEvent,
-  type SharedUsageReport,
-  type UsageReport,
-} from '../api'
-import { appURL } from '../base'
 import { InfoTip } from '../components/InfoTip'
 import { KindPill } from '../components/KindPill'
 import { ModelDetailDrawer, type ModelPerfSummary } from '../components/ModelDetailDrawer'
 import { ModelRuntimeBadge } from '../components/ModelRuntimeBadge'
 import { OverviewPulse } from '../components/OverviewPulse'
 import { ReasonPill } from '../components/ReasonPill'
+import { UpstreamRuntimePanel } from '../components/UpstreamRuntimePanel'
 import { exhaustedBudgetSummary } from '../budgets'
 import { BudgetsCard } from '../components/BudgetsCard'
 import {
@@ -30,16 +22,13 @@ import {
   waitReasonDescription,
   waitReasonLabel,
 } from '../format'
-import {
-  cancelMyRequest,
-  getMyUsage,
-  getPortalSharedUsage,
-  listMyActivity,
-  type MemberModel,
-  type MemberStatus,
-  type PortalActivityEvent,
-  type PortalSharedUsageReport,
-  type PortalUsageReport,
+import { READ_ONLY_TITLE, usePortal } from '../portal'
+import type {
+  MemberModel,
+  MemberStatus,
+  PortalActivityEvent,
+  PortalSharedUsageReport,
+  PortalUsageReport,
 } from '../portalApi'
 import { overallAccess, runningRequests } from '../pools'
 import { useHashScroll } from '../router'
@@ -51,15 +40,10 @@ interface PortalOverviewViewProps {
   search?: string
   hash?: string
   nowMs: number
-  previewMode?: boolean
   onRefresh?: () => Promise<void>
   onNotify?: (kind: 'ok' | 'info' | 'err', message: string) => void
   onNavigate: (to: string, replace?: boolean) => void
 }
-
-type AnyActivityEvent = ActivityEvent | PortalActivityEvent
-type AnyUsageReport = UsageReport | PortalUsageReport
-type AnySharedReport = SharedUsageReport | PortalSharedUsageReport
 
 type StatusFilter = 'all' | 'loaded'
 type CapFilter = '' | 'tools' | 'vision' | 'reasoning'
@@ -100,7 +84,7 @@ function formatContextCompact(tokens?: number): string {
   return String(tokens)
 }
 
-function eventStatusTone(ev: AnyActivityEvent): string {
+function eventStatusTone(ev: PortalActivityEvent): string {
   if (ev.denied) {
     return 'warn'
   }
@@ -115,11 +99,11 @@ export function PortalOverviewView({
   search: routeSearch = '',
   hash = '',
   nowMs,
-  previewMode = false,
   onRefresh,
   onNotify,
   onNavigate,
 }: PortalOverviewViewProps) {
+  const { api, readOnly, href } = usePortal()
   const urlParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch])
   const urlQuery = urlParams.get('q') ?? ''
   const statusFilter: StatusFilter = urlParams.get('status') === 'loaded' ? 'loaded' : 'all'
@@ -134,10 +118,10 @@ export function PortalOverviewView({
   const [search, setSearch] = useState(urlQuery)
   const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null)
   const [cancelingId, setCancelingId] = useState<number | null>(null)
-  const [recentEvents, setRecentEvents] = useState<AnyActivityEvent[]>([])
+  const [recentEvents, setRecentEvents] = useState<PortalActivityEvent[]>([])
   const [recentTotal, setRecentTotal] = useState(0)
-  const [myUsage7d, setMyUsage7d] = useState<AnyUsageReport | null>(null)
-  const [shared7d, setShared7d] = useState<AnySharedReport | null>(null)
+  const [myUsage7d, setMyUsage7d] = useState<PortalUsageReport | null>(null)
+  const [shared7d, setShared7d] = useState<PortalSharedUsageReport | null>(null)
 
   useHashScroll(hash)
 
@@ -198,7 +182,6 @@ export function PortalOverviewView({
   useEffect(() => {
     let active = true
     let ctrl = new AbortController()
-    const userId = status.me.id
 
     const load = () => {
       if (document.hidden) {
@@ -207,11 +190,8 @@ export function PortalOverviewView({
       ctrl.abort()
       ctrl = new AbortController()
 
-      const recentPromise: Promise<{ events: AnyActivityEvent[]; matched: number }> = previewMode
-        ? listActivity({ user: userId, limit: 8, sort: 'newest', portal_view: true }, ctrl.signal)
-        : listMyActivity({ limit: 8, sort: 'newest' }, ctrl.signal)
-
-      recentPromise
+      api
+        .listMyActivity({ limit: 8, sort: 'newest' }, ctrl.signal)
         .then((page) => {
           if (active) {
             setRecentEvents(page.events)
@@ -220,11 +200,8 @@ export function PortalOverviewView({
         })
         .catch(() => {})
 
-      const sharedPromise: Promise<AnySharedReport> = previewMode
-        ? getSharedUsage('7d', userId, ctrl.signal)
-        : getPortalSharedUsage('7d', ctrl.signal)
-
-      sharedPromise
+      api
+        .getSharedUsage('7d', ctrl.signal)
         .then((rep) => {
           if (active) {
             setShared7d(rep)
@@ -243,7 +220,7 @@ export function PortalOverviewView({
       document.removeEventListener('visibilitychange', load)
       ctrl.abort()
     }
-  }, [previewMode, status.me.id])
+  }, [api])
 
   useEffect(() => {
     if (!selectedModelId) {
@@ -251,12 +228,8 @@ export function PortalOverviewView({
     }
     let active = true
     const ctrl = new AbortController()
-    const userId = status.me.id
-    const usagePromise: Promise<AnyUsageReport> = previewMode
-      ? getUsage({ range: '7d', group_by: 'model', user: userId }, ctrl.signal)
-      : getMyUsage({ range: '7d', group_by: 'model' }, ctrl.signal)
-
-    usagePromise
+    api
+      .getMyUsage({ range: '7d', group_by: 'model' }, ctrl.signal)
       .then((rep) => {
         if (active) {
           setMyUsage7d(rep)
@@ -268,7 +241,7 @@ export function PortalOverviewView({
       active = false
       ctrl.abort()
     }
-  }, [selectedModelId, previewMode, status.me.id])
+  }, [selectedModelId, api])
 
   const myModelPerf = useMemo(() => {
     const map = new Map<string, ModelPerfSummary>()
@@ -302,12 +275,9 @@ export function PortalOverviewView({
   }, [status.models, search, statusFilter, kindFilter, capFilter, upstreamFilter])
 
   const handleCancelMyRequest = async (id: number) => {
-    if (previewMode) {
-      return
-    }
     setCancelingId(id)
     try {
-      await cancelMyRequest(id)
+      await api.cancelMyRequest(id)
       setConfirmCancelId(null)
       onNotify?.('info', 'Request canceled')
       if (onRefresh) {
@@ -340,6 +310,8 @@ export function PortalOverviewView({
       <button
         type="button"
         class="btn sm danger"
+        disabled={readOnly}
+        title={readOnly ? READ_ONLY_TITLE : undefined}
         aria-label={`Cancel the request of ${client} for ${model}`}
         onClick={() => setConfirmCancelId(id)}
       >
@@ -411,7 +383,7 @@ export function PortalOverviewView({
               return parts.length > 0 ? `${parts.join(' · ')} · ` : ''
             })()}
             <a
-              href={appURL('/usage')}
+              href={href('/usage')}
               onClick={(e) => {
                 e.preventDefault()
                 onNavigate('/usage')
@@ -426,7 +398,7 @@ export function PortalOverviewView({
           <div class="kpi-label">
             Active Now
             <InfoTip
-              text="Users with a running request on the upstreams which you can use."
+              text={`Users with a running request on the upstreams which you can use.${status.me.role === 'admin' ? ' Only admins see the names.' : ''}`}
               label="About active users"
             />
           </div>
@@ -461,6 +433,8 @@ export function PortalOverviewView({
         </div>
       )}
 
+      <UpstreamRuntimePanel status={status} portal onNavigate={onNavigate} />
+
       <section id="my-requests" class="panel">
         <div class="panel-head">
           <h2 class="panel-title">
@@ -482,7 +456,7 @@ export function PortalOverviewView({
                 <col style={{ width: '18%' }} />
                 <col style={{ width: '220px' }} />
                 <col style={{ width: '136px' }} />
-                {!previewMode && <col style={{ width: '150px' }} />}
+                <col style={{ width: '150px' }} />
               </colgroup>
               <thead>
                 <tr>
@@ -490,7 +464,7 @@ export function PortalOverviewView({
                   <th>Client</th>
                   <th>Progress</th>
                   <th class="right">Elapsed</th>
-                  {!previewMode && <th class="right">Action</th>}
+                  <th class="right">Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -530,7 +504,7 @@ export function PortalOverviewView({
                         </span>
                       </td>
                       <td class="right mono num">{formatElapsedMs(elapsed)}</td>
-                      {!previewMode && <td class="right">{cancelButtons(req)}</td>}
+                      <td class="right">{cancelButtons(req)}</td>
                     </tr>
                   )
                 })}
@@ -549,7 +523,7 @@ export function PortalOverviewView({
                       {formatElapsedMs(Math.max(0, nowMs - Date.parse(q.queued_at)))} /{' '}
                       {formatElapsedMs(Date.parse(q.timeout_at) - Date.parse(q.queued_at))}
                     </td>
-                    {!previewMode && <td class="right">{cancelButtons(q)}</td>}
+                    <td class="right">{cancelButtons(q)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -560,12 +534,7 @@ export function PortalOverviewView({
 
       <BudgetsCard budgets={status.me.budgets} nowMs={nowMs} />
 
-      <OverviewPulse
-        mode={previewMode ? 'preview' : 'portal'}
-        previewUserId={previewMode ? status.me.id : undefined}
-        compact
-        onNavigate={onNavigate}
-      />
+      <OverviewPulse mode="portal" compact onNavigate={onNavigate} />
 
       {loadedModels.length > 0 && (
         <section class="panel" aria-label="Warm models ready now">
@@ -861,7 +830,7 @@ export function PortalOverviewView({
             <span class="tab-count num">{recentTotal}</span>
           </h2>
           <a
-            href={appURL('/activity')}
+            href={href('/activity')}
             class="btn sm"
             onClick={(e) => {
               e.preventDefault()

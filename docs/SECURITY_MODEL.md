@@ -39,7 +39,9 @@ Members see only the models which they can use, and the upstreams and pools of t
 
 Users do not get answers about your account at a provider, such as an organization name, the remaining quota or a wrong key. They get a short message of `kapi`, and you see the reason in the activity. Other errors of an upstream go to the user without changes.
 
-In the portal, the names of other users are hidden. Users see that somebody has a higher access level, and how much everyone uses together, but not who.
+In the portal, the names of other users are hidden. Users see that somebody has a higher access level, and how much everyone uses together, but not who. Admins see the names in their own portal too.
+
+The memory bar in the portal names only the models which the user can use. All other memory is shown as "Other".
 
 ## Limits of this model
 

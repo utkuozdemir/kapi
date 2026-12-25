@@ -141,6 +141,7 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	mux.Handle(apiPrefix+"/", s.api)
+	mux.HandleFunc("GET "+apiPrefix+"/users/{user}/portal/{path...}", s.handleViewAs)
 	if s.mcp != nil {
 		mux.Handle("/mcp", s.mcp)
 	}

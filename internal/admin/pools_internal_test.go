@@ -112,7 +112,7 @@ func TestMultiPoolAdminAndPortalAPI(t *testing.T) {
 	}
 }
 
-func TestAdminPortalPreviewEndpoint(t *testing.T) {
+func TestViewAsStatus(t *testing.T) {
 	cfg := config.Config{
 		Upstreams: map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}},
 		Policy:    config.PolicyConfig{MaxUserAPIKeys: 2},
@@ -142,27 +142,27 @@ func TestAdminPortalPreviewEndpoint(t *testing.T) {
 		return w
 	}
 
-	w := serve("/api/v1/users/bob/portal-preview")
+	w := serve("/api/v1/users/bob/portal/me/status")
 	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200 portal-preview, got %d body=%s", w.Code, w.Body.String())
+		t.Fatalf("expected 200 for the status, got %d body=%s", w.Code, w.Body.String())
 	}
 	var ms portalapi.MemberStatus
 	if err := json.Unmarshal(w.Body.Bytes(), &ms); err != nil {
-		t.Fatalf("unmarshal preview: %v", err)
+		t.Fatalf("unmarshal status: %v", err)
 	}
 	if ms.MaxApiKeys != 2 {
-		t.Fatalf("expected max_api_keys=2 from server preview, got %d", ms.MaxApiKeys)
+		t.Fatalf("expected max_api_keys=2 for the user, got %d", ms.MaxApiKeys)
 	}
 	if ms.ProxyUrl == nil || *ms.ProxyUrl != "https://proxy.example/v1" {
-		t.Fatalf("expected proxy_url from server preview, got %v", ms.ProxyUrl)
+		t.Fatalf("expected proxy_url for the user, got %v", ms.ProxyUrl)
 	}
 
-	if w = serve("/api/v1/users/missing/portal-preview"); w.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 for unknown user preview, got %d", w.Code)
+	if w = serve("/api/v1/users/missing/portal/me/status"); w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for an unknown user, got %d", w.Code)
 	}
 }
 
-func TestPortalPreviewUsesLatestExhaustedBudgetRecovery(t *testing.T) {
+func TestMemberStatusUsesLatestExhaustedBudgetRecovery(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	cfg := config.Config{
 		Pools: map[string]config.PoolConfig{
@@ -201,7 +201,7 @@ func TestPortalPreviewUsesLatestExhaustedBudgetRecovery(t *testing.T) {
 		t.Fatalf("admin.New: %v", err)
 	}
 	srv.SetMeta(Meta{Config: &cfg})
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/users/bob/portal-preview", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/users/bob/portal/me/status", nil)
 	w := httptest.NewRecorder()
 	srv.LocalHandler().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

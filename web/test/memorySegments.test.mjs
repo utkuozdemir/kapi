@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { buildMemorySegments, memoryLimit, shortSegmentLabel } from '../src/memorySegments.ts'
+import { buildMemorySegments, shortSegmentLabel } from '../src/memorySegments.ts'
 
 const GiB = 1024 * 1024 * 1024
 
@@ -46,18 +46,4 @@ test('buildMemorySegments returns empty segments when no model memory is reporte
 test('shortSegmentLabel strips org prefix and truncates long names', () => {
   assert.equal(shortSegmentLabel('org/my-model'), 'my-model')
   assert.equal(shortSegmentLabel('org/very-long-model-name-that-exceeds-limit').endsWith('..'), true)
-})
-
-test('memoryLimit uses the memory of the pool only for its only upstream', () => {
-  const pools = [
-    { upstreams: ['alone'], memory_bytes: 24 * GiB },
-    { upstreams: ['one', 'two'], memory_bytes: 96 * GiB },
-    { upstreams: ['unknown'] },
-  ]
-
-  assert.equal(memoryLimit('alone', undefined, pools), 24 * GiB)
-  assert.equal(memoryLimit('alone', 20 * GiB, pools), 20 * GiB)
-  assert.equal(memoryLimit('one', undefined, pools), undefined)
-  assert.equal(memoryLimit('unknown', undefined, pools), undefined)
-  assert.equal(memoryLimit('alone', undefined, []), undefined)
 })

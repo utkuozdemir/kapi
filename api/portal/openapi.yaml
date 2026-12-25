@@ -548,6 +548,19 @@ components:
           format: date-time
         model_count:
           type: integer
+        runtime:
+          $ref: "#/components/schemas/MemberUpstreamRuntime"
+    MemberUpstreamRuntime:
+      type: object
+      description: The memory of the upstream. It includes the memory of models which the caller cannot use, without naming them.
+      required: [memory_used_bytes]
+      properties:
+        memory_used_bytes:
+          type: integer
+          format: int64
+        memory_limit_bytes:
+          type: integer
+          format: int64
     MemberAccessLevel:
       type: object
       description: The caller's own access level. Omitted for normal access.
@@ -612,6 +625,9 @@ components:
       properties:
         state:
           $ref: "#/components/schemas/ModelLoadState"
+        memory_bytes:
+          type: integer
+          format: int64
     ModelCapabilities:
       type: object
       properties:

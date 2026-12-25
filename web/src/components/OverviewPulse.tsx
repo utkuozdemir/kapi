@@ -1,16 +1,15 @@
 import { useEffect, useState } from 'preact/hooks'
 
 import { getUsage, type UsageReport } from '../api'
-import { appURL } from '../base'
 import { formatDurationSeconds, formatTokens } from '../format'
-import { getMyUsage, type PortalUsageReport } from '../portalApi'
+import { usePortal } from '../portal'
+import type { PortalUsageReport } from '../portalApi'
 import { InfoTip } from './InfoTip'
 
 const PULSE_REFRESH_MS = 60_000
 
 interface OverviewPulseProps {
-  mode: 'admin' | 'portal' | 'preview'
-  previewUserId?: string
+  mode: 'admin' | 'portal'
   compact?: boolean
   onNavigate: (to: string) => void
 }
@@ -34,7 +33,8 @@ function formatHourTick(iso: string): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-export function OverviewPulse({ mode, previewUserId, compact, onNavigate }: OverviewPulseProps) {
+export function OverviewPulse({ mode, compact, onNavigate }: OverviewPulseProps) {
+  const { api, href } = usePortal()
   const [report, setReport] = useState<AnyReport | null>(null)
   const [failed, setFailed] = useState(false)
 
@@ -52,10 +52,8 @@ export function OverviewPulse({ mode, previewUserId, compact, onNavigate }: Over
       controller = new AbortController()
       const promise: Promise<AnyReport> =
         mode === 'portal'
-          ? getMyUsage({ range: '24h' }, controller.signal)
-          : mode === 'preview'
-            ? getUsage({ range: '24h', group_by: 'model', user: previewUserId }, controller.signal)
-            : getUsage({ range: '24h', group_by: 'user' }, controller.signal)
+          ? api.getMyUsage({ range: '24h' }, controller.signal)
+          : getUsage({ range: '24h', group_by: 'user' }, controller.signal)
 
       promise
         .then((next) => {
@@ -89,7 +87,7 @@ export function OverviewPulse({ mode, previewUserId, compact, onNavigate }: Over
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [mode, previewUserId])
+  }, [mode, api])
 
   const timestamps = report?.timeseries.timestamps ?? []
   const buckets = timestamps.map((ts, idx) => {
@@ -131,7 +129,7 @@ export function OverviewPulse({ mode, previewUserId, compact, onNavigate }: Over
               </span>
             )}
           <a
-            href={appURL('/usage')}
+            href={href('/usage')}
             class="btn sm"
             onClick={(e) => {
               e.preventDefault()
@@ -247,9 +245,6 @@ export function OverviewPulse({ mode, previewUserId, compact, onNavigate }: Over
                       const bucketMs = (report?.bucket_seconds ?? 3600) * 1000
                       const untilIso = new Date(startMs + bucketMs - 1).toISOString()
                       const qs = new URLSearchParams({ since: b.ts, until: untilIso })
-                      if (mode === 'preview' && previewUserId) {
-                        qs.set('user', previewUserId)
-                      }
                       onNavigate(`/activity?${qs.toString()}`)
                     }
                     return (

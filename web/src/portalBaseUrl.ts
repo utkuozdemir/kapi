@@ -1,21 +1,6 @@
-export const PREVIEW_PORTAL_ORIGIN = 'https://<your-portal-host>'
-
-export function portalOrigin(previewMode?: boolean): string | undefined {
-  if (previewMode) {
-    return PREVIEW_PORTAL_ORIGIN
-  }
-  if (typeof window !== 'undefined' && window.location.origin) {
-    return window.location.origin
-  }
-  return undefined
-}
-
-export function portalBaseURL(previewMode?: boolean): string | undefined {
-  if (previewMode) {
-    return undefined
-  }
-  const origin = portalOrigin(false)
-  return origin ? `${origin}/v1` : undefined
+// "View as" runs on the address of the admin UI, and kapi does not know the one of the portal.
+export function portalBaseURL(viewAs: boolean): string {
+  return `${viewAs ? 'https://<your-portal-host>' : window.location.origin}/v1`
 }
 
 // The address for clients with an API key. Without ui.proxy_url it is the proxy listener on the host of this page.

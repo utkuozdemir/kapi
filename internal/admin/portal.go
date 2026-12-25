@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 
 	portalapi "github.com/utkuozdemir/kapi/api/portal"
@@ -41,6 +43,30 @@ func (s *Server) ServePortal(w http.ResponseWriter, r *http.Request, caller Port
 	}
 	ctx := context.WithValue(r.Context(), portalCallerKey{}, caller)
 	s.portalMux.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// handleViewAs answers with the portal API as one user, for "View as" in the admin UI. It is mounted only for GET, so an
+// admin cannot change anything in the name of the user.
+func (s *Server) handleViewAs(w http.ResponseWriter, r *http.Request) {
+	users := s.engine.Snapshot().Users
+	i := slices.IndexFunc(users, func(u policy.UserSnapshot) bool { return u.ID == r.PathValue("user") })
+	if i < 0 {
+		writeAPIError(w, http.StatusNotFound, "not_found", fmt.Sprintf("unknown user %q", r.PathValue("user")))
+
+		return
+	}
+	user := users[i]
+
+	caller := PortalCaller{UserID: user.ID, UserName: user.Name, Role: user.Role}
+	for _, cl := range user.Clients {
+		if caller.ClientID == "" || cl.ID == config.TrustedClientID(user.ID) {
+			caller.ClientID = cl.ID
+		}
+	}
+
+	portal := r.Clone(r.Context())
+	portal.URL.Path, portal.URL.RawPath = apiPrefix+"/"+r.PathValue("path"), ""
+	s.ServePortal(w, portal, caller)
 }
 
 func (s *Server) buildPortalMux() http.Handler {
