@@ -1,4 +1,4 @@
-// Package demo simulates a shared AI server with a few users for the --demo mode.
+// Package demo simulates a few shared AI servers with their users for the --demo mode.
 //
 // The history and the live requests come from the same sessions (see session.go), and the live requests go through the
 // real proxy, so every screen shows the same story.
@@ -16,17 +16,17 @@ import (
 const gib = int64(1 << 30) // 1 GiB
 
 const (
-	memoryLimit = 104 * gib
-
 	fiveHourLimit = 45 * time.Minute
 	weeklyLimit   = 6 * time.Hour
 
 	// ActivityCapacity is the number of requests which the demo keeps in memory.
 	ActivityCapacity = 30_000
 
-	chatUpstream  = "mac_studio"
-	imageUpstream = "images"
-	keyPrefix     = "kapi_demo_"
+	chatUpstream     = "mac_studio"
+	imageUpstream    = "images" // shares the pool of chatUpstream
+	sparkUpstream    = "dgx_spark"
+	providerUpstream = "openrouter"
+	keyPrefix        = "kapi_demo_"
 )
 
 const (
@@ -42,15 +42,28 @@ const (
 	reranker   = "Qwen3-Reranker-0.6B-4bit"
 	decision   = "d3-oQ8e"
 	flux       = "flux3-klein"
+
+	gptOSS   = "gpt-oss:120b"
+	nemotron = "nemotron-3-super:120b"
+
+	sonnet       = "anthropic/claude-sonnet-5.6"
+	mistralFlash = "mistralai/mistral-5-flash"
 )
 
-// model represents one model of the simulated server. The speeds are close to what a Mac Studio reaches.
+// memoryLimits contains the memory of the simulated servers which load and unload their models.
+var memoryLimits = map[string]int64{
+	chatUpstream:  104 * gib,
+	sparkUpstream: 119 * gib,
+}
+
+// model represents one model of the simulated servers. The speeds are close to what such a computer reaches.
 type model struct {
 	id            string
-	repo          string
+	on            string // the upstream, chatUpstream when empty
+	url           string
 	kind          activity.Kind
 	apiType       string
-	memory        int64
+	memory        int64 // 0 when the upstream does not report it
 	contextWindow int
 	outputTPS     float64
 	promptTPS     float64
@@ -60,11 +73,13 @@ type model struct {
 	scores        config.ModelScores
 }
 
+const huggingFace = "https://huggingface.co/"
+
 const scoreSource = "AA v5.1 (II / FrontierCode / HLE-D, base)"
 
 var models = []model{
 	{
-		id: nemoChonk, repo: "mlx-community/" + nemoChonk, kind: activity.KindChat, apiType: "vlm",
+		id: nemoChonk, url: huggingFace + "mlx-community/" + nemoChonk, kind: activity.KindChat, apiType: "vlm",
 		memory: 372 * gib / 10, contextWindow: 262144, outputTPS: 118, promptTPS: 2600, loadedAtStart: true,
 		tags: []string{"coding", "agents"},
 		scores: config.ModelScores{
@@ -73,7 +88,7 @@ var models = []model{
 		},
 	},
 	{
-		id: qwen4, repo: "mlx-community/" + qwen4, kind: activity.KindChat, apiType: "vlm",
+		id: qwen4, url: huggingFace + "mlx-community/" + qwen4, kind: activity.KindChat, apiType: "vlm",
 		memory: 602 * gib / 10, contextWindow: 262144, outputTPS: 64, promptTPS: 1900,
 		tags: []string{"general"},
 		scores: config.ModelScores{
@@ -82,7 +97,7 @@ var models = []model{
 		},
 	},
 	{
-		id: glimmer, repo: "seudonym/" + glimmer, kind: activity.KindChat, apiType: "vlm",
+		id: glimmer, url: huggingFace + "seudonym/" + glimmer, kind: activity.KindChat, apiType: "vlm",
 		memory: 179 * gib / 10, contextWindow: 262144, outputTPS: 92, promptTPS: 1500,
 		tags: []string{"coding", "general"},
 		scores: config.ModelScores{
@@ -91,7 +106,7 @@ var models = []model{
 		},
 	},
 	{
-		id: inkling, repo: "mlx-community/" + inkling, kind: activity.KindChat, apiType: "vlm",
+		id: inkling, url: huggingFace + "mlx-community/" + inkling, kind: activity.KindChat, apiType: "vlm",
 		memory: 172 * gib / 10, contextWindow: 262144, outputTPS: 131, promptTPS: 2900, loadedAtStart: true,
 		tags: []string{"fast"},
 		scores: config.ModelScores{
@@ -100,47 +115,79 @@ var models = []model{
 		},
 	},
 	{
-		id: dory, repo: "netprojects/" + dory, kind: activity.KindChat, apiType: "llm",
+		id: dory, url: huggingFace + "netprojects/" + dory, kind: activity.KindChat, apiType: "llm",
 		memory: 43 * gib / 10, contextWindow: 262144, outputTPS: 41, promptTPS: 2700, loadedAtStart: true,
 		tags: []string{"small"},
 	},
 	{
-		id: chatterbox, repo: "mlx-community/" + chatterbox, kind: activity.KindAudio, apiType: "audio_tts",
-		memory: 34 * gib / 10, seconds: 2.4, loadedAtStart: true, tags: []string{"tts"},
+		id:            chatterbox,
+		url:           huggingFace + "mlx-community/" + chatterbox,
+		kind:          activity.KindAudio,
+		apiType:       "audio_tts",
+		memory:        34 * gib / 10,
+		seconds:       2.4,
+		loadedAtStart: true,
+		tags:          []string{"tts"},
 	},
 	{
-		id: whisper, repo: "mlx-community/" + whisper, kind: activity.KindAudio, apiType: "audio_stt",
+		id: whisper, url: huggingFace + "mlx-community/" + whisper, kind: activity.KindAudio, apiType: "audio_stt",
 		memory: 22 * gib / 10, seconds: 0.9, loadedAtStart: true, tags: []string{"stt"},
 	},
 	{
-		id: paddleOCR, repo: "mlx-community/" + paddleOCR, kind: activity.KindChat, apiType: "vlm",
+		id: paddleOCR, url: huggingFace + "mlx-community/" + paddleOCR, kind: activity.KindChat, apiType: "vlm",
 		memory: 18 * gib / 10, contextWindow: 131072, outputTPS: 175, promptTPS: 3800, loadedAtStart: true,
 		tags: []string{"ocr", "vision"},
 	},
 	{
-		id: embedding, repo: "mlx-community/" + embedding, kind: activity.KindEmbedding, apiType: "embedding",
-		memory: 6 * gib / 10, contextWindow: 32768, promptTPS: 9000, tags: []string{"search"},
+		id:            embedding,
+		url:           huggingFace + "mlx-community/" + embedding,
+		kind:          activity.KindEmbedding,
+		apiType:       "embedding",
+		memory:        6 * gib / 10,
+		contextWindow: 32768,
+		promptTPS:     9000,
+		tags:          []string{"search"},
 	},
 	{
-		id: reranker, repo: "mlx-community/" + reranker, kind: activity.KindRerank, apiType: "reranker",
+		id: reranker, url: huggingFace + "mlx-community/" + reranker, kind: activity.KindRerank, apiType: "reranker",
 		memory: 4 * gib / 10, contextWindow: 32768, promptTPS: 7000, tags: []string{"search"},
 	},
 	{
-		id: decision, repo: "Jundot/" + decision, kind: activity.KindDecision, apiType: "decision",
+		id: decision, url: huggingFace + "Jundot/" + decision, kind: activity.KindDecision, apiType: "decision",
 		memory: 9 * gib / 10, promptTPS: 5000,
 	},
 	{
-		id: flux, repo: "black-forest-labs/flux-3-image-klein", kind: activity.KindImage, apiType: "image",
-		seconds: 13,
+		id: flux, on: imageUpstream, url: huggingFace + "black-forest-labs/flux-3-image-klein",
+		kind: activity.KindImage, apiType: "image", seconds: 13,
+	},
+	{
+		id: gptOSS, on: sparkUpstream, url: "https://ollama.com/library/gpt-oss",
+		kind: activity.KindChat, apiType: "llm",
+		memory: 61 * gib, contextWindow: 131072, outputTPS: 41, promptTPS: 1170, loadedAtStart: true,
+		tags: []string{"general"},
+	},
+	{
+		id: nemotron, on: sparkUpstream, url: "https://ollama.com/library/nemotron-3-super",
+		kind: activity.KindChat, apiType: "llm",
+		memory: 81 * gib, contextWindow: 262144, outputTPS: 19, promptTPS: 1000,
+		tags: []string{"agents"},
+	},
+	{
+		id: sonnet, on: providerUpstream, kind: activity.KindChat, apiType: "vlm",
+		contextWindow: 1_000_000, outputTPS: 70, promptTPS: 20_000, tags: []string{"coding"},
+	},
+	{
+		id: mistralFlash, on: providerUpstream, kind: activity.KindChat, apiType: "llm",
+		contextWindow: 1_048_576, outputTPS: 150, promptTPS: 20_000, tags: []string{"general"},
 	},
 }
 
 func (m model) upstream() string {
-	if m.kind == activity.KindImage {
-		return imageUpstream
+	if m.on == "" {
+		return chatUpstream
 	}
 
-	return chatUpstream
+	return m.on
 }
 
 func (m model) fullName() string {
@@ -195,7 +242,7 @@ var users = []user{
 		firstHour: 9, lastHour: 23,
 		habits: []habit{
 			{codingSession, "alice_opencode", nemoChonk, chatCompletions, 0.6},
-			{codingSession, "alice_opencode", glimmer, chatCompletions, 0.2},
+			{codingSession, "alice_opencode", sonnet, chatCompletions, 0.2},
 			{chatSession, "alice_open_webui", glimmer, chatCompletions, 0.2},
 		},
 	},
@@ -212,7 +259,7 @@ var users = []user{
 		firstHour: 8, lastHour: 19,
 		habits: []habit{
 			{codingSession, "carol_codex", nemoChonk, responses, 0.8},
-			{chatSession, "carol_open_webui", glimmer, chatCompletions, 0.2},
+			{chatSession, "carol_open_webui", mistralFlash, chatCompletions, 0.2},
 		},
 	},
 	{
@@ -220,7 +267,7 @@ var users = []user{
 		firstHour: 10, lastHour: 22,
 		habits: []habit{
 			{codingSession, "david_cline", inkling, chatCompletions, 0.7},
-			{chatSession, "david_open_webui", glimmer, chatCompletions, 0.2},
+			{chatSession, "david_open_webui", nemotron, chatCompletions, 0.2},
 			{imageSession, "david_open_webui", flux, "/v1/images/generations", 0.1},
 		},
 	},
@@ -229,7 +276,7 @@ var users = []user{
 		firstHour: 7, lastHour: 23,
 		habits: []habit{
 			{voiceSession, "elena_home_assistant", dory, chatCompletions, 0.7},
-			{chatSession, "elena_open_webui", inkling, chatCompletions, 0.3},
+			{chatSession, "elena_open_webui", gptOSS, chatCompletions, 0.3},
 		},
 	},
 	{
@@ -237,7 +284,7 @@ var users = []user{
 		firstHour: 6, lastHour: 22,
 		habits: []habit{
 			{documentSession, "frank_paperless", paddleOCR, chatCompletions, 0.6},
-			{chatSession, "frank_n8n", inkling, chatCompletions, 0.4},
+			{chatSession, "frank_n8n", gptOSS, chatCompletions, 0.4},
 		},
 	},
 	{
@@ -262,8 +309,9 @@ func (u user) clients() []string {
 	return ids
 }
 
-// BuildConfig returns the config of the demo without its objects, see BuildState.
-func BuildConfig(proxyListen, adminListen string) config.Config {
+// BuildConfig returns the config of the demo. Of the objects, it contains only the provider, because the others can be
+// changed in the UI, see BuildState. A provider with another address than its own can only come from a config file.
+func BuildConfig(proxyListen, adminListen string, servers *Servers) config.Config {
 	cfg := config.Default()
 	cfg.ProxyListen = proxyListen
 	cfg.AdminListen = adminListen
@@ -271,6 +319,12 @@ func BuildConfig(proxyListen, adminListen string) config.Config {
 	cfg.Storage = config.StorageConfig{Path: ":memory:", Retention: historyDays * 24 * time.Hour}
 	cfg.Policy.MaxUserAPIKeys = 5
 	cfg.MCP.Role = config.MCPRoleAdmin
+	cfg.Upstreams = map[string]config.UpstreamConfig{
+		providerUpstream: {
+			Name: "OpenRouter", Type: "openrouter", URL: servers.Provider.URL, APIKey: "demo",
+			DefaultMemberAccess: config.MemberAccessDeny,
+		},
+	}
 
 	proxyAddr := proxyListen
 	if strings.HasPrefix(proxyAddr, ":") {
@@ -281,8 +335,8 @@ func BuildConfig(proxyListen, adminListen string) config.Config {
 	return cfg
 }
 
-// BuildState returns the objects of the demo, which uses the passed simulated servers as its upstreams. They are not
-// in the config, so that all of them can be changed in the UI.
+// BuildState returns the objects of the demo which can be changed in the UI. The passed simulated servers are the
+// upstreams.
 func BuildState(servers *Servers, now time.Time) policy.PersistedState {
 	st := policy.PersistedState{
 		Upstreams: map[string]config.UpstreamConfig{
@@ -297,10 +351,21 @@ func BuildState(servers *Servers, now time.Time) policy.PersistedState {
 				DefaultModelKind:    string(activity.KindImage),
 				DefaultMemberAccess: config.MemberAccessAllow,
 			},
+			sparkUpstream: {
+				Name:                "DGX Spark",
+				Type:                "ollama",
+				URL:                 servers.Spark.URL,
+				DefaultMemberAccess: config.MemberAccessAllow,
+			},
 		},
-		DefaultUpstreams: []string{chatUpstream, imageUpstream},
+		DefaultUpstreams: []string{chatUpstream, imageUpstream, sparkUpstream},
 		Pools: map[string]config.PoolConfig{
 			chatUpstream: {Name: "Mac Studio", MaxConcurrentRequests: 8},
+			sparkUpstream: {
+				Name:                  "DGX Spark",
+				MaxConcurrentRequests: 4,
+				Memory:                config.ByteSize(memoryLimits[sparkUpstream]),
+			},
 		},
 		Budgets: map[string]config.BudgetConfig{
 			"session": {Window: 5 * time.Hour, MaxActiveTime: fiveHourLimit},
@@ -322,7 +387,7 @@ func BuildState(servers *Servers, now time.Time) policy.PersistedState {
 
 	for _, m := range models {
 		mc := config.ModelConfig{
-			URL:    "https://huggingface.co/" + m.repo,
+			URL:    m.url,
 			Kind:   string(m.kind),
 			Tags:   m.tags,
 			Scores: m.scores,
@@ -353,6 +418,9 @@ func Seed(store *activity.Store, engine *policy.Engine, now time.Time) error {
 	if err := engine.SetModelMemberEnabled(modelByID(decision).fullName(), false); err != nil {
 		return err
 	}
+	if err := engine.SetModelMemberEnabled(modelByID(mistralFlash).fullName(), true); err != nil {
+		return err
+	}
 	if err := engine.SetUserModelAccessBatch([]policy.UserModelAccessRule{
 		{User: "frank", Model: modelByID(decision).fullName(), Access: policy.ModelAccessAllow},
 		{User: "elena", Model: modelByID(qwen4).fullName(), Access: policy.ModelAccessDeny},
@@ -363,6 +431,9 @@ func Seed(store *activity.Store, engine *policy.Engine, now time.Time) error {
 		return err
 	}
 	if err := engine.SetAccessLevel(chatUpstream, "frank", policy.AccessLevelLow, 0); err != nil {
+		return err
+	}
+	if err := engine.SetAccessLevel(sparkUpstream, "elena", policy.AccessLevelTop, time.Hour); err != nil {
 		return err
 	}
 	if err := engine.SetUserPauseWithReason("grace", 4*24*time.Hour, "", "On vacation"); err != nil {

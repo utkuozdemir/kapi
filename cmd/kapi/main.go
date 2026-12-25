@@ -136,7 +136,7 @@ func loadDemo(flags *pflag.FlagSet, servers *demo.Servers) (config.Config, polic
 	trustedListen, _ := flags.GetString("trusted-proxy-listen")
 	trustedHeader, _ := flags.GetString("trusted-header")
 
-	cfg, state := demo.BuildConfig(proxyListen, adminListen), demo.BuildState(servers, time.Now())
+	cfg, state := demo.BuildConfig(proxyListen, adminListen, servers), demo.BuildState(servers, time.Now())
 	if trustedListen != "" {
 		cfg.TrustedProxyListen = trustedListen
 		if trustedHeader == "" {

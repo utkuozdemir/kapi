@@ -32,6 +32,9 @@ try {
   await page.getByRole('cell', { name: 'Carol' }).first().waitFor({ timeout: 60_000 })
   await page.getByRole('link', { name: 'Overview' }).or(page.getByRole('button', { name: 'Overview' })).first().click()
   await page.getByText('Live requests').first().waitFor({ timeout: 10_000 })
+  for (const pool of ['Mac Studio', 'DGX Spark', 'OpenRouter']) {
+    await page.getByText(pool, { exact: true }).first().waitFor({ timeout: 10_000 })
+  }
   if (!process.exitCode) console.log('the demo works')
 } finally {
   await browser.close()

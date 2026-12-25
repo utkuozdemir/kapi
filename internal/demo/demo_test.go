@@ -17,12 +17,21 @@ func TestSeedFillsUsageLimits(t *testing.T) {
 	servers := demo.StartServers()
 	defer servers.Close()
 
-	cfg := demo.BuildConfig(":18080", ":18090")
+	cfg := demo.BuildConfig(":18080", ":18090", servers)
 	require.NoError(t, cfg.Validate())
 
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	eng := policy.NewInMemory(cfg, demo.BuildState(servers, now), func() time.Time { return now })
+	state := demo.BuildState(servers, now)
+	eng := policy.NewInMemory(cfg, state, func() time.Time { return now })
 	require.Empty(t, eng.StartupWarnings())
+	for id, upstream := range state.Upstreams {
+		require.NoError(
+			t,
+			eng.UpdateUpstream(id, policy.UpstreamEdit{Name: &upstream.Name}),
+			"the UI can change %s",
+			id,
+		)
+	}
 
 	store, err := activity.Open(activity.Options{
 		Path: ":memory:", Capacity: demo.ActivityCapacity, Now: func() time.Time { return now },
@@ -31,6 +40,8 @@ func TestSeedFillsUsageLimits(t *testing.T) {
 	defer func() { _ = store.Close() }()
 
 	require.NoError(t, demo.Seed(store, eng, now))
+	require.True(t, eng.IsModelAllowedForUser("carol", "openrouter/mistralai/mistral-5-flash"))
+	require.False(t, eng.IsModelAllowedForUser("carol", "openrouter/anthropic/claude-sonnet-5.6"))
 	t.Logf("%d requests", store.Count())
 	require.Less(t, store.Count(), demo.ActivityCapacity)
 

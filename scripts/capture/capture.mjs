@@ -18,6 +18,7 @@ const waiting = 'Waiting for memory'
 const framesPerSecond = 5
 const secondsAfterLoading = 3 // how long the recording goes on after the memory bar shows the new model
 const longestRecording = 60
+const attempts = 3 // an answer can be over before the next poll of the memory use
 const playbackSpeed = 2
 
 const pages = {
@@ -44,11 +45,12 @@ async function open(page, path) {
   await sleep(1500) // chart animations
 }
 
-// Returns the user whose request waits for memory while other requests run.
+// Returns the user whose request waits for memory while other requests run. Only the Mac Studio shows the names of the
+// models in memory, see modelInMemory.
 async function waitingUser(page, minRequests = 2) {
   for (let i = 0; i < 600; i++) {
     const rows = await liveRequests(page)
-    const row = rows.find((r) => r.includes(waiting))
+    const row = rows.find((r) => r.includes(waiting) && r.includes('mac_studio/'))
     if (row && rows.length >= minRequests && rows.some((r) => r.includes('Streaming'))) {
       return row.split(/\s/)[0]
     }
@@ -66,6 +68,7 @@ async function modelInMemory(page, model) {
   return memory.includes(model.split('/').pop().slice(0, 12)) // long names are cut off
 }
 
+// Returns false when the model of the waiting user did not appear in memory in time.
 async function record(page, dir) {
   const user = await waitingUser(page)
   const model = (await liveRequests(page)).find((r) => r.startsWith(user)).split(/\s+/)[2]
@@ -83,10 +86,11 @@ async function record(page, dir) {
     await next
   }
   if (!loadedAt) {
-    throw new Error(`the model of ${user} was not loaded in ${longestRecording} seconds`)
+    return false
   }
   const filter = 'split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle'
   ffmpeg('-framerate', String(framesPerSecond * playbackSpeed), '-i', join(dir, 'frame-%04d.png'), '-vf', filter, join(out, 'demo.gif'))
+  return true
 }
 
 const work = mkdtempSync(join(tmpdir(), 'kapi-capture-'))
@@ -95,7 +99,7 @@ const kapi = spawn(binary, ['--demo', '--proxy-listen', proxy, '--admin-listen',
 try {
   mkdirSync(out, { recursive: true })
   const context = await browser.newContext({
-    viewport: { width: 1280, height: 860 },
+    viewport: { width: 1280, height: 920 },
     deviceScaleFactor: 2,
     colorScheme: 'dark',
   })
@@ -123,7 +127,19 @@ try {
     colorScheme: 'dark',
   })
   await open(recording, '/')
-  await record(recording, work)
+  // The memory and the live requests do not fit into the recording together with the pools above them.
+  await recording.getByRole('heading', { name: 'Memory' }).evaluate((h) => {
+    window.scrollTo(0, h.closest('section').getBoundingClientRect().top + window.scrollY - 12)
+  })
+  let recorded = false
+  for (let i = 0; i < attempts && !recorded; i++) {
+    rmSync(work, { recursive: true })
+    mkdirSync(work)
+    recorded = await record(recording, work)
+  }
+  if (!recorded) {
+    throw new Error(`no model was loaded in ${attempts} recordings`)
+  }
 
   for (const [name, path] of Object.entries(pages)) {
     await open(page, path)

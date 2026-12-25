@@ -20,7 +20,8 @@ type liveUser struct {
 	pauseHigh float64
 }
 
-// Alice and Bob use the two models which do not fit into memory together, so one of them waits every now and then.
+// Alice and Bob use two models which do not fit into the memory of the Mac Studio together, and Frank and David do the
+// same on the DGX Spark, so one of them waits every now and then.
 var liveUsers = []liveUser{
 	{habit{codingSession, "alice_opencode", nemoChonk, chatCompletions, 1}, 0, 120, 300},
 	{habit{chatSession, "bob_open_webui", qwen4, chatCompletions, 1}, 3 * time.Second, 10, 40},
@@ -28,7 +29,10 @@ var liveUsers = []liveUser{
 	{habit{voiceSession, "elena_home_assistant", dory, chatCompletions, 1}, 9 * time.Second, 50, 160},
 	{habit{documentSession, "frank_paperless", paddleOCR, chatCompletions, 1}, 16 * time.Second, 90, 240},
 	{habit{imageSession, "david_open_webui", flux, "/v1/images/generations", 1}, 40 * time.Second, 240, 600},
-	{habit{chatSession, "carol_open_webui", glimmer, chatCompletions, 1}, 75 * time.Second, 300, 600},
+	{habit{chatSession, "carol_open_webui", mistralFlash, chatCompletions, 1}, 75 * time.Second, 300, 600},
+	{habit{chatSession, "frank_n8n", gptOSS, chatCompletions, 1}, 5 * time.Second, 30, 120},
+	{habit{chatSession, "david_open_webui", nemotron, chatCompletions, 1}, 60 * time.Second, 200, 400},
+	{habit{chatSession, "alice_open_webui", sonnet, chatCompletions, 1}, 12 * time.Second, 60, 180},
 }
 
 // StartTraffic sends the requests of the demo users to the passed proxy until the context is done.
@@ -100,9 +104,10 @@ func requestBody(req request) (body io.Reader, contentType string) {
 		return &buf, form.FormDataContentType()
 	}
 
+	m := modelByID(req.model)
 	_, _ = fmt.Fprintf(&buf,
 		`{"model":%q,"stream":%t,"simulation":{"prompt_tokens":%d,"cached_tokens":%d,"output_tokens":%d}}`,
-		req.model, modelByID(req.model).outputTPS > 0, req.promptTokens, req.cachedTokens, req.outputTokens)
+		m.fullName(), m.outputTPS > 0, req.promptTokens, req.cachedTokens, req.outputTokens)
 
 	return &buf, "application/json"
 }

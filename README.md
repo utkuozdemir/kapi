@@ -60,7 +60,7 @@ You can also write a config file, for example to keep the setup in git. See [CON
 
 ## Screenshots
 
-![Overview with the models in memory, the live requests and the last 24 hours](docs/screenshots/overview.png)
+![Overview with the pools, the models in memory and the live requests](docs/screenshots/overview.png)
 
 | Usage | Users |
 |---|---|

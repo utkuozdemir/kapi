@@ -22,42 +22,53 @@ const (
 
 // Servers contains the simulated AI servers of the demo.
 type Servers struct {
-	Chat   *fakebackend.Server
-	Images *fakebackend.Server
+	Chat     *fakebackend.Server
+	Images   *fakebackend.Server
+	Spark    *fakebackend.Server
+	Provider *fakebackend.Server
 
 	mu      sync.Mutex
 	loaded  map[string]int // running requests of each model in memory
 	loading map[string]bool
 }
 
+func (s *Servers) byUpstream() map[string]*fakebackend.Server {
+	return map[string]*fakebackend.Server{
+		chatUpstream: s.Chat, imageUpstream: s.Images, sparkUpstream: s.Spark, providerUpstream: s.Provider,
+	}
+}
+
 // Close stops the servers.
 func (s *Servers) Close() {
-	s.Chat.Close()
-	s.Images.Close()
+	for _, server := range s.byUpstream() {
+		server.Close()
+	}
 }
 
 // StartServers starts the simulated AI servers.
 func StartServers() *Servers {
 	s := &Servers{loaded: map[string]int{}, loading: map[string]bool{}}
 
-	var chat, images []fakebackend.Model
+	entries := map[string][]fakebackend.Model{}
 	for _, m := range models {
 		entry := fakebackend.Model{
 			ID: m.id, ModelType: m.apiType, MaxModelLen: m.contextWindow, LoadState: "unloaded", MemoryBytes: m.memory,
-		}
-		if m.kind == activity.KindImage {
-			images = append(images, entry)
-			continue
 		}
 		if m.loadedAtStart {
 			entry.LoadState = "loaded"
 			s.loaded[m.id] = 0
 		}
-		chat = append(chat, entry)
+		entries[m.upstream()] = append(entries[m.upstream()], entry)
 	}
-	inference := http.HandlerFunc(s.serveInference)
-	s.Chat = fakebackend.New(fakebackend.Config{Type: "omlx", Models: chat, Inference: inference})
-	s.Images = fakebackend.New(fakebackend.Config{Type: "generic", Models: images, Inference: inference})
+	start := func(upstream, upstreamType string) *fakebackend.Server {
+		return fakebackend.New(fakebackend.Config{
+			Type: upstreamType, Models: entries[upstream], Inference: http.HandlerFunc(s.serveInference),
+		})
+	}
+	s.Chat = start(chatUpstream, "omlx")
+	s.Images = start(imageUpstream, "generic")
+	s.Spark = start(sparkUpstream, "ollama")
+	s.Provider = start(providerUpstream, "openrouter")
 	s.reportMemory()
 
 	return s
@@ -89,7 +100,7 @@ func (s *Servers) serveInference(w http.ResponseWriter, r *http.Request) {
 
 	m := modelByID(body.Model)
 	wasLoaded := true
-	if m.kind != activity.KindImage {
+	if m.memory > 0 {
 		var ok bool
 		if wasLoaded, ok = s.use(m); !ok {
 			http.Error(w, `{"error":{"message":"not enough memory"}}`, http.StatusInsufficientStorage)
@@ -193,10 +204,13 @@ func (s *Servers) use(m model) (wasLoaded, ok bool) {
 		return true, true
 	}
 
-	for s.loadedBytes()+m.memory > memoryLimit-8*gib { // the rest is for the prompt cache
+	limit := memoryLimits[m.upstream()]
+	limit -= limit / 13 // the rest is for the prompt cache
+	for s.loadedBytes(m.upstream())+m.memory > limit {
 		largest := model{}
 		for id, active := range s.loaded {
-			if idle := modelByID(id); active == 0 && idle.memory > largest.memory {
+			idle := modelByID(id)
+			if active == 0 && idle.upstream() == m.upstream() && idle.memory > largest.memory {
 				largest = idle
 			}
 		}
@@ -204,12 +218,12 @@ func (s *Servers) use(m model) (wasLoaded, ok bool) {
 			return false, false
 		}
 		delete(s.loaded, largest.id)
-		s.Chat.SetModelState(largest.id, "unloaded", 0)
+		s.byUpstream()[largest.upstream()].SetModelState(largest.id, "unloaded", 0)
 	}
 	s.reportMemory()
 	s.loaded[m.id] = 1
 	s.loading[m.id] = true
-	s.Chat.SetModelState(m.id, "loading", m.memory)
+	s.byUpstream()[m.upstream()].SetModelState(m.id, "loading", m.memory)
 
 	return false, true
 }
@@ -219,7 +233,7 @@ func (s *Servers) finishLoading(m model) {
 	defer s.mu.Unlock()
 
 	delete(s.loading, m.id)
-	s.Chat.SetModelState(m.id, "loaded", m.memory)
+	s.byUpstream()[m.upstream()].SetModelState(m.id, "loaded", m.memory)
 	s.reportMemory()
 }
 
@@ -230,20 +244,26 @@ func (s *Servers) release(m model) {
 	s.loaded[m.id]--
 }
 
-func (s *Servers) loadedBytes() int64 {
+func (s *Servers) loadedBytes(upstream string) int64 {
 	var sum int64
 	for id := range s.loaded {
-		sum += modelByID(id).memory
+		if m := modelByID(id); m.upstream() == upstream {
+			sum += m.memory
+		}
 	}
 
 	return sum
 }
 
+// reportMemory sets the memory use of the Mac Studio. Ollama reports only the sizes of its loaded models.
 func (s *Servers) reportMemory() {
-	sum := s.loadedBytes()
+	limit := memoryLimits[chatUpstream]
+	sum := s.loadedBytes(chatUpstream)
 	for id := range s.loading {
-		sum -= modelByID(id).memory // a model counts when it is completely loaded
+		if m := modelByID(id); m.upstream() == chatUpstream {
+			sum -= m.memory // a model counts when it is completely loaded
+		}
 	}
-	promptCache := min(9*gib+sum%(4*gib), memoryLimit-sum-gib)
-	s.Chat.SetMemory(sum+promptCache, memoryLimit)
+	promptCache := min(9*gib+sum%(4*gib), limit-sum-gib)
+	s.Chat.SetMemory(sum+promptCache, limit)
 }
