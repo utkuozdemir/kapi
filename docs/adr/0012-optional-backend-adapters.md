@@ -38,6 +38,8 @@ There is one known exception. When oMLX runs a model with its Splash engine and 
 
 Since [ADR 0018](0018-pools-upstreams-models-and-names.md), a **Model** belongs to exactly one **Upstream**, so telemetry is joined by its full name. The memory limit which an **Upstream** reports applies to its own **Models**, also when `pools.<id>.memory` is set.
 
+The memory bar uses `pools.<id>.memory` for an **Upstream** which reports its memory use but no limit, such as Ollama, when it is the only one in its **Pool**. With more of them, each bar would show the memory of the others as free, so there is none.
+
 ## Addendum (2026-12-25, ADR 0019)
 
 Since [ADR 0019](0019-settings-owners-and-member-view.md), `/api/v1/me/status` contains only the **Models** which the caller can use, and the field `enabled` is gone. This replaces the parts of the portal privacy boundary about disabled models, and the addendum about their context window with its exception for oMLX.
