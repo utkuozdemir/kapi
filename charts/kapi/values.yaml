@@ -59,7 +59,7 @@ extraVolumeMounts: []
 existingConfigMap: ""
 
 # -- Configuration rendered into `config.yaml` when `existingConfigMap` is empty.
-# See https://github.com/utkuozdemir/kapi/blob/main/docs/CONFIGURE.md for all keys.
+# See <https://github.com/utkuozdemir/kapi/blob/main/docs/CONFIGURE.md> for all keys.
 config:
   proxy_listen: ":8080"
   # Optional trusted-header proxy listener for authenticating reverse proxies

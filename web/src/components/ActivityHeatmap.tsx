@@ -61,7 +61,7 @@ export function ActivityHeatmap({ cells, showQuietest = false }: ActivityHeatmap
     })
     let minSum = Number.POSITIVE_INFINITY
     for (let h = 0; h < 24; h++) {
-      const win = byHour[h] + byHour[(h + 1) % 24] + byHour[(h + 2) % 24]
+      const win = [h, h + 1, h + 2].reduce((sum, i) => sum + (byHour[i % 24] ?? 0), 0)
       if (win < minSum) {
         minSum = win
         quietestStart = h

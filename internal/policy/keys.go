@@ -254,7 +254,7 @@ func (e *Engine) createAPIKey(
 		if !hasUser(e.cfg.Users, userID) {
 			return ErrUnknownUser
 		}
-		if err := check(st); err != nil {
+		if err = check(st); err != nil {
 			return err
 		}
 		if clientID, err = e.nextRuntimeClientIDLocked(userID); err != nil {

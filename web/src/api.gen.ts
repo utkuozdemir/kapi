@@ -1000,7 +1000,6 @@ export interface components {
         };
         Client: {
             id: string;
-            /** @description Present on API keys which were created in kapi. Omitted on clients from the config files. */
             key?: components["schemas"]["APIKeyMetadata"];
         };
         /** @enum {string} */

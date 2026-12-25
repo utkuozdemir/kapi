@@ -15,6 +15,7 @@ Admin routes and `/metrics` are never mounted on proxy listeners, and `/api/v1/m
 ## 2. Configuration & State
 
 Declarative configuration uses pure `koanf/v2` layering:
+
 1. Built-in struct defaults.
 2. Repeatable `--config` YAML files (for example a non-secret ConfigMap plus a mounted secrets YAML).
 3. Standard `koanf/providers/env/v2` (`KAPI_` prefix, `TransformFunc` stripping `KAPI_`, lowercasing, and replacing `__` with `.`), plus `mapstructure.StringToSliceHookFunc(",")` and `ErrorUnused: true`.
@@ -41,6 +42,7 @@ Runtime UI state persists atomically (temp file + rename) to `--state-file` (`st
 
 Evaluated atomically under one lock against `time.Now()` for the selected upstream's contention **Pool** (ADR 0013):
 0. Global maintenance drain mode (`503`).
+
 1. Exclusive access of another **User** to the target pool. The request waits when Exclusive ends within `queue_timeout`, otherwise it gets `503`.
 2. **Pause** (timed or indefinite). Paused users get `503`.
 3. **Model** member access (`admin` exempt). The lookup of the name checks it before the queue, and it is checked again here because it can change while a request waits. Denied requests get `404` (ADR 0019).
@@ -59,6 +61,7 @@ When the upstream answers with a status from `retry_on_status` (default `[507]`)
 ## 5. Prometheus Metrics & Monitoring Templates
 
 A custom Prometheus collector emits fresh snapshots on every scrape (zero stale label churn):
+
 - `kapi_pool_access_level{pool}` (the highest one, `0=normal`, `1=high`, `2=top`, `3=exclusive`)
 - `kapi_pool_access_level_end_timestamp_seconds{pool}` (`0=normal, or no end`, `>0=unix seconds`)
 - `kapi_model_member_enabled{model}` (`0`/`1`)

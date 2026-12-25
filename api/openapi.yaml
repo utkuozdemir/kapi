@@ -31,6 +31,7 @@ tags:
   - name: models
   - name: requests
   - name: activity
+  - name: usage
   - name: config
 paths:
   /openapi.yaml:
@@ -1638,8 +1639,8 @@ components:
         id:
           type: string
         key:
+          # present on API keys which were created in kapi, omitted on clients from the config files
           $ref: "#/components/schemas/APIKeyMetadata"
-          description: Present on API keys which were created in kapi. Omitted on clients from the config files.
     ModelKind:
       type: string
       enum: [chat, embedding, image, audio, rerank, decision]

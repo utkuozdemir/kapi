@@ -172,7 +172,8 @@ export function PortalOverviewView({
   const { access: ownAccess } = overallAccess({ pause: status.me.pause, pools: status.pools })
   const heldPools = status.pools.filter((p) => p.access === 'waiting').map((p) => p.name)
   // Several pools can have different levels, and the pool cards show them.
-  const shownAccess = ownAccess === 'allowed' && status.pools.length === 1 ? status.pools[0].access : ownAccess
+  const onlyPool = status.pools.length === 1 ? status.pools[0] : undefined
+  const shownAccess = ownAccess === 'allowed' && onlyPool ? onlyPool.access : ownAccess
   const noModels = status.models.length === 0
   const badge =
     noModels && ownAccess === 'allowed'
@@ -620,7 +621,7 @@ export function PortalOverviewView({
                 class="select sm"
                 aria-label="Filter by upstream"
                 value={upstreamFilter}
-                onChange={(e) => setUpstreamFilter((e.currentTarget as HTMLSelectElement).value)}
+                onChange={(e) => setUpstreamFilter((e.currentTarget).value)}
               >
                 <option value="">All upstreams</option>
                 {status.upstreams.map((u) => (
@@ -639,7 +640,7 @@ export function PortalOverviewView({
               placeholder="Filter models or tags..."
               value={search}
               onInput={(e) => {
-                const val = (e.currentTarget as HTMLInputElement).value
+                const val = (e.currentTarget).value
                 setSearch(val)
                 onNavigate(patchURL('/', routeSearch, { q: val || null }, hash), true)
               }}

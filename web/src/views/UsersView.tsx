@@ -275,7 +275,7 @@ export function UsersView({ status, config, search: routeSearch = '', hash = '',
             placeholder="Filter users or clients..."
             value={search}
             onInput={(e) => {
-              const val = (e.currentTarget as HTMLInputElement).value
+              const val = (e.currentTarget).value
               setSearch(val)
               onNavigate(patchURL('/users', routeSearch, { q: val || null }, hash), true)
             }}
@@ -480,7 +480,7 @@ export function UsersView({ status, config, search: routeSearch = '', hash = '',
                                     class="select"
                                     value={duration}
                                     onChange={(e) =>
-                                      setDuration((e.currentTarget as HTMLSelectElement).value)
+                                      setDuration((e.currentTarget).value)
                                     }
                                   >
                                     {DURATION_OPTIONS.map((opt) => (
@@ -500,7 +500,7 @@ export function UsersView({ status, config, search: routeSearch = '', hash = '',
                                     placeholder="Nightly batch"
                                     value={reason}
                                     onInput={(e) =>
-                                      setReason((e.currentTarget as HTMLInputElement).value)
+                                      setReason((e.currentTarget).value)
                                     }
                                   />
                                 </div>
@@ -702,7 +702,7 @@ export function UsersView({ status, config, search: routeSearch = '', hash = '',
                           <button
                             type="button"
                             class="btn sm danger"
-                            onClick={() => setConfirming({ user: selectedUser, key: { id: c.id, name: c.key!.name } })}
+                            onClick={() => setConfirming({ user: selectedUser, key: { id: c.id, name: c.key?.name ?? '' } })}
                           >
                             Remove
                           </button>
@@ -807,7 +807,7 @@ export function UsersView({ status, config, search: routeSearch = '', hash = '',
                     placeholder="Filter models..."
                     aria-label="Filter models"
                     value={modelSearch}
-                    onInput={(e) => setModelSearch((e.currentTarget as HTMLInputElement).value)}
+                    onInput={(e) => setModelSearch((e.currentTarget).value)}
                   />
                 )}
                 <table class="data">
@@ -842,7 +842,7 @@ export function UsersView({ status, config, search: routeSearch = '', hash = '',
                                 void setUserModelAccess(
                                   selectedUser,
                                   m.id,
-                                  (e.currentTarget as HTMLSelectElement).value as ModelAccess,
+                                  (e.currentTarget).value as ModelAccess,
                                 )
                               }
                             >

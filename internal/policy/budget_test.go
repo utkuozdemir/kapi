@@ -236,7 +236,7 @@ func TestBudgetRoundTwoInvariants(t *testing.T) {
 
 		eng.RecordBudgetUsage("bob", now, 30*time.Second)
 		// Window is 10m, bucket expires at 12:11:00. Set clock to 12:10:50.200 (9.8s wait).
-		now = time.Date(2026, 12, 20, 12, 10, 50, 200_000_000, time.UTC)
+		now = time.Date(2026, 12, 20, 12, 10, 50, 200000000, time.UTC)
 		dec, _ := eng.Admit("bob", "bob_cli", "mac/m1", nil)
 		require.False(t, dec.Allowed)
 		require.Equal(t, http.StatusTooManyRequests, dec.HTTPStatus)

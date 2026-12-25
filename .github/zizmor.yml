@@ -1,0 +1,4 @@
+rules:
+  # The name of a job is its ID here, and the ruleset of main refers to it.
+  anonymous-definition:
+    disable: true

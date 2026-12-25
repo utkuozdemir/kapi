@@ -198,7 +198,7 @@ export function CapacityPopover({
                 type="number"
                 min={1}
                 value={maxConc}
-                onInput={(e) => setMaxConc(Number((e.currentTarget as HTMLInputElement).value))}
+                onInput={(e) => setMaxConc(Number((e.currentTarget).value))}
               />
               <button
                 type="button"
@@ -254,7 +254,7 @@ export function CapacityPopover({
                   id={`cap-qwait-${pool.id}`}
                   class="select"
                   value={queueTimeout}
-                  onChange={(e) => setQueueTimeout((e.currentTarget as HTMLSelectElement).value)}
+                  onChange={(e) => setQueueTimeout((e.currentTarget).value)}
                 >
                   {timeoutOptions.map((opt) => (
                     <option key={opt} value={opt}>

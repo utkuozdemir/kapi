@@ -76,7 +76,7 @@ export function buildMemorySegments(
       bytes,
       widthPct: (scaledBytes / cap) * 100,
       shareOfLimitPct: (bytes / cap) * 100,
-      colorVar: MEMORY_SEGMENT_COLORS[idx % MEMORY_SEGMENT_COLORS.length],
+      colorVar: MEMORY_SEGMENT_COLORS[idx % MEMORY_SEGMENT_COLORS.length] ?? '',
     }
   })
 

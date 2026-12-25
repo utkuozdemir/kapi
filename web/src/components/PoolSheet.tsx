@@ -113,7 +113,7 @@ export function PoolSheet({ pool, live, upstreamNames, hasMemory, onSaved, onClo
               class="input"
               maxLength={64}
               value={name}
-              onInput={(e) => setName((e.currentTarget as HTMLInputElement).value)}
+              onInput={(e) => setName((e.currentTarget).value)}
             />
           </Field>
         )}
@@ -140,7 +140,7 @@ export function PoolSheet({ pool, live, upstreamNames, hasMemory, onSaved, onClo
                 min={1}
                 aria-label="Requests at the same time"
                 value={slots}
-                onInput={(e) => setSlots((e.currentTarget as HTMLInputElement).value)}
+                onInput={(e) => setSlots((e.currentTarget).value)}
               />
               <span class="muted">for all users together</span>
             </div>
@@ -162,7 +162,7 @@ export function PoolSheet({ pool, live, upstreamNames, hasMemory, onSaved, onClo
               id="pool-wait"
               class="select"
               value={longestWait}
-              onChange={(e) => setLongestWait(Number((e.currentTarget as HTMLSelectElement).value))}
+              onChange={(e) => setLongestWait(Number((e.currentTarget).value))}
             >
               {options(WAITS, longestWait)}
             </select>
@@ -185,7 +185,7 @@ export function PoolSheet({ pool, live, upstreamNames, hasMemory, onSaved, onClo
                 step="any"
                 placeholder="Reported"
                 value={memoryGB}
-                onInput={(e) => setMemoryGB((e.currentTarget as HTMLInputElement).value)}
+                onInput={(e) => setMemoryGB((e.currentTarget).value)}
               />
               <span class="muted">GiB</span>
             </div>
@@ -199,7 +199,7 @@ export function PoolSheet({ pool, live, upstreamNames, hasMemory, onSaved, onClo
               id="pool-turn"
               class="select"
               value={turnSeconds}
-              onChange={(e) => setTurnSeconds(Number((e.currentTarget as HTMLSelectElement).value))}
+              onChange={(e) => setTurnSeconds(Number((e.currentTarget).value))}
             >
               {options(TURNS, turnSeconds)}
             </select>

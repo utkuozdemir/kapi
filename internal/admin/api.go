@@ -1223,8 +1223,6 @@ func toAPIModelKinds(raw []string) *[]api.ModelKind {
 }
 
 // BuildConfigSummary returns the config without its secrets. An object which is not in files is managed by kapi.
-//
-//nolint:funlen // one field after the other
 func BuildConfigSummary(cfg, files *config.Config) api.ConfigSummary {
 	users := make([]api.ConfigUser, 0, len(cfg.Users))
 	for id, u := range cfg.Users {

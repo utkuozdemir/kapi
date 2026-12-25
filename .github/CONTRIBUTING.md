@@ -9,19 +9,22 @@ Security problems do not belong in the issues, see [SECURITY.md](SECURITY.md).
 
 ## Development
 
-You need Go, Node.js 24, [Task](https://taskfile.dev) and [golangci-lint](https://golangci-lint.run).
+You need Go, Node.js 26 and [mise](https://mise.jdx.dev). `mise install` installs [Task](https://taskfile.dev) and the linters in the versions of `mise.toml`.
 
 ```sh
+mise install    # install Task and the linters
 task web:deps   # install the frontend dependencies
 task build      # build the UI and the binary
 ./kapi --demo   # run it without an AI server
 task test
-task lint
+task check      # run all linters
+task hooks      # run them before every commit
 ```
 
 For work on the UI, start `./kapi --demo` in one terminal and `KAPI_DEV_API=http://127.0.0.1:9090 task dev` in another. Changes then show up without a new build.
 
 - The API is defined in `api/openapi.yaml` and `api/portal/openapi.yaml`. After a change there, run `task generate`.
+- `task check` takes about three seconds and checks every type of file in the repository. `scripts/check.sh` has the list, and the CI runs the same.
 - `task test:fuzz` runs the fuzz tests.
 - `task screenshots` takes the pictures of the README again. It needs Chrome and ffmpeg.
 - `task demo:site` builds the browser demo.

@@ -50,14 +50,14 @@ export function ModelPicker({ models, patterns, onChange }: ModelPickerProps) {
         placeholder={models.length > 0 ? 'Search, for example claude or openai/*' : 'A model name, or a pattern like openai/*'}
         aria-label="Search models"
         value={search}
-        onInput={(e) => setSearch((e.currentTarget as HTMLInputElement).value)}
+        onInput={(e) => setSearch((e.currentTarget).value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && query) {
             e.preventDefault()
             if (models.length === 0) {
               add(query)
-            } else if (found.length === 1) {
-              add(found[0]!)
+            } else if (found.length === 1 && found[0]) {
+              add(found[0])
             }
           }
         }}

@@ -3,8 +3,8 @@ const UNIT_SECONDS: Record<string, number> = { h: 3600, m: 60, s: 1, ms: 1e-3, u
 // Reads the durations of the API, such as "168h0m0s", "4m" or "500ms".
 export function parseDuration(raw: string | undefined): number {
   let total = 0
-  for (const [, value, unit] of (raw ?? '').matchAll(/(\d+(?:\.\d+)?)(ns|us|µs|ms|h|m|s)/g)) {
-    total += Number(value) * UNIT_SECONDS[unit]
+  for (const [, value, unit = ''] of (raw ?? '').matchAll(/(\d+(?:\.\d+)?)(ns|us|µs|ms|h|m|s)/g)) {
+    total += Number(value) * (UNIT_SECONDS[unit] ?? 0)
   }
   return total
 }

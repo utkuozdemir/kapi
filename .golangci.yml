@@ -1,4 +1,6 @@
 version: "2"
+run:
+  allow-serial-runners: true # two commits at the same time wait for each other
 linters:
   default: all
   disable:
@@ -26,8 +28,67 @@ linters:
     - lll # line length is handled by golines
     - goconst # Prometheus label names and short literals read clearer inline
   settings:
-    goconst:
-      min-occurrences: 5
+    errcheck:
+      check-type-assertions: true
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - experimental
+        - performance
+        - style
+      disabled-checks:
+        - hugeParam # configs and records are copied on purpose
+        - rangeValCopy # same
+        - equalFold # identities are compared and hashed in lower case
+        - httpNoBody # nil is fine
+        - paramTypeCombine # style
+        - sloppyReassign # style
+        - tooManyResultsChecker # style
+        - unnamedResult # style
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # readable field order is worth more than some bytes
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      enable-default-rules: true
+      rules:
+        - name: exported
+          disabled: true # godoc only where it helps
+        - name: package-comments
+          disabled: true # same
+        - name: atomic
+        - name: bool-literal-in-expr
+        - name: constant-logical-expr
+        - name: datarace
+        - name: deep-exit
+        - name: defer
+        - name: duplicated-imports
+        - name: identical-branches
+        - name: identical-ifelseif-branches
+        - name: identical-ifelseif-conditions
+        - name: identical-switch-conditions
+        - name: modifies-value-receiver
+        - name: optimize-operands-order
+        - name: range-val-address
+        - name: range-val-in-closure
+        - name: string-of-int
+        - name: struct-tag
+        - name: time-date
+        - name: time-equal
+        - name: unconditional-recursion
+        - name: unnecessary-stmt
+        - name: use-errors-new
+        - name: use-waitgroup-go
+        - name: useless-break
+        - name: useless-fallthrough
+        - name: waitgroup-by-value
+    sloglint:
+      key-naming-case: snake
+    testifylint:
+      enable-all: true
     ireturn:
       allow:
         - anon
@@ -46,10 +107,14 @@ linters:
       - legacy
     rules:
       - linters:
-          - goconst
+          - errcheck
           - forcetypeassert
           - bodyclose
         path: (.+)_test\.go
+      - linters:
+          - govet
+        path: (.+)_test\.go
+        text: ^shadow
 formatters:
   enable:
     - gci
@@ -65,3 +130,6 @@ formatters:
         - localmodule
     golines:
       max-len: 120
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

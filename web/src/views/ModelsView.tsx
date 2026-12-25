@@ -276,7 +276,7 @@ export function ModelsView({ status, config, search: routeSearch = '', hash = ''
             placeholder="Filter models or tags..."
             value={search}
             onInput={(e) => {
-              const val = (e.currentTarget as HTMLInputElement).value
+              const val = (e.currentTarget).value
               setSearch(val)
               onNavigate(patchURL('/models', routeSearch, { q: val || null }, hash), true)
             }}
@@ -288,7 +288,7 @@ export function ModelsView({ status, config, search: routeSearch = '', hash = ''
               class="select sm"
               aria-label="Filter by upstream"
               value={upstreamFilter}
-              onChange={(e) => setUpstreamFilter((e.currentTarget as HTMLSelectElement).value)}
+              onChange={(e) => setUpstreamFilter((e.currentTarget).value)}
             >
               <option value="">All upstreams</option>
               {status.upstreams.map((u) => (

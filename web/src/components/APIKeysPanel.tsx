@@ -203,7 +203,7 @@ export function APIKeysPanel({
               maxLength={64}
               value={name}
               disabled={busy || !canCreate}
-              onInput={(e) => setName((e.currentTarget as HTMLInputElement).value)}
+              onInput={(e) => setName((e.currentTarget).value)}
               aria-label="API key label"
             />
             <button
@@ -231,7 +231,10 @@ export function APIKeysPanel({
               </thead>
               <tbody>
                 {runtimeKeys.map((c) => {
-                  const meta = c.key!
+                  const meta = c.key
+                  if (!meta) {
+                    return null
+                  }
                   const createdMs = meta.created_at ? Date.parse(meta.created_at) : 0
                   const createdLabel = meta.created_at
                     ? new Date(meta.created_at).toLocaleDateString()

@@ -49,12 +49,10 @@ func TestResolveTrustedIdentityModesAndConcurrency(t *testing.T) {
 	results := make([]policy.TrustedIdentityInfo, workers)
 	errs := make([]error, workers)
 	var wg sync.WaitGroup
-	wg.Add(workers)
 	for i := range workers {
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			results[i], errs[i] = eng.ResolveTrustedIdentity("Bob.Jones@example.com", "=?UTF-8?Q?Bob_J=C3=B6nes?=")
-		}()
+		})
 	}
 	wg.Wait()
 

@@ -125,7 +125,7 @@ export function Header({ status, onNavigate, onRefresh, onNotify, onPreviewUser 
             aria-label="View portal as user"
             value=""
             onChange={(e) => {
-              const sel = e.currentTarget as HTMLSelectElement
+              const sel = e.currentTarget
               if (sel.value) {
                 onPreviewUser(sel.value)
                 sel.value = ''
@@ -172,7 +172,7 @@ export function Header({ status, onNavigate, onRefresh, onNotify, onPreviewUser 
                   maxLength={120}
                   placeholder="Swapping models"
                   value={reason}
-                  onInput={(e) => setReason((e.currentTarget as HTMLInputElement).value)}
+                  onInput={(e) => setReason((e.currentTarget).value)}
                 />
               </div>
               <div class="popover-actions">

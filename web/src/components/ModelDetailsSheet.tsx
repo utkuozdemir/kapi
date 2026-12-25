@@ -118,7 +118,7 @@ export function ModelDetailsSheet({ model, config, onSaved, onClose }: ModelDeta
         disabled={locked}
         placeholder={placeholder}
         value={value}
-        onInput={(e) => set((e.currentTarget as HTMLInputElement).value)}
+        onInput={(e) => set((e.currentTarget).value)}
       />
     </Field>
   )
@@ -132,7 +132,7 @@ export function ModelDetailsSheet({ model, config, onSaved, onClose }: ModelDeta
         disabled={locked}
         placeholder={placeholder}
         value={value}
-        onInput={(e) => set((e.currentTarget as HTMLInputElement).value)}
+        onInput={(e) => set((e.currentTarget).value)}
       />
     </Field>
   )
@@ -163,7 +163,7 @@ export function ModelDetailsSheet({ model, config, onSaved, onClose }: ModelDeta
             class="select"
             disabled={locked}
             value={kind}
-            onChange={(e) => setKind((e.currentTarget as HTMLSelectElement).value)}
+            onChange={(e) => setKind((e.currentTarget).value)}
           >
             <option value="">
               {saved.kind ? 'Automatic' : `Automatic (${(KINDS.find((k) => k.value === model.kind)?.label ?? 'Chat').toLowerCase()})`}
@@ -188,7 +188,7 @@ export function ModelDetailsSheet({ model, config, onSaved, onClose }: ModelDeta
               disabled={locked}
               value={capabilities[c.id]}
               onChange={(e) => {
-                const value = (e.currentTarget as HTMLSelectElement).value
+                const value = (e.currentTarget).value
                 setCapabilities((prev) => ({ ...prev, [c.id]: value }))
               }}
             >
@@ -212,7 +212,7 @@ export function ModelDetailsSheet({ model, config, onSaved, onClose }: ModelDeta
         <div class="field-grid three">
           {SCORES.map((s) => (
             <div key={s.id}>
-              {numberField(`model-score-${s.id}`, s.label, scores[s.id], (v) => setScores((prev) => ({ ...prev, [s.id]: v })), '0 to 100', 0)}
+              {numberField(`model-score-${s.id}`, s.label, scores[s.id] ?? '', (v) => setScores((prev) => ({ ...prev, [s.id]: v })), '0 to 100', 0)}
             </div>
           ))}
         </div>

@@ -33,7 +33,8 @@ The ADRs in `docs/adr/` are of the utmost importance. Read every ADR that touche
 
 ## Tooling and conventions
 
-- Use `Taskfile.yml` (`task fmt`, `task generate`, `task lint`, `task test`, `task test-race`, `task test:fuzz`, `task build`, `task shared-dashboard`, `task screenshots`).
+- Use `Taskfile.yml` (`task fmt`, `task generate`, `task check`, `task lint`, `task test`, `task test-race`, `task test:fuzz`, `task build`, `task shared-dashboard`, `task screenshots`).
+- **One list of checks:** `scripts/check.sh` runs every fast check, for every type of file. `task check`, the pre-commit hook (`task hooks`) and the `build` job call it, and `mise.toml` pins the programs. Add a new check there and nowhere else, and keep the whole run below about five seconds. A rule which is turned off has its reason in the config file, and a single exception has it in the comment beside it. The checks which need the network or Docker are in the `chart` job.
 - **Docs by topic:** `README.md` stays short and links to small pages in `docs/`, written for people who run `kapi`. Rules for the code belong here and in the ADRs. Update the page of a topic in the same change as its behavior.
 - **Config keys are documented:** `docs/CONFIGURE.md` describes every config key, and `TestExamplesLoad` loads the configs in `examples/`. Update both in the same change as a config key. `docs/config.schema.json` is generated from the config structs (`task generate`), and `TestSchema` fails when it is out of date.
 - **One demo (ADR 0017):** `internal/demo` simulates the AI server and the users for `kapi --demo`, the browser demo (`task demo:site`, `kapi` as WebAssembly), and the README pictures (`task screenshots`). Its live requests go through the real proxy. Never invent benchmark scores for real models there. Code which runs at startup must compile for `js/wasm`, and internal links in `web/src` use `appURL` because the browser demo has a base path.

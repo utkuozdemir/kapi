@@ -25,13 +25,17 @@ interface StatusStripProps {
 
 function accessBadge(raised: UserAccessLevel[]): string {
   const [first] = raised
+  if (!first) {
+    return ''
+  }
   const more = first.level === 'exclusive' || raised.length === 1 ? '' : ` +${raised.length - 1}`
   return `${accessLevelLabel(first.level).toUpperCase()} · ${first.user_name}${more}`
 }
 
 function accessDetail(raised: UserAccessLevel[], nowMs: number): string {
-  if (raised[0].level === 'exclusive' || raised.length === 1) {
-    return raised[0].until ? `Until ${formatClockWithRemaining(raised[0].until, nowMs)} at the latest.` : ''
+  const [first] = raised
+  if (first && (first.level === 'exclusive' || raised.length === 1)) {
+    return first.until ? `Until ${formatClockWithRemaining(first.until, nowMs)} at the latest.` : ''
   }
   return `${raised.map((l) => `${l.user_name}: ${accessLevelLabel(l.level)}`).join(', ')}.`
 }
@@ -83,14 +87,14 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
   const activeLabel =
     totalQueued > 0 ? `${running.in_flight} active · ${totalQueued} queued` : `${running.in_flight} active`
 
-  const endAccessLevel = async (poolId: string, access: UserAccessLevel) => {
+  const endAccessLevel = async (poolId: string, held: UserAccessLevel) => {
     setBusy(true)
     try {
-      await apiRequest('PUT', `/users/${encodeURIComponent(access.user)}/access-level`, {
+      await apiRequest('PUT', `/users/${encodeURIComponent(held.user)}/access-level`, {
         level: 'normal',
         pool: poolId,
       })
-      onNotify('info', `${access.user_name} has normal access again`)
+      onNotify('info', `${held.user_name} has normal access again`)
       await onRefresh()
     } catch (err: unknown) {
       onNotify('err', err instanceof Error ? err.message : String(err))
@@ -115,7 +119,8 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
 
   // With several users above normal, the Users page has a control for each.
   const endButton = (poolId: string, levels: UserAccessLevel[]) => {
-    if (levels.length !== 1 && levels[0]?.level !== 'exclusive') {
+    const [first] = levels
+    if (!first || (levels.length !== 1 && first.level !== 'exclusive')) {
       return null
     }
     return (
@@ -123,9 +128,9 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
         type="button"
         class="btn sm danger"
         disabled={busy}
-        onClick={() => void endAccessLevel(poolId, levels[0])}
+        onClick={() => void endAccessLevel(poolId, first)}
       >
-        End {levels[0].level}
+        End {first.level}
       </button>
     )
   }
@@ -297,7 +302,7 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
                 Cancel others ({othersRunning})
               </button>
             )}
-            {endButton(pools[0].id, raised)}
+            {endButton(pools[0]?.id ?? '', raised)}
           </>
         )}
       </div>

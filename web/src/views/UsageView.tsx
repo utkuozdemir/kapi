@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
+import { rowKeys } from '../components/rowKeys'
 import {
   getSharedUsage,
   getUsage,
@@ -200,18 +201,20 @@ function baseTooltip(theme: ReturnType<typeof readChartTheme>) {
 }
 
 function shortModelName(name: string): string {
-  const parts = name.split('/')
-  const tail = parts[parts.length - 1]
+  const tail = name.slice(name.lastIndexOf('/') + 1)
   return tail.length > 26 ? `${tail.slice(0, 24)}..` : tail
 }
 
 function buildModelLabels(models: { model: string }[]): string[] {
   const counts = new Map<string, number>()
-  const shorts = models.map((m) => shortModelName(m.model))
-  for (const s of shorts) {
-    counts.set(s, (counts.get(s) ?? 0) + 1)
+  for (const m of models) {
+    const short = shortModelName(m.model)
+    counts.set(short, (counts.get(short) ?? 0) + 1)
   }
-  return models.map((m, i) => ((counts.get(shorts[i]) ?? 0) > 1 ? m.model : shorts[i]))
+  return models.map((m) => {
+    const short = shortModelName(m.model)
+    return (counts.get(short) ?? 0) > 1 ? m.model : short
+  })
 }
 
 export function UsageView({ status, portalStatus, previewMode = false, search, onNavigate }: UsageViewProps) {
@@ -353,7 +356,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
 
   const activeReport = params.shared ? sharedReport : adminReport
   const summary = params.shared ? sharedReport?.everyone : adminReport?.summary
-  const models = activeReport?.models ?? []
+  const models = useMemo(() => activeReport?.models ?? [], [activeReport])
   const kinds = activeReport?.kinds ?? []
 
   const hasData =
@@ -379,11 +382,11 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
       const labels = sts.timestamps.map((t) => formatBucketLabel(t, params.range))
       if (timelineMetric === 'cache') {
         const rates = sts.input_tokens.map((inTok, i) =>
-          inTok <= 0 ? 0 : Math.round((sts.cache_read_tokens[i] / inTok) * 1000) / 10,
+          inTok <= 0 ? 0 : Math.round(((sts.cache_read_tokens[i] ?? 0) / inTok) * 1000) / 10,
         )
         return {
           grid: { top: 20, right: 18, bottom: 28, left: 48 },
-          tooltip: { ...tip, trigger: 'axis', valueFormatter: (v) => `${v}%` },
+          tooltip: { ...tip, trigger: 'axis', valueFormatter: (v) => `${Number(v)}%` },
           xAxis: {
             type: 'category',
             data: labels,
@@ -599,14 +602,14 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
     if (timelineMetric === 'cache') {
       const rates = timeseries.bucket_input_tokens.map((inTok, i) => {
         if (inTok <= 0) return 0
-        return Math.round((timeseries.bucket_cache_read_tokens[i] / inTok) * 1000) / 10
+        return Math.round(((timeseries.bucket_cache_read_tokens[i] ?? 0) / inTok) * 1000) / 10
       })
       return {
         grid: { top: 20, right: 18, bottom: 28, left: 48 },
         tooltip: {
           ...tip,
           trigger: 'axis',
-          valueFormatter: (v) => `${v}%`,
+          valueFormatter: (v) => `${Number(v)}%`,
         },
         xAxis: {
           type: 'category',
@@ -1020,7 +1023,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                   class="select sm"
                   aria-label="Filter by user"
                   value={params.user}
-                  onChange={(e) => updateParams({ user: (e.currentTarget as HTMLSelectElement).value })}
+                  onChange={(e) => updateParams({ user: (e.currentTarget).value })}
                 >
                   <option value="">All users</option>
                   {status.users.map((u) => (
@@ -1037,7 +1040,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                 aria-label="Filter by model"
                 style={{ maxWidth: '200px' }}
                 value={params.model}
-                onChange={(e) => updateParams({ model: (e.currentTarget as HTMLSelectElement).value })}
+                onChange={(e) => updateParams({ model: (e.currentTarget).value })}
               >
                 <option value="">All models</option>
                 {availableModels.map((m) => (
@@ -1053,7 +1056,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                   class="select sm"
                   aria-label="Filter by client"
                   value={params.client}
-                  onChange={(e) => updateParams({ client: (e.currentTarget as HTMLSelectElement).value })}
+                  onChange={(e) => updateParams({ client: (e.currentTarget).value })}
                 >
                   <option value="">All clients</option>
                   {portalStatus.me.clients.map((c) => (
@@ -1069,7 +1072,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                 class="select sm"
                 aria-label="Filter by model kind"
                 value={params.kind}
-                onChange={(e) => updateParams({ kind: (e.currentTarget as HTMLSelectElement).value })}
+                onChange={(e) => updateParams({ kind: (e.currentTarget).value })}
               >
                 <option value="">All kinds</option>
                 {KIND_OPTIONS.map((k) => (
@@ -1085,7 +1088,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                 aria-label="Filter by endpoint"
                 style={{ maxWidth: '170px' }}
                 value={params.endpoint}
-                onChange={(e) => updateParams({ endpoint: (e.currentTarget as HTMLSelectElement).value })}
+                onChange={(e) => updateParams({ endpoint: (e.currentTarget).value })}
               >
                 <option value="">All endpoints</option>
                 {ENDPOINT_OPTIONS.map((ep) => (
@@ -1101,7 +1104,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                 aria-label="Filter by streaming mode"
                 value={params.stream}
                 onChange={(e) =>
-                  updateParams({ stream: (e.currentTarget as HTMLSelectElement).value as '' | 'true' | 'false' })
+                  updateParams({ stream: (e.currentTarget).value as '' | 'true' | 'false' })
                 }
               >
                 <option value="">Stream + non-stream</option>
@@ -1117,7 +1120,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
               class="select sm"
               aria-label="Preview shared view as user"
               value={params.previewUser}
-              onChange={(e) => updateParams({ previewUser: (e.currentTarget as HTMLSelectElement).value })}
+              onChange={(e) => updateParams({ previewUser: (e.currentTarget).value })}
             >
               <option value="">All users (anonymous)</option>
               {status.users.map((u) => (
@@ -1333,7 +1336,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
               <div class="kpi-value-row">
                 <span class="kpi-value num">
                   {(summary?.avg_decode_tps ?? 0) > 0
-                    ? `${(summary?.avg_decode_tps ?? 0).toFixed(1)}`
+                    ? (summary?.avg_decode_tps ?? 0).toFixed(1)
                     : '-'}
                 </span>
                 {(summary?.avg_decode_tps ?? 0) > 0 && <span class="kpi-unit">tok/s</span>}
@@ -1716,6 +1719,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                       <div
                         key={k.kind}
                         class={`kind-mix-row ${!params.shared ? 'clickable' : ''}`}
+                        {...(params.shared ? {} : rowKeys)}
                         onClick={() => {
                           if (!params.shared) {
                             onNavigate(`/activity?kind=${encodeURIComponent(k.kind)}`)

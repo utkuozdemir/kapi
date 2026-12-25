@@ -12,6 +12,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 concurrency:
   group: build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -26,6 +29,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # gitleaks reads all commits
       - name: Install go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -38,35 +44,38 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install frontend dependencies
         run: npm ci --prefix web
-      - name: Tidy go.mod
-        run: go mod tidy --diff
+      - name: Install the programs of mise.toml
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # `task check` lints it again in seconds, because this action keeps the cache between runs
+      - name: Lint the Go code
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          args: --timeout=10m0s
+          install-mode: none
+      - name: Run all checks
+        run: task check
       - name: Check generated code
         run: |
           go generate ./...
           npm run generate --prefix web
           git diff --exit-code
-      - name: Check and build frontend
-        run: |
-          npm test --prefix web
-          npm run check --prefix web
-          npm run build --prefix web
+      - name: Build frontend
+        run: npm run build --prefix web
       - name: Run unit tests
         run: go test -race ./...
-      - name: Run linters
-        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
-        with:
-          # renovate: depName=golangci/golangci-lint datasource=github-releases
-          version: v2.16.0
-          args: --timeout=10m0s
-          install-mode: goinstall
-      - name: Build
-        run: go build ./...
+      - name: Build for every system of the release
+        run: |
+          for os in linux darwin windows; do
+            GOOS=$os go build ./...
+          done
 
   demo:
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -93,16 +102,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install helm
-        uses: Azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - name: Lint and template chart
-        run: |
-          for f in charts/kapi/ci/*.yaml; do
-            helm lint --strict charts/kapi -f "$f"
-            helm template kapi charts/kapi -f "$f" > /dev/null
-          done
+        with:
+          persist-credentials: false
+      - name: Install the programs of mise.toml
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: task helm helm-docs kubeconform
+      - name: Check the chart
+        run: task chart:lint
       - name: Check chart README is current
         run: |
-          # renovate: depName=jnorwood/helm-docs datasource=docker
-          docker run --rm -v "$PWD:/helm-docs" -u "$(id -u)" jnorwood/helm-docs:v1.16.1 --chart-search-root charts
+          task chart:docs
           git diff --exit-code charts/
+      - name: Check the rules in monitoring
+        run: |
+          # renovate: depName=victoriametrics/vmalert datasource=docker
+          image=victoriametrics/vmalert:v1.159.0
+          mkdir rules
+          for f in monitoring/*.vmrule.yaml; do
+            yq .spec "$f" > "rules/$(basename "$f")"
+          done
+          docker run --rm -v "$PWD/rules:/rules:ro" "$image" -dryRun -rule='/rules/*.yaml'

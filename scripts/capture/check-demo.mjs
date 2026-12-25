@@ -24,12 +24,15 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const browser = await chromium.launch({ channel: 'chrome' })
 try {
   const page = await browser.newPage()
-  page.on('pageerror', (err) => console.error(err))
+  page.on('pageerror', (err) => {
+    console.error(err)
+    process.exitCode = 1
+  })
   await page.goto(`http://127.0.0.1:${server.address().port}/kapi/users`)
   await page.getByRole('cell', { name: 'Carol' }).first().waitFor({ timeout: 60_000 })
   await page.getByRole('link', { name: 'Overview' }).or(page.getByRole('button', { name: 'Overview' })).first().click()
   await page.getByText('Live requests').first().waitFor({ timeout: 10_000 })
-  console.log('the demo works')
+  if (!process.exitCode) console.log('the demo works')
 } finally {
   await browser.close()
   server.close()

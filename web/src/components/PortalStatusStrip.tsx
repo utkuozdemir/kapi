@@ -69,6 +69,7 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
         onNotify('ok', 'kapi is available')
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           try {
+            // oxlint-disable-next-line no-new -- the constructor shows it
             new Notification('kapi is available', {
               body: 'Your access is available again.',
             })
@@ -188,11 +189,12 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
   const waiting = status.queue ?? []
 
   const totalQueued = pools.reduce((acc, p) => acc + (p.queued_requests ?? 0), 0)
-  const slotLabelBase = pools.length === 1 ? slotsLabel(pools[0].concurrency) : `${running.in_flight} active`
+  const onlyPool = pools.length === 1 ? pools[0] : undefined
+  const slotLabelBase = onlyPool ? slotsLabel(onlyPool.concurrency) : `${running.in_flight} active`
   const slotLabel = totalQueued > 0 ? `${slotLabelBase} · ${totalQueued} queued` : slotLabelBase
 
   const slotTip =
-    pools.length === 1 && pools[0].concurrency.max > 0
+    onlyPool && onlyPool.concurrency.max > 0
       ? 'Requests which are running now, of how many can run at the same time. Embeddings requests do not count.'
       : 'Requests which are running now.'
 
@@ -270,7 +272,7 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
               onNavigate('/#my-requests')
             }}
           >
-            {waiting.length === 1
+            {waiting.length === 1 && waiting[0]
               ? `1 request: ${waitReasonLabel(waiting[0].reason)}`
               : `${waiting.length} of your requests are waiting`}
           </a>

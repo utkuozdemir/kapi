@@ -78,6 +78,7 @@ export function Popover({ open, onClose, align = 'right', ariaLabel, trigger, ch
       prevFocusRef.current = null
       const active = document.activeElement
       const insideOrLost =
+        // oxlint-disable-next-line react-hooks/exhaustive-deps -- the popup of this moment is the right one
         !active || active === document.body || Boolean(popupRef.current?.contains(active))
       if (insideOrLost && prev && prev.isConnected) {
         prev.focus({ preventScroll: true })

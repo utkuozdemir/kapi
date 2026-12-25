@@ -292,7 +292,7 @@ function AdminApp() {
               aria-label="Switch previewed user"
               value={previewUserId}
               onChange={(e) => {
-                const next = (e.currentTarget as HTMLSelectElement).value
+                const next = (e.currentTarget).value
                 if (next) {
                   setPreviewStatus(null)
                   setPreviewError(null)

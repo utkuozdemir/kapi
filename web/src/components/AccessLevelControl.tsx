@@ -34,8 +34,8 @@ export function AccessLevelControl(props: AccessLevelControlProps) {
 
   return (
     <div class="access-level-cell">
-      {shown.map((g, i) => (
-        <AccessLevelButton key={i} {...props} pool={g} />
+      {shown.map((g) => (
+        <AccessLevelButton key={g.id} {...props} pool={g} />
       ))}
     </div>
   )
@@ -157,7 +157,7 @@ function AccessLevelButton({
               class="select"
               value={pool.id}
               onChange={(e) => {
-                const id = (e.currentTarget as HTMLSelectElement).value
+                const id = (e.currentTarget).value
                 startFrom(pools.find((g) => g.id === id) ?? shownPool)
               }}
             >
@@ -194,7 +194,7 @@ function AccessLevelButton({
               id={`access-dur-${user.id}`}
               class="select"
               value={duration}
-              onChange={(e) => setDuration((e.currentTarget as HTMLSelectElement).value)}
+              onChange={(e) => setDuration((e.currentTarget).value)}
             >
               {until && <option value={KEEP_END}>until {formatClockWithRemaining(until, nowMs)}, as it is now</option>}
               {DURATIONS.map((d) => (

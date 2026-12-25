@@ -106,8 +106,7 @@ export function eligibleChatModels(models: ConnectModel[]): ConnectModel[] {
 }
 
 export function defaultChatModelId(models: ConnectModel[]): string {
-  const chat = eligibleChatModels(models)
-  return chat.length > 0 ? chat[0].id : ''
+  return eligibleChatModels(models)[0]?.id ?? ''
 }
 
 export function defaultOpenCodeModelIds(models: ConnectModel[]): string[] {

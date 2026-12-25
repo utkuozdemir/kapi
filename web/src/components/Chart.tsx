@@ -96,8 +96,8 @@ export function Chart({ option, height = 240, onClick, ariaLabel }: ChartProps) 
     instance.on('click', (raw) => {
       if (clickRef.current) {
         clickRef.current({
-          name: String(raw.name ?? ''),
-          seriesName: String(raw.seriesName ?? ''),
+          name: raw.name,
+          seriesName: raw.seriesName ?? '',
           dataIndex: typeof raw.dataIndex === 'number' ? raw.dataIndex : -1,
           value: raw.value,
         })

@@ -74,6 +74,15 @@
       ]
     },
     {
+      "matchManagers": [
+        "mise"
+      ],
+      "groupName": "programs of the checks",
+      "schedule": [
+        "before 6am on the first day of the month"
+      ]
+    },
+    {
       "description": "openapi-typescript needs TypeScript 5",
       "matchPackageNames": [
         "typescript"
