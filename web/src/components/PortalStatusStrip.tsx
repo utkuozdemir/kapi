@@ -202,10 +202,7 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
     <>
     {isMultiPool && (
       <section class="panel" aria-label="Resource pools" style={{ marginBottom: '0.75rem' }}>
-        <div class="panel-head">
-          <h2 class="panel-title">Pools <span class="tab-count num">{pools.length}</span></h2>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.6rem', padding: '0.75rem' }}>
+        <div class="pool-chips">
           {pools.map((g) => {
             const gLevel = g.access_level?.level
             let gTone = 'ok'
@@ -228,26 +225,14 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
             const gSlots =
               (g.queued_requests ?? 0) > 0 ? `${gSlotsBase} · ${g.queued_requests} queued` : gSlotsBase
             return (
-              <div
-                key={g.id}
-                style={{
-                  border: '1px solid var(--border)',
-                  borderRadius: '6px',
-                  padding: '0.55rem 0.7rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.35rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
-                  <strong style={{ fontSize: '0.88rem' }}>{g.name}</strong>
-                  <span class={`badge ${gTone}`}>{gBadge}</span>
-                </div>
-                <div class="muted num" style={{ fontSize: '0.78rem' }}>
+              <div key={g.id} class="pool-chip">
+                <strong>{g.name}</strong>
+                <span class={`badge ${gTone}`}>{gBadge}</span>
+                <span class="pool-chip-meta num">
                   {gSlots}
                   {g.access_level?.until ? ` · until ${formatClockWithRemaining(g.access_level.until, nowMs)}` : ''}
-                </div>
-                {g.reason && <div class="muted" style={{ fontSize: '0.76rem' }}>{g.reason}</div>}
+                </span>
+                {g.reason && <span class="pool-chip-meta">{g.reason}</span>}
               </div>
             )
           })}
