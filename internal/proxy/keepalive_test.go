@@ -118,7 +118,7 @@ func (r *syncRecorder) FlushedValue() bool {
 	return r.flushed
 }
 
-func doSyncAsync(h http.Handler, key, body string) (chan struct{}, *syncRecorder) {
+func doSyncAsync(h http.Handler) (chan struct{}, *syncRecorder) {
 	rec := newSyncRecorder()
 	done := make(chan struct{})
 	go func() {
@@ -127,9 +127,9 @@ func doSyncAsync(h http.Handler, key, body string) (chan struct{}, *syncRecorder
 			context.Background(),
 			http.MethodPost,
 			"/v1/chat/completions",
-			strings.NewReader(body),
+			strings.NewReader(`{"model":"m1","stream":true}`),
 		)
-		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Authorization", "Bearer sk-bob")
 		h.ServeHTTP(rec, req)
 	}()
 	return done, rec
@@ -180,7 +180,7 @@ func TestQueueKeepaliveStreaming(t *testing.T) {
 	first := doAsync(h, "sk-alice", `{"model":"m1","stream":true}`)
 	<-firstStarted
 
-	bobDone, bobRec := doSyncAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	bobDone, bobRec := doSyncAsync(h)
 	require.Eventually(
 		t,
 		func() bool { return eng.Snapshot().Pools[0].QueuedRequests == 1 },
@@ -323,7 +323,7 @@ func TestQueueKeepaliveUpstreamFailureBecomesSSEError(t *testing.T) {
 	h := srv.Handler()
 	go func() { <-doAsync(h, "sk-alice", `{"model":"m1","stream":true}`) }()
 	<-firstStarted
-	bobDone, bobRec := doSyncAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	bobDone, bobRec := doSyncAsync(h)
 	require.Eventually(
 		t,
 		func() bool { return strings.Contains(bobRec.BodyString(), ": keepalive\n\n") },
@@ -400,7 +400,7 @@ func TestQueueKeepaliveUpstreamHTTPErrorBecomesSSEError(t *testing.T) {
 	h := srv.Handler()
 	go func() { <-doAsync(h, "sk-alice", `{"model":"m1","stream":true}`) }()
 	<-firstStarted
-	bobDone, bobRec := doSyncAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	bobDone, bobRec := doSyncAsync(h)
 	require.Eventually(t, func() bool {
 		return strings.Contains(bobRec.BodyString(), ": keepalive\n\n") && bobRec.FlushedValue()
 	}, time.Second, 5*time.Millisecond)
@@ -465,7 +465,7 @@ func TestQueueKeepaliveModelRevokedBecomesSSEError(t *testing.T) {
 	h := srv.Handler()
 	go func() { <-doAsync(h, "sk-alice", `{"model":"m1","stream":true}`) }()
 	<-firstStarted
-	bobDone, bobRec := doSyncAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	bobDone, bobRec := doSyncAsync(h)
 	require.Eventually(t, func() bool {
 		return strings.Contains(bobRec.BodyString(), ": keepalive\n\n") && bobRec.FlushedValue()
 	}, time.Second, 5*time.Millisecond)
@@ -510,7 +510,7 @@ func TestQueueKeepaliveUpstreamRateLimitBecomesSSEError(t *testing.T) {
 	h := srv.Handler()
 	go func() { <-doAsync(h, "sk-alice", `{"model":"m1","stream":true}`) }()
 	<-firstStarted
-	bobDone, bobRec := doSyncAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	bobDone, bobRec := doSyncAsync(h)
 	require.Eventually(t, func() bool {
 		return strings.Contains(bobRec.BodyString(), ": keepalive\n\n") && bobRec.FlushedValue()
 	}, time.Second, 5*time.Millisecond)
@@ -549,7 +549,7 @@ func TestQueueKeepaliveLateJSONErrorBecomesSSEError(t *testing.T) {
 	h := srv.Handler()
 	go func() { <-doAsync(h, "sk-alice", `{"model":"m1","stream":true}`) }()
 	<-firstStarted
-	bobDone, bobRec := doSyncAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	bobDone, bobRec := doSyncAsync(h)
 	require.Eventually(t, func() bool {
 		return strings.Contains(bobRec.BodyString(), ": keepalive\n\n") && bobRec.FlushedValue()
 	}, time.Second, 5*time.Millisecond)
@@ -595,7 +595,7 @@ func TestQueueKeepaliveInterruptedStreamBecomesSSEError(t *testing.T) {
 	h := srv.Handler()
 	go func() { <-doAsync(h, "sk-alice", `{"model":"m1","stream":true}`) }()
 	<-firstStarted
-	bobDone, bobRec := doSyncAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	bobDone, bobRec := doSyncAsync(h)
 	require.Eventually(t, func() bool {
 		return strings.Contains(bobRec.BodyString(), ": keepalive\n\n") && bobRec.FlushedValue()
 	}, time.Second, 5*time.Millisecond)

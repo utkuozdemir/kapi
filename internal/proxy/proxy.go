@@ -1363,7 +1363,20 @@ func (s *Server) runInference(
 		if problem := findUpstreamProblem(target, resp); problem != nil {
 			_ = resp.Body.Close()
 			s.handleUpstreamProblem(
-				outWriter, r, resp, problem, target, cl, listener, spec, model, stream, runtimeState, startedAt, admittedAt, committed,
+				outWriter,
+				r,
+				resp,
+				problem,
+				target,
+				cl,
+				listener,
+				spec,
+				model,
+				stream,
+				runtimeState,
+				startedAt,
+				admittedAt,
+				committed,
 			)
 
 			return
@@ -1823,42 +1836,15 @@ func (s *Server) relayResponse(
 	// OpenRouter can fail after it has sent the status.
 	failedLate := resp.StatusCode == http.StatusOK && usage.HasError(respBody)
 	if committed && failedLate {
-		// The 200 is already committed: report the failure as an SSE
-		// error event instead of writing the raw upstream body.
-		sum := usage.ParseJSONUsage(endpoint, respBody)
-		now := time.Now()
-		s.recordRequest(cl, activity.Record{
-			Upstream:        target.id,
-			Listener:        listener,
-			UserID:          cl.userID,
-			UserName:        cl.userName,
-			ClientID:        cl.id,
-			Model:           model,
-			Endpoint:        string(endpoint),
-			Kind:            spec.Kind,
-			Status:          http.StatusBadGateway,
-			Reason:          activity.ClassifyHTTPStatusReason(http.StatusBadGateway),
-			RuntimeState:    runtimeState,
-			Duration:        now.Sub(startedAt),
-			LeaseDuration:   leaseDurationSince(lease, now),
-			HasUsage:        sum.HasUsage,
-			InputTokens:     sum.InputTokens,
-			CacheReadTokens: sum.CacheReadTokens,
-			OutputTokens:    sum.OutputTokens,
-		})
-		writeCommittedError(w, r, http.StatusBadGateway,
-			activity.ClassifyHTTPStatusReason(http.StatusBadGateway), "upstream reported an error")
+		s.recordCommittedFailedLate(
+			w, r, cl, target, listener, spec, model, runtimeState, lease, startedAt, endpoint, respBody,
+		)
 
 		return
 	}
-	if target.hasAccount() && (failedLate || resp.StatusCode >= http.StatusBadRequest) {
-		respBody = withoutAccountID(respBody)
-	}
+	respBody = scrubFailedLateBody(target, resp, failedLate, respBody)
 	if !committed {
-		copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
-		w.Header().Del("Content-Length")
-		writeRateLimitHeaders(w, concLimit, concAvail)
-		w.WriteHeader(resp.StatusCode)
+		relayBufferedHeaders(w, resp, concLimit, concAvail)
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
 	_, _ = w.Write(respBody)
@@ -1924,6 +1910,24 @@ func (s *Server) relayResponse(
 		"output_tokens", sum.OutputTokens,
 		"duration_ms", int64(durSec*1000),
 	)
+}
+
+// scrubFailedLateBody removes account identifiers from a buffered
+// upstream body when the upstream has an account.
+func scrubFailedLateBody(target *upstreamTarget, resp *http.Response, failedLate bool, respBody []byte) []byte {
+	if target.hasAccount() && (failedLate || resp.StatusCode >= http.StatusBadRequest) {
+		return withoutAccountID(respBody)
+	}
+	return respBody
+}
+
+// relayBufferedHeaders copies headers for a buffered (non-streaming)
+// upstream response and commits its status.
+func relayBufferedHeaders(w http.ResponseWriter, resp *http.Response, concLimit, concAvail int) {
+	copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
+	w.Header().Del("Content-Length")
+	writeRateLimitHeaders(w, concLimit, concAvail)
+	w.WriteHeader(resp.StatusCode)
 }
 
 // logLevel is lower for token counts, because clients send many of them at once.
@@ -2257,6 +2261,38 @@ func (s *Server) relaySSE(
 		"ttft_ms", int64(ttftSec*1000),
 		"duration_ms", int64(durSec*1000),
 	)
+}
+
+// recordCommittedFailedLate records a late upstream HTTP-200 JSON error
+// and reports it as an SSE error event on an already committed 200.
+func (s *Server) recordCommittedFailedLate(
+	w http.ResponseWriter, r *http.Request, cl clientEntry, target *upstreamTarget,
+	listener activity.Listener, spec routeSpec, model, runtimeState string,
+	lease *policy.Lease, startedAt time.Time, endpoint usage.Endpoint, respBody []byte,
+) {
+	sum := usage.ParseJSONUsage(endpoint, respBody)
+	now := time.Now()
+	s.recordRequest(cl, activity.Record{
+		Upstream:        target.id,
+		Listener:        listener,
+		UserID:          cl.userID,
+		UserName:        cl.userName,
+		ClientID:        cl.id,
+		Model:           model,
+		Endpoint:        string(endpoint),
+		Kind:            spec.Kind,
+		Status:          http.StatusBadGateway,
+		Reason:          activity.ClassifyHTTPStatusReason(http.StatusBadGateway),
+		RuntimeState:    runtimeState,
+		Duration:        now.Sub(startedAt),
+		LeaseDuration:   leaseDurationSince(lease, now),
+		HasUsage:        sum.HasUsage,
+		InputTokens:     sum.InputTokens,
+		CacheReadTokens: sum.CacheReadTokens,
+		OutputTokens:    sum.OutputTokens,
+	})
+	writeCommittedError(w, r, http.StatusBadGateway,
+		activity.ClassifyHTTPStatusReason(http.StatusBadGateway), "upstream reported an error")
 }
 
 // writeCommittedUpstreamReadError reports an interrupted upstream body
