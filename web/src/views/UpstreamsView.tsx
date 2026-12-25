@@ -19,6 +19,7 @@ import { UpstreamSheet, UpstreamTiles } from '../components/UpstreamSheet'
 import { Confirm, Sheet } from '../components/Sheet'
 import { durationWords, parseDuration } from '../durations'
 import { formatAge, formatGiB, upstreamTypeLabel } from '../format'
+import { memoryLimit } from '../memorySegments'
 import { useHashScroll } from '../router'
 import { isProvider, upstreamKind, type UpstreamType } from '../upstreams'
 import { useAction } from '../state'
@@ -214,6 +215,7 @@ export function UpstreamsView({
           <UpstreamDetails
             upstream={selected}
             live={liveUpstreams[selected.id]}
+            pools={config.pools}
             poolmates={config.upstreams.filter((u) => u.pool === selected.pool && u.id !== selected.id)}
             nowMs={nowMs}
             onEdit={() => go({ edit: '1' })}
@@ -287,6 +289,7 @@ export function UpstreamsView({
 interface UpstreamDetailsProps {
   upstream: ConfigUpstream
   live?: Upstream
+  pools: ConfigPool[]
   poolmates: ConfigUpstream[]
   nowMs: number
   onEdit: () => void
@@ -294,9 +297,19 @@ interface UpstreamDetailsProps {
   onNavigate: (to: string) => void
 }
 
-function UpstreamDetails({ upstream, live, poolmates, nowMs, onEdit, onRemove, onNavigate }: UpstreamDetailsProps) {
+function UpstreamDetails({
+  upstream,
+  live,
+  pools,
+  poolmates,
+  nowMs,
+  onEdit,
+  onRemove,
+  onNavigate,
+}: UpstreamDetailsProps) {
   const state = upstreamState(live)
   const runtime = live?.runtime
+  const limit = memoryLimit(upstream.id, runtime?.memory_limit_bytes, pools)
   const modelsURL = buildURL('/models', { upstream: upstream.id })
   return (
     <div>
@@ -365,7 +378,7 @@ function UpstreamDetails({ upstream, live, poolmates, nowMs, onEdit, onRemove, o
             <dt>Memory in use</dt>
             <dd class="num">
               {formatGiB(runtime.memory_used_bytes)}
-              {runtime.memory_limit_bytes ? ` of ${formatGiB(runtime.memory_limit_bytes)}` : ''}
+              {limit ? ` of ${formatGiB(limit)}` : ''}
             </dd>
           </>
         )}

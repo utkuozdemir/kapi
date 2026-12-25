@@ -45,12 +45,11 @@ async function open(page, path) {
   await sleep(1500) // chart animations
 }
 
-// Returns the user whose request waits for memory while other requests run. Only the Mac Studio shows the names of the
-// models in memory, see modelInMemory.
+// Returns the user whose request waits for memory while other requests run.
 async function waitingUser(page, minRequests = 2) {
   for (let i = 0; i < 600; i++) {
     const rows = await liveRequests(page)
-    const row = rows.find((r) => r.includes(waiting) && r.includes('mac_studio/'))
+    const row = rows.find((r) => r.includes(waiting))
     if (row && rows.length >= minRequests && rows.some((r) => r.includes('Streaming'))) {
       return row.split(/\s/)[0]
     }

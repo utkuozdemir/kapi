@@ -1,19 +1,20 @@
 import { useState } from 'preact/hooks'
 
-import type { Status } from '../api'
+import type { ConfigPool, Status } from '../api'
 import { appURL } from '../base'
 import { formatGiB, upstreamTypeLabel } from '../format'
-import { buildMemorySegments, type MemorySegment } from '../memorySegments'
+import { buildMemorySegments, memoryLimit, type MemorySegment } from '../memorySegments'
 import { buildURL } from '../urlState'
 import { InfoTip } from './InfoTip'
 import { LiveHoverCard } from './LiveHoverCard'
 
 interface UpstreamRuntimePanelProps {
   status: Status
+  pools: ConfigPool[]
   onNavigate?: (to: string) => void
 }
 
-export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePanelProps) {
+export function UpstreamRuntimePanel({ status, pools, onNavigate }: UpstreamRuntimePanelProps) {
   const [hovered, setHovered] = useState<{ key: string; from: 'bar' | 'legend' } | null>(null)
   const hoveredKey = hovered?.key ?? null
   const highlight = (key: string, from: 'bar' | 'legend', on: boolean) =>
@@ -48,8 +49,9 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
           const loadedCount = knownModels.filter((m) => m.runtime?.state === 'loaded').length
           const loadingCount = knownModels.filter((m) => m.runtime?.state === 'loading').length
           const used = rt.memory_used_bytes
-          const limit = rt.memory_limit_bytes
-          const hasLimit = used !== undefined && limit !== undefined && limit > 0
+          const limit = memoryLimit(id, rt.memory_limit_bytes, pools)
+          const cpuOnly = used === 0 && loadedCount > 0 && u.type === 'ollama'
+          const hasLimit = !cpuOnly && used !== undefined && limit !== undefined && limit > 0
           const rawPct = hasLimit ? (used / limit) * 100 : 0
           const barPct = hasLimit ? Math.max(0, Math.min(100, rawPct)) : 0
           const memUnit = u.type === 'ollama' ? 'VRAM' : 'memory'
@@ -216,7 +218,7 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
                       </span>
                     </>
                   ) : used !== undefined ? (
-                    used === 0 && loadedCount > 0 && u.type === 'ollama' ? (
+                    cpuOnly ? (
                       <span class="upstream-runtime-mem muted">CPU only</span>
                     ) : (
                       <span class="upstream-runtime-mem num">

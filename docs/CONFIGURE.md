@@ -223,7 +223,7 @@ pools:
 
 You need an entry here to change one of these settings, or when an upstream uses the pool of another upstream or a new one. An empty entry such as `mac: {}` is enough. Without `name`, a pool has the name of its upstream when this is the only upstream and has the same ID. Otherwise, it has its ID as the name.
 
-An upstream of the type `omlx` also reports a limit, which applies to its own models. When both limits are known, a model must fit into both. When none is known, no request waits for memory.
+An upstream of the type `omlx` also reports a limit, which applies to its own models. When both limits are known, a model must fit into both. When none is known, no request waits for memory. The memory bar on the overview shows the limit of the upstream, or `memory` when the upstream reports none and is the only one in its pool.
 
 ## `policy`
 
