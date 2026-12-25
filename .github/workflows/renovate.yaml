@@ -1,0 +1,46 @@
+name: renovate
+
+on:
+  schedule:
+    - cron: "7 */4 * * *"
+  # A ticked box on the Dependency Dashboard is an edit of that issue.
+  issues:
+    types: [edited]
+  workflow_dispatch:
+    inputs:
+      log-level:
+        description: Renovate log level
+        default: info
+        type: choice
+        options: [info, debug]
+
+permissions:
+  contents: read
+
+jobs:
+  renovate:
+    # The token belongs to the owner and can change main. It is a secret of the environment "main", which only the main
+    # branch may use, so a run on another branch gets no token.
+    #
+    # Renovate edits the dashboard with the same token, but leaves no box ticked, so its own edit starts nothing.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issues' ||
+      (github.event.issue.title == 'Dependency Dashboard' &&
+      github.event.sender.login == github.repository_owner &&
+      contains(github.event.issue.body, '- [x] <!-- ')))
+    # On the job, because a skipped run would otherwise replace a waiting one.
+    concurrency:
+      group: renovate
+    environment: main
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: renovatebot/github-action@6207c0d561960041bfbfef7521f6603c895b286a # v48.0.4
+        with:
+          configurationFile: .github/renovate-global.json5
+          token: ${{ secrets.RENOVATE_TOKEN }}
+        env:
+          LOG_LEVEL: ${{ inputs.log-level || 'info' }}

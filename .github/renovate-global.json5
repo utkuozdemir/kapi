@@ -1,0 +1,8 @@
+// Self-hosted Renovate settings for .github/workflows/renovate.yaml.
+// The rules for the updates are in .renovaterc.json at the root.
+{
+  platform: "github",
+  repositories: ["utkuozdemir/kapi"],
+  onboarding: false,
+  requireConfig: "required",
+}
