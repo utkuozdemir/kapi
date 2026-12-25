@@ -161,7 +161,14 @@ runtime_users:
   carol_333333:
     name: "Alice"
     identity: "carol@example.com"
+  dan:
+    name: "Dan"
 runtime_clients:
+  dan_key_deadbeef:
+    user: dan
+    name: "laptop"
+    prefix: "kapi_dan"
+    key_sha256: "` + fmt.Sprintf("%x", sha256.Sum256([]byte("kapi_dan_secret"))) + `"
   alice_key_deadbeef:
     user: alice
     name: "collided-key"
@@ -172,12 +179,13 @@ runtime_clients:
 
 	cfg := testProvisionConfig(config.TrustedAutoProvisionAllow)
 	cfg.Users["bob_111111"] = config.UserConfig{Name: "Bob Static", Role: config.RoleAdmin, Identity: "bob@example.com"}
+	cfg.Users["dan"] = config.UserConfig{Name: "Another Dan", Role: config.RoleAdmin}
 
 	eng, err := policy.New(cfg, stateFile, time.Now)
 	require.NoError(t, err)
 
 	warnings := eng.StartupWarnings()
-	require.Len(t, warnings, 3)
+	require.Len(t, warnings, 5)
 	require.Contains(t, strings.Join(warnings, "\n"), "alice")
 	require.Contains(t, strings.Join(warnings, "\n"), "dup_ident_222222")
 	require.Contains(t, strings.Join(warnings, "\n"), "alice_key_deadbeef")
@@ -185,6 +193,8 @@ runtime_clients:
 	// Collided runtime user's pre-existing portal key must NOT authenticate as static admin alice.
 	_, ok := eng.AuthenticateRuntimeKey([]byte(collidedSecret))
 	require.False(t, ok)
+	_, ok = eng.AuthenticateRuntimeKey([]byte("kapi_dan_secret"))
+	require.False(t, ok, "the user in the config file can be another person")
 
 	// New portal API keys minted later by static alice MUST still authenticate.
 	_, aliceSecret, err := eng.CreateUserAPIKey("alice", "new-laptop")
@@ -194,7 +204,7 @@ runtime_clients:
 	require.Equal(t, "alice", id.UserID)
 
 	// Skipped non-live runtime user cannot be deleted via DeleteProvisionedUser.
-	require.ErrorIs(t, eng.DeleteProvisionedUser("dup_ident_222222"), policy.ErrUnknownUser)
+	require.ErrorIs(t, eng.DeleteUser("dup_ident_222222"), policy.ErrUnknownUser)
 
 	snap := eng.Snapshot()
 	byID := make(map[string]policy.UserSnapshot, len(snap.Users))
@@ -205,14 +215,14 @@ runtime_clients:
 	// Valid promotion: static wins, not marked provisioned.
 	require.Equal(t, "Bob Static", byID["bob_111111"].Name)
 	require.Equal(t, config.RoleAdmin, byID["bob_111111"].Role)
-	require.False(t, byID["bob_111111"].Provisioned)
+	require.False(t, byID["bob_111111"].Managed)
 
 	// Static Alice untouched.
 	require.Equal(t, "Alice", byID["alice"].Name)
-	require.False(t, byID["alice"].Provisioned)
+	require.False(t, byID["alice"].Managed)
 
 	// Provisioned Carol merged and display name disambiguated from Alice.
-	require.True(t, byID["carol_333333"].Provisioned)
+	require.True(t, byID["carol_333333"].Managed)
 	require.True(t, strings.HasPrefix(byID["carol_333333"].Name, "Alice ("))
 }
 
@@ -226,8 +236,8 @@ func TestDeleteProvisionedUserCleanupAndRollback(t *testing.T) {
 	require.NoError(t, err)
 
 	// Static user cannot be deleted.
-	require.ErrorIs(t, eng.DeleteProvisionedUser("alice"), policy.ErrStaticUser)
-	require.ErrorIs(t, eng.DeleteProvisionedUser("missing"), policy.ErrUnknownUser)
+	require.ErrorIs(t, eng.DeleteUser("alice"), policy.ErrConfigOwned)
+	require.ErrorIs(t, eng.DeleteUser("missing"), policy.ErrUnknownUser)
 
 	bob, err := eng.ResolveTrustedIdentity("bob@example.com", "Bob")
 	require.NoError(t, err)
@@ -245,7 +255,7 @@ func TestDeleteProvisionedUserCleanupAndRollback(t *testing.T) {
 	dec, lease := eng.Admit(bob.UserID, bob.ClientID, "mac/m1", cancel)
 	require.True(t, dec.Allowed)
 
-	require.NoError(t, eng.DeleteProvisionedUser(bob.UserID))
+	require.NoError(t, eng.DeleteUser(bob.UserID))
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 
 	// Releasing the canceled lease preserves the captured user name instead of emitting "".
@@ -283,7 +293,7 @@ func TestDeleteProvisionedUserCleanupAndRollback(t *testing.T) {
 
 	require.NoError(t, os.Remove(stateFile))
 	require.NoError(t, os.Mkdir(stateFile, 0o700))
-	require.Error(t, eng.DeleteProvisionedUser(carol.UserID))
+	require.Error(t, eng.DeleteUser(carol.UserID))
 	require.True(t, eng.StatusForUser(carol.UserID, carol.ClientID).Budgets[0].Enforced)
 
 	_, ok = eng.LookupTrustedIdentity("carol@example.com")
@@ -314,7 +324,13 @@ func FuzzProvisionTrustedIdentity(f *testing.F) {
 	})
 }
 
-func TestRenameProvisionedUser(t *testing.T) {
+func renameUser(eng *policy.Engine, id, name string) (string, error) {
+	err := eng.UpdateUser(id, policy.UserEdit{Name: &name})
+
+	return eng.Config().Users[id].Name, err
+}
+
+func TestRenameUser(t *testing.T) {
 	t.Parallel()
 
 	stateFile := filepath.Join(t.TempDir(), "state.yaml")
@@ -327,21 +343,21 @@ func TestRenameProvisionedUser(t *testing.T) {
 	require.NoError(t, err)
 
 	// Static and unknown users are rejected.
-	_, err = eng.RenameProvisionedUser("alice", "Alicia")
-	require.ErrorIs(t, err, policy.ErrStaticUser)
-	_, err = eng.RenameProvisionedUser("missing", "Ghost")
+	_, err = renameUser(eng, "alice", "Alicia")
+	require.ErrorIs(t, err, policy.ErrConfigOwned)
+	_, err = renameUser(eng, "missing", "Ghost")
 	require.ErrorIs(t, err, policy.ErrUnknownUser)
 
 	// Empty or control-only names are rejected.
-	_, err = eng.RenameProvisionedUser(bob.UserID, "  \n\t ")
+	_, err = renameUser(eng, bob.UserID, "  \n\t ")
 	require.ErrorIs(t, err, policy.ErrInvalidDisplayName)
 
 	// Case-insensitive collision with another user is rejected.
-	_, err = eng.RenameProvisionedUser(bob.UserID, "alice")
+	_, err = renameUser(eng, bob.UserID, "alice")
 	require.ErrorIs(t, err, policy.ErrDisplayNameTaken)
 
 	// Valid rename updates portal API key index and persists across engine reload.
-	got, err := eng.RenameProvisionedUser(bob.UserID, "Bob")
+	got, err := renameUser(eng, bob.UserID, "Bob")
 	require.NoError(t, err)
 	require.Equal(t, "Bob", got)
 
@@ -350,7 +366,7 @@ func TestRenameProvisionedUser(t *testing.T) {
 	require.Equal(t, "Bob", keyInfo.UserName)
 
 	// Re-applying the same name is a no-op.
-	got, err = eng.RenameProvisionedUser(bob.UserID, "Bob")
+	got, err = renameUser(eng, bob.UserID, "Bob")
 	require.NoError(t, err)
 	require.Equal(t, "Bob", got)
 
@@ -361,7 +377,7 @@ func TestRenameProvisionedUser(t *testing.T) {
 	require.Equal(t, "Bob", info.UserName)
 }
 
-func FuzzRenameProvisionedUser(f *testing.F) {
+func FuzzRenameUser(f *testing.F) {
 	f.Add("Bob")
 	f.Add("  \n\t ")
 	f.Add("alice")
@@ -377,7 +393,7 @@ func FuzzRenameProvisionedUser(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := eng.RenameProvisionedUser(bob.UserID, rawName)
+		got, err := renameUser(eng, bob.UserID, rawName)
 		if err != nil {
 			return
 		}

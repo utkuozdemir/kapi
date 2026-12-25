@@ -91,7 +91,7 @@ export function Header({ status, onNavigate, onRefresh, onNotify, onPreviewUser 
           upstreams={status.upstreams}
           poolNames={poolNames}
           showPools={showPools}
-          onSelectUpstream={(id) => onNavigate(buildURL('/settings', { upstream: id }))}
+          onSelectUpstream={(id) => onNavigate(buildURL('/upstreams', { upstream: id }))}
         />
         {status.ui?.proxy_url && (
           <button

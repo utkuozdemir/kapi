@@ -12,7 +12,7 @@
 #   kapi --config single-host.yaml --config secrets.yaml
 
 proxy_listen: ":8080"
-admin_listen: "127.0.0.1:9090" # the control UI and API have no login, keep them local
+admin_listen: "127.0.0.1:9090" # the admin UI and API have no login, keep them local
 state_file: /var/lib/kapi/state.yaml
 
 storage:
@@ -20,7 +20,7 @@ storage:
   retention: 30d
 
 upstreams:
-  workstation: # the ID of the server, part of the full name of its models
+  workstation: # the ID of the upstream, part of the full name of its models
     name: Workstation
     type: ollama
     url: http://127.0.0.1:11434

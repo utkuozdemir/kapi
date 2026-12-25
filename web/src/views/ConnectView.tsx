@@ -28,13 +28,14 @@ import {
   scoreTone,
 } from '../format'
 import { listMyActivity, type MemberStatus, type PortalActivityEvent } from '../portalApi'
-import { copyTextToClipboard, portalOrigin, PREVIEW_PORTAL_ORIGIN } from '../portalBaseUrl'
+import { copyTextToClipboard, portalOrigin, PREVIEW_PORTAL_ORIGIN, proxyBaseURL } from '../portalBaseUrl'
 import { useHashScroll } from '../router'
 import { patchURL } from '../urlState'
 
 interface ConnectViewProps {
   status?: MemberStatus
   adminStatus?: Status
+  proxyListen?: string // only for the admin UI
   search?: string
   hash?: string
   nowMs?: number
@@ -189,6 +190,7 @@ function capabilityLabels(m: ConnectModel): string[] {
 export function ConnectView({
   status,
   adminStatus,
+  proxyListen,
   search = '',
   hash = '',
   nowMs,
@@ -255,7 +257,7 @@ export function ConnectView({
   }, [search, adminStatus, status])
 
   const isAdminAPIKeyMode = Boolean(adminStatus) && !previewMode
-  const adminProxyURL = adminStatus?.ui?.proxy_url?.trim().replace(/\/+$/, '') || ''
+  const adminProxyURL = proxyBaseURL(adminStatus?.ui?.proxy_url, proxyListen)
   const portalProxyURL = status?.proxy_url?.trim().replace(/\/+$/, '') || ''
   const hasPortalKeys =
     Boolean(status) &&
@@ -263,11 +265,8 @@ export function ConnectView({
     (status!.max_api_keys > 0 || status!.me.clients.some((c) => Boolean(c.key)))
   const showPortalAuthToggle = hasPortalKeys && Boolean(portalProxyURL)
   const useAPIKeySnippets = isAdminAPIKeyMode || (showPortalAuthToggle && portalAuthTab === 'api_key')
-  const missingAdminProxyURL = isAdminAPIKeyMode && !adminProxyURL
-  const actionsDisabled = Boolean(previewMode) || missingAdminProxyURL
-  const disabledTitle = previewMode
-    ? 'Copy is disabled in admin preview mode'
-    : 'Set ui.proxy_url in config.yaml to enable copy and download'
+  const actionsDisabled = Boolean(previewMode) || (isAdminAPIKeyMode && !adminProxyURL)
+  const disabledTitle = previewMode ? 'Copy is disabled in admin preview mode' : 'Loading the address of the API'
 
   const target = useMemo(() => {
     if (isAdminAPIKeyMode) {
@@ -432,11 +431,10 @@ export function ConnectView({
         </div>
       )}
 
-      {missingAdminProxyURL && (
-        <div class="connect-note warn" role="note">
-          <strong>Proxy URL not configured.</strong> Set <span class="mono">ui.proxy_url</span> in{' '}
-          <span class="mono">config.yaml</span> to show your real API-key proxy endpoint. Copy and
-          download are disabled until then.
+      {isAdminAPIKeyMode && !adminStatus?.ui?.proxy_url && adminProxyURL && (
+        <div class="connect-note" role="note">
+          kapi took the address <span class="mono">{adminProxyURL}</span> from this page and its proxy listener. If
+          clients reach it at another address, set <span class="mono">ui.proxy_url</span> in the config file.
         </div>
       )}
 
@@ -561,8 +559,8 @@ export function ConnectView({
           {isAdminAPIKeyMode ? (
             <p class="connect-lead">
               These configs target your API-key listener (<span class="mono">{target.baseURL}</span>
-              ). Replace <span class="mono">YOUR_API_KEY</span> with a client key from{' '}
-              <span class="mono">config.yaml</span>.
+              ). Replace <span class="mono">YOUR_API_KEY</span> with the API key of a client, which
+              you can add on the Users page.
             </p>
           ) : useAPIKeySnippets ? (
             <p class="connect-lead">
@@ -719,9 +717,8 @@ export function ConnectView({
                 {anySelectedWithoutMeta && (
                   <p class="connect-sub">
                     Some selected models have no configured <span class="mono">max_output_tokens</span>{' '}
-                    or <span class="mono">capabilities</span>. Admins can set them under{' '}
-                    <span class="mono">models.&lt;id&gt;</span> in{' '}
-                    <span class="mono">config.yaml</span> so generated configs include exact limits
+                    or <span class="mono">capabilities</span>. Admins can set them on the
+                    Models page, so that generated configs include exact limits
                     and tool/reasoning flags.
                   </p>
                 )}
@@ -807,7 +804,7 @@ export function ConnectView({
                   </li>
                   <li>
                     <strong>Cloud-routed editors:</strong> apps like Cursor send custom base URL
-                    requests from their own cloud servers, so they cannot reach a private or
+                    requests from their own servers, so they cannot reach a private or
                     tailnet address.
                   </li>
                   {!isAdminAPIKeyMode && (
@@ -847,7 +844,7 @@ export function ConnectView({
           <div class="connect-body">
             <div class="connect-note" role="note">
               <strong>Prerequisite:</strong> <span class="mono">kapi</span> forwards{' '}
-              <span class="mono">/v1/messages</span> unchanged. Your AI server must support the
+              <span class="mono">/v1/messages</span> unchanged. The upstream of the model must support the
               Anthropic Messages API, otherwise requests return <span class="mono">404</span>.
             </div>
 
@@ -902,7 +899,7 @@ export function ConnectView({
                   </li>
                   <li>
                     Claude Code counts tokens with{' '}
-                    <span class="mono">/v1/messages/count_tokens</span>. When your AI server does
+                    <span class="mono">/v1/messages/count_tokens</span>. When the upstream does
                     not support it, Claude Code estimates the number.
                   </li>
                   <li>
@@ -924,7 +921,7 @@ export function ConnectView({
           <div class="connect-body">
             <div class="connect-note" role="note">
               <strong>Prerequisite:</strong> <span class="mono">kapi</span> forwards{' '}
-              <span class="mono">/v1/responses</span> unchanged. Your AI server must support the
+              <span class="mono">/v1/responses</span> unchanged. The upstream of the model must support the
               OpenAI Responses API.
             </div>
 
@@ -1093,7 +1090,7 @@ export function ConnectView({
               <span class="mono">kapi</span> does not store your prompts, responses, or API keys.
             </li>
             <li>
-              When the server is busy, your requests wait in the queue. They fail with a{' '}
+              When the models do not fit into memory together or all slots are taken, your requests wait in the queue. They fail with a{' '}
               <span class="mono">503</span> when they wait too long, or during maintenance.{' '}
               <span class="mono">/v1/models</span> and the Overview tab stay available.
             </li>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 
-import { APIError, getStatus, type Status } from './api'
+import { APIError, getConfig, getStatus, type ConfigSummary, type Status } from './api'
 import { getMyStatus, type MemberStatus } from './portalApi'
 
 const POLL_INTERVAL_MS = 5000
@@ -108,4 +108,53 @@ function isPortalAlertArmed(): boolean {
 
 export function usePortalStatusPoller() {
   return usePoller<MemberStatus>(getMyStatus, true, isPortalAlertArmed)
+}
+
+// The objects with their settings and owners. They change rarely, so they are loaded for every page and after every change
+// instead of being polled.
+export function useConfig(page: string) {
+  const [config, setConfig] = useState<ConfigSummary | null>(null)
+  const [configError, setConfigError] = useState<string | null>(null)
+  const latestRef = useRef(0)
+
+  const reloadConfig = useCallback(async () => {
+    const request = ++latestRef.current
+    try {
+      const next = await getConfig()
+      if (request === latestRef.current) {
+        setConfig(next)
+        setConfigError(null)
+      }
+    } catch (err: unknown) {
+      if (request === latestRef.current) {
+        setConfigError(err instanceof Error ? err.message : String(err))
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    void reloadConfig()
+  }, [reloadConfig, page])
+
+  return { config, configError, reloadConfig }
+}
+
+// The state of a form or a button which changes something: whether it is running and why it failed.
+export function useAction() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const run = useCallback(async (action: () => Promise<void>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await action()
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  return { busy, error, run }
 }

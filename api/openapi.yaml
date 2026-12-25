@@ -4,7 +4,10 @@ info:
   version: v1
   description: |
     Programmatic control of a kapi instance: pauses, access levels, maintenance drain mode,
-    model member access, and in-flight requests. The admin UI uses this same API for every change.
+    model member access, in-flight requests, and the users, clients, upstreams, pools, budgets and model
+    details which kapi manages itself. The admin UI uses this same API for every change.
+
+    An object of the config files cannot be changed here. Such a request returns 409.
 
     The API is served on the admin listener (`--admin-listen`) only. It has no login: like the admin UI,
     it is protected by network isolation, so expose the admin listener only to trusted networks.
@@ -21,7 +24,9 @@ servers:
 tags:
   - name: status
   - name: maintenance
+  - name: upstreams
   - name: pools
+  - name: budgets
   - name: users
   - name: models
   - name: requests
@@ -225,7 +230,7 @@ paths:
   /shared/usage:
     get:
       operationId: getSharedUsage
-      summary: Return server-redacted usage analytics suitable for peer comparisons.
+      summary: Return redacted usage analytics suitable for peer comparisons.
       description: |
         Omits client names, per-request timestamps, pause states and reasons, other users' denials,
         and reference costs. When `user` is supplied and matches a configured user, `self` carries
@@ -292,27 +297,46 @@ paths:
       responses:
         "204":
           description: Maintenance drain mode is off.
-  /users/{user}:
-    parameters:
-      - $ref: "#/components/parameters/UserID"
-    patch:
-      operationId: renameUser
-      summary: Rename an auto-provisioned user.
-      description: Static users declared in config cannot be renamed and return 409.
+  /users:
+    post:
+      operationId: createUser
+      summary: Add a user.
       tags: [users]
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RenameUserRequest"
+              $ref: "#/components/schemas/UserCreate"
       responses:
-        "200":
-          description: The auto-provisioned user is renamed.
+        "201":
+          description: The user is added.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RenameUserResponse"
+                $ref: "#/components/schemas/CreatedObject"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /users/{user}:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    patch:
+      operationId: updateUser
+      summary: Change a user.
+      description: |
+        Fields which are left out stay as they are.
+      tags: [users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserUpdate"
+      responses:
+        "204":
+          description: Done.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -321,18 +345,43 @@ paths:
           $ref: "#/components/responses/Conflict"
     delete:
       operationId: deleteUser
-      summary: Remove an auto-provisioned user and its owned runtime state.
-      description: Static users declared in config cannot be removed and return 409.
+      summary: Remove a user with their API keys and everything which is saved about them.
+      description: |
+        Running requests of the user are canceled.
       tags: [users]
       responses:
         "204":
-          description: The auto-provisioned user is removed.
+          description: Done.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /users/{user}/clients:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    post:
+      operationId: createClient
+      summary: Add a client with a new API key to a user.
+      tags: [users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientCreate"
+      responses:
+        "201":
+          description: The new client. Its API key is shown only here, because kapi saves only its hash.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientWithKey"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /users/{user}/access-level:
     parameters:
       - $ref: "#/components/parameters/UserID"
@@ -456,8 +505,8 @@ paths:
           $ref: "#/components/responses/NotFound"
   /clients/{id}:
     delete:
-      operationId: revokeClientKey
-      summary: Revoke a runtime-created API key client belonging to any user.
+      operationId: deleteClient
+      summary: Remove a client which was created in kapi, with its API key.
       tags: [users]
       parameters:
         - name: id
@@ -467,7 +516,7 @@ paths:
             $ref: "#/components/schemas/ID"
       responses:
         "204":
-          description: The API key client is revoked.
+          description: The client is removed.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -511,6 +560,29 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /models/details:
+    put:
+      operationId: setModelDetails
+      summary: Set the details of a model.
+      description: |
+        They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+        empty object removes all.
+      tags: [models]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelDetailsRequest"
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /models/access:
     patch:
       operationId: setUserModelAccess
@@ -531,7 +603,7 @@ paths:
           $ref: "#/components/responses/NotFound"
   /requests:
     delete:
-      operationId: abortRequests
+      operationId: cancelRunningRequests
       summary: Cancel running requests.
       description: |
         Requests which wait in the queue are not canceled. Except during maintenance, the requests of
@@ -549,11 +621,162 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AbortRequestsResponse"
+                $ref: "#/components/schemas/CancelRunningRequestsResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+  /upstreams:
+    post:
+      operationId: createUpstream
+      summary: Add an upstream.
+      tags: [upstreams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamCreate"
+      responses:
+        "201":
+          description: The upstream is added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedObject"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /upstreams/test:
+    post:
+      operationId: testUpstream
+      summary: Try to connect to an upstream without adding it.
+      tags: [upstreams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamTest"
+      responses:
+        "200":
+          description: The result, also when the upstream cannot be used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamTestResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /upstreams/{upstream}:
+    parameters:
+      - name: upstream
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ID"
+    patch:
+      operationId: updateUpstream
+      summary: Change an upstream.
+      description: |
+        Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+        without a new `api_key` removes it.
+      tags: [upstreams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamUpdate"
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: deleteUpstream
+      summary: Remove an upstream and everything which is saved about its models.
+      description: |
+        Running requests to the upstream are canceled.
+      tags: [upstreams]
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /budgets/{budget}:
+    parameters:
+      - name: budget
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ID"
+    put:
+      operationId: setBudget
+      summary: Add or replace a budget.
+      tags: [budgets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BudgetRequest"
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: deleteBudget
+      summary: Remove a budget.
+      tags: [budgets]
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /pools/{pool}:
+    parameters:
+      - name: pool
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ID"
+    put:
+      operationId: setPool
+      summary: Set the name and the limits of a pool.
+      description: |
+        A pool exists as long as an upstream is in it, so it is not added or removed here.
+      tags: [pools]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PoolRequest"
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /pools/{pool}/capacity:
     put:
       operationId: setPoolCapacity
@@ -741,21 +964,286 @@ components:
       description: |
         `memory` means that the model does not fit into memory beside the models in use, `slot` that all slots for
         parallel requests of the user or of the pool are taken, `exclusive` that another user has exclusive access.
-    RenameUserRequest:
+    DisplayName:
+      type: string
+      minLength: 1
+      maxLength: 64
+    CreatedObject:
+      type: object
+      required: [id]
+      properties:
+        id:
+          $ref: "#/components/schemas/ID"
+    Role:
+      type: string
+      enum: [admin, member]
+    UserCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        id:
+          allOf:
+            - $ref: "#/components/schemas/ID"
+          description: Made from the name when it is left out. It cannot be changed later.
+        name:
+          $ref: "#/components/schemas/DisplayName"
+        role:
+          allOf:
+            - $ref: "#/components/schemas/Role"
+          description: "`member` when it is left out."
+        identity:
+          type: string
+          maxLength: 256
+          description: The value of the sign-in header which belongs to this user.
+    UserUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          $ref: "#/components/schemas/DisplayName"
+        role:
+          $ref: "#/components/schemas/Role"
+        identity:
+          type: string
+          maxLength: 256
+          description: The value of the sign-in header which belongs to this user. An empty one removes it.
+    ClientCreate:
       type: object
       additionalProperties: false
       required: [name]
       properties:
         name:
-          type: string
-          minLength: 1
-          maxLength: 64
-    RenameUserResponse:
+          $ref: "#/components/schemas/DisplayName"
+    ClientWithKey:
       type: object
-      required: [name]
+      required: [id, name, prefix, key]
       properties:
+        id:
+          $ref: "#/components/schemas/ID"
         name:
           type: string
+        prefix:
+          type: string
+        key:
+          type: string
+    UpstreamType:
+      type: string
+      enum: [omlx, ollama, vllm, llamacpp, lmstudio, sglang, generic, openrouter, openai, anthropic, google]
+    UpstreamURL:
+      type: string
+      maxLength: 2048
+      description: |
+        The address of the API. One without a path gets `/v1`, and one with a path is used as it is. The providers
+        have a fixed one, so it cannot be set for them.
+    ModelPatterns:
+      type: array
+      maxItems: 1000
+      items:
+        type: string
+        minLength: 1
+        maxLength: 256
+      description: |
+        The models which kapi offers, by their name there. `*` matches any text, for example `openai/*`. An
+        empty list means all.
+    MemberAccess:
+      type: string
+      enum: [allow, deny]
+    UpstreamCreate:
+      type: object
+      additionalProperties: false
+      required: [name, type, default_member_access]
+      properties:
+        id:
+          allOf:
+            - $ref: "#/components/schemas/ID"
+          description: |
+            The first part of the model names. Made from the name when it is left out. It cannot be changed later.
+        name:
+          $ref: "#/components/schemas/DisplayName"
+        type:
+          $ref: "#/components/schemas/UpstreamType"
+        url:
+          $ref: "#/components/schemas/UpstreamURL"
+        api_key:
+          type: string
+          maxLength: 4096
+          description: No answer of this API contains it.
+        pool:
+          allOf:
+            - $ref: "#/components/schemas/ID"
+          description: The pool of another upstream, which runs on the same machine. An own pool when it is left out.
+        default_model_kind:
+          $ref: "#/components/schemas/ModelKind"
+        models:
+          $ref: "#/components/schemas/ModelPatterns"
+        default_member_access:
+          allOf:
+            - $ref: "#/components/schemas/MemberAccess"
+          description: Whether members can use the models of this upstream for which nothing else is set.
+        short_names:
+          type: boolean
+          description: Whether clients can leave out the ID of the upstream in the model names.
+    UpstreamUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          $ref: "#/components/schemas/DisplayName"
+        type:
+          $ref: "#/components/schemas/UpstreamType"
+        url:
+          $ref: "#/components/schemas/UpstreamURL"
+        api_key:
+          type: string
+          maxLength: 4096
+          description: An empty one removes the saved one.
+        pool:
+          allOf:
+            - $ref: "#/components/schemas/ID"
+          description: The ID of the upstream itself means an own pool.
+        default_model_kind:
+          $ref: "#/components/schemas/ModelKind"
+        models:
+          $ref: "#/components/schemas/ModelPatterns"
+        default_member_access:
+          $ref: "#/components/schemas/MemberAccess"
+        short_names:
+          type: boolean
+    UpstreamTest:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          $ref: "#/components/schemas/UpstreamType"
+        url:
+          $ref: "#/components/schemas/UpstreamURL"
+        api_key:
+          type: string
+          maxLength: 4096
+        upstream:
+          allOf:
+            - $ref: "#/components/schemas/ID"
+          description: |
+            Without `api_key`, the saved API key of this upstream is used, but only when the address is the same.
+    UpstreamTestResult:
+      type: object
+      required: [models]
+      properties:
+        problem:
+          type: string
+          description: Why the upstream cannot be used. Left out when it works.
+        detected_type:
+          $ref: "#/components/schemas/UpstreamType"
+        models:
+          type: array
+          description: All models of the upstream, by their name there.
+          items:
+            type: string
+    BudgetRequest:
+      type: object
+      additionalProperties: false
+      required: [window, max_active_time, enforce]
+      properties:
+        window:
+          allOf:
+            - $ref: "#/components/schemas/Duration"
+          description: For example `5h` or `168h`.
+        max_active_time:
+          allOf:
+            - $ref: "#/components/schemas/Duration"
+          description: How long requests of one user can run in the window.
+        enforce:
+          type: boolean
+          description: Whether the budget blocks members who have used it up. Otherwise the usage is only counted.
+    PoolRequest:
+      type: object
+      additionalProperties: false
+      description: All settings of the pool. A missing one gets its default value.
+      properties:
+        name:
+          $ref: "#/components/schemas/DisplayName"
+        max_concurrent_requests:
+          type: integer
+          minimum: 0
+          description: 0 means no limit.
+        queue_timeout:
+          allOf:
+            - $ref: "#/components/schemas/Duration"
+          description: "`0s` turns the queue off."
+        turn_duration:
+          $ref: "#/components/schemas/Duration"
+        memory_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 0 means only the limits which the upstreams report.
+    ModelDetails:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: "#/components/schemas/ModelKind"
+        url:
+          type: string
+          maxLength: 2048
+          description: A web page about the model.
+        tags:
+          type: array
+          maxItems: 6
+          items:
+            type: string
+            minLength: 1
+            maxLength: 24
+        scores:
+          $ref: "#/components/schemas/ModelScoreValues"
+        context_window:
+          type: integer
+          minimum: 1
+        max_output_tokens:
+          type: integer
+          minimum: 1
+        memory_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The memory which the model needs, for an upstream which does not report it.
+        capabilities:
+          $ref: "#/components/schemas/ModelCapabilities"
+    ModelScoreValues:
+      type: object
+      additionalProperties: false
+      properties:
+        overall:
+          type: integer
+          minimum: 0
+          maximum: 100
+        coding:
+          type: integer
+          minimum: 0
+          maximum: 100
+        general:
+          type: integer
+          minimum: 0
+          maximum: 100
+        source:
+          type: string
+          maxLength: 60
+        url:
+          type: string
+          maxLength: 2048
+    ModelDetailsRequest:
+      type: object
+      additionalProperties: false
+      required: [model, details]
+      properties:
+        model:
+          $ref: "#/components/schemas/ModelID"
+        details:
+          $ref: "#/components/schemas/ModelDetails"
     ModelID:
       type: string
       pattern: '\S'
@@ -840,11 +1328,11 @@ components:
           format: date-time
         reason:
           $ref: "#/components/schemas/WaitReason"
-    AbortRequestsResponse:
+    CancelRunningRequestsResponse:
       type: object
-      required: [aborted]
+      required: [canceled]
       properties:
-        aborted:
+        canceled:
           type: integer
     Status:
       type: object
@@ -1046,9 +1534,8 @@ components:
             $ref: "#/components/schemas/UserPoolAccess"
         pause:
           $ref: "#/components/schemas/Pause"
-        provisioned:
-          type: boolean
-          description: True when this user was auto-provisioned from trusted_header and persisted in state.yaml.
+        managed:
+          $ref: "#/components/schemas/Managed"
         clients:
           type: array
           items:
@@ -1152,7 +1639,7 @@ components:
           type: string
         key:
           $ref: "#/components/schemas/APIKeyMetadata"
-          description: Present on runtime-created API key clients. Omitted on static clients from config.
+          description: Present on API keys which were created in kapi. Omitted on clients from the config files.
     ModelKind:
       type: string
       enum: [chat, embedding, image, audio, rerank, decision]
@@ -1970,7 +2457,7 @@ components:
           type: integer
     SharedUsageReport:
       type: object
-      required: [range, since, until, bucket_seconds, server, timeseries, leaderboard, models, kinds]
+      required: [range, since, until, bucket_seconds, everyone, timeseries, leaderboard, models, kinds]
       properties:
         range:
           $ref: "#/components/schemas/UsageRange"
@@ -1985,7 +2472,7 @@ components:
           format: date-time
         bucket_seconds:
           type: integer
-        server:
+        everyone:
           $ref: "#/components/schemas/SharedUsageSummary"
         self:
           $ref: "#/components/schemas/SharedSelfUsage"
@@ -2183,7 +2670,7 @@ components:
           type: string
     ConfigSummary:
       type: object
-      required: [proxy_listen, admin_listen, state_file, storage, max_body_bytes, upstreams, pools, policy, ui, users, clients]
+      required: [proxy_listen, admin_listen, state_file, storage, max_body_bytes, upstreams, pools, policy, ui, users, clients, models, default_upstreams_managed]
       properties:
         proxy_listen:
           type: string
@@ -2221,6 +2708,14 @@ components:
           description: The upstreams which a model name without an upstream can lead to, in this order.
           items:
             type: string
+        default_upstreams_managed:
+          type: boolean
+          description: False when the list is in the config files, so that `short_names` of an upstream cannot be changed.
+        models:
+          type: array
+          description: The models with details from the config files or from an admin.
+          items:
+            $ref: "#/components/schemas/ConfigModel"
         upstreams:
           type: array
           items:
@@ -2241,6 +2736,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConfigClient"
+    Managed:
+      type: boolean
+      description: True when the object was added in kapi and can be changed there. Otherwise it is in the config files.
+    ConfigModel:
+      type: object
+      required: [id, details, managed]
+      properties:
+        id:
+          $ref: "#/components/schemas/ModelID"
+        details:
+          $ref: "#/components/schemas/ModelDetails"
+        managed:
+          $ref: "#/components/schemas/Managed"
     ConfigMCP:
       type: object
       description: Omitted while MCP is off.
@@ -2248,11 +2756,13 @@ components:
       properties:
         role:
           type: string
-          enum: [viewer, operator]
+          enum: [viewer, operator, admin]
     ConfigBudget:
       type: object
-      required: [window, max_active_time, enforce]
+      required: [window, max_active_time, enforce, managed]
       properties:
+        managed:
+          $ref: "#/components/schemas/Managed"
         window:
           type: string
         max_active_time:
@@ -2272,8 +2782,10 @@ components:
           type: integer
     ConfigPool:
       type: object
-      required: [id, name, max_concurrent_requests, turn_duration, upstreams]
+      required: [id, name, max_concurrent_requests, turn_duration, upstreams, managed]
       properties:
+        managed:
+          $ref: "#/components/schemas/Managed"
         id:
           type: string
         name:
@@ -2294,8 +2806,17 @@ components:
             type: string
     ConfigUpstream:
       type: object
-      required: [id, name, type, pool, url, has_api_key, inject_stream_usage, retry_on_status, header_timeout, stream_write_timeout]
+      required: [id, name, type, pool, url, has_api_key, models, default_member_access, short_names, inject_stream_usage, retry_on_status, header_timeout, stream_write_timeout, managed]
       properties:
+        managed:
+          $ref: "#/components/schemas/Managed"
+        models:
+          $ref: "#/components/schemas/ModelPatterns"
+        default_member_access:
+          $ref: "#/components/schemas/MemberAccess"
+        short_names:
+          type: boolean
+          description: Whether clients can leave out the ID of the upstream in the model names.
         id:
           type: string
         name:
@@ -2343,8 +2864,10 @@ components:
           type: string
     ConfigUser:
       type: object
-      required: [id, name, role]
+      required: [id, name, role, managed]
       properties:
+        managed:
+          $ref: "#/components/schemas/Managed"
         id:
           type: string
         name:

@@ -1,4 +1,4 @@
-# Two servers on one machine, for example one for chat models and one for images.
+# Two upstreams on one machine, for example one for chat models and one for images.
 #
 # They share the memory of the machine, so they are in one pool with one queue.
 
@@ -8,21 +8,21 @@ state_file: /var/lib/kapi/state.yaml
 pools:
   mac:
     name: Mac Studio
-    max_concurrent_requests: 8 # both servers together
-    memory: 96GiB # what the models of both servers can use together
+    max_concurrent_requests: 8 # both upstreams together
+    memory: 96GiB # what the models of both upstreams can use together
 
 upstreams:
   mac:
     type: omlx
     url: http://127.0.0.1:8000
-    # pool: mac is the default, because it is the ID of this server
+    # pool: mac is the default, because it is the ID of this upstream
   mac_images:
     type: generic
     url: http://127.0.0.1:8001
     pool: mac
     default_model_kind: image
 
-# With this list, a model name works without the name of its server.
+# With this list, a model name works without the name of its upstream.
 default_upstreams: [mac, mac_images]
 
 policy:

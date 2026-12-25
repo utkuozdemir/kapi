@@ -2,7 +2,7 @@
 
 The portal is the page for your users. There, they see:
 
-- their access, their running and waiting requests, and their usage limits
+- their access, their running and waiting requests, and their budgets
 - their own activity and usage, and the total usage of everyone without names
 - configs for OpenCode, Claude Code, Codex and other tools, ready to copy
 

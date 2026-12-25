@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -120,11 +121,17 @@ func TestSameModelOnTwoUpstreams(t *testing.T) {
 	require.NoError(t, srv.RefreshModels(t.Context()))
 
 	rec := requestAsBob(t, srv, http.MethodGet, "/v1/models", "")
-	require.JSONEq(
-		t,
-		`{"object":"list","data":[{"id":"dup"},{"id":"org/only-a"},{"id":"box_b/dup"}]}`,
-		rec.Body.String(),
-	)
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
+	names := make([]string, 0, len(list.Data))
+	for _, m := range list.Data {
+		names = append(names, m.ID)
+	}
+	require.Equal(t, []string{"dup", "org/only-a", "box_b/dup"}, names)
 
 	for _, model := range []string{"dup", "box_a/dup", "org/only-a", "box_a/org/only-a", "box_b/dup"} {
 		require.Equal(t, http.StatusOK, chatAsBob(t, srv, model).Code, model)

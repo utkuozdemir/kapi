@@ -214,7 +214,7 @@ func TestGetModel(t *testing.T) {
 	h, _, _ := setupClientProxy(t, nil, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
 	})
-	const item = `{"id":"org/m1","owned_by":"x","context_length":4096}`
+	const item = `{"object":"model","id":"org/m1","created":0,"owned_by":"x","context_length":4096}`
 
 	rec := send(t, h, http.MethodGet, "/v1/models?limit=1000", "")
 	require.Equal(t, http.StatusOK, rec.Code)

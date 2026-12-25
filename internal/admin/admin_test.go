@@ -166,6 +166,7 @@ func TestAdminStatusModelURLsAndMaintenance(t *testing.T) {
 	eng, err := policy.New(cfg, "", time.Now)
 	require.NoError(t, err)
 	eng.UpdateDiscoveredModels([]string{"mac/org/model-a", "mac/custom-model", "mac/local-slug"})
+	require.NoError(t, eng.SetModelDetails("mac/custom-model", config.ModelConfig{URL: "https://example.com/custom"}))
 
 	srv, err := admin.New(
 		eng,
@@ -176,7 +177,6 @@ func TestAdminStatusModelURLsAndMaintenance(t *testing.T) {
 	require.NoError(t, err)
 	srv.SetMeta(admin.Meta{
 		ModelURLTemplate: "https://huggingface.co/models?search={{.ID}}",
-		Models:           map[string]config.ModelConfig{"mac/custom-model": {URL: "https://example.com/custom"}},
 	})
 	h := srv.LocalHandler()
 

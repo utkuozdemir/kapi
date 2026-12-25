@@ -2,14 +2,12 @@ package policy
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -51,6 +49,19 @@ type RuntimeClient struct {
 	CreatedAt time.Time `yaml:"created_at"`
 }
 
+// NewRuntimeClient returns what is saved about an API key.
+func NewRuntimeClient(userID, name, key string, createdAt time.Time) RuntimeClient {
+	digest := sha256.Sum256([]byte(key))
+
+	return RuntimeClient{
+		User:      userID,
+		Name:      name,
+		Prefix:    key[:min(len(key), apiKeyPrefixChars)],
+		KeySHA256: hex.EncodeToString(digest[:]),
+		CreatedAt: createdAt,
+	}
+}
+
 // ClientKeySummary exposes non-secret display metadata for a runtime-created API key Client.
 type ClientKeySummary struct {
 	Name      string
@@ -68,7 +79,7 @@ type RuntimeKeyIdentity struct {
 
 // MaxUserAPIKeys returns the configured per-user cap on portal-created API keys.
 func (e *Engine) MaxUserAPIKeys() int {
-	return e.cfg.Policy.MaxUserAPIKeys
+	return e.base.Policy.MaxUserAPIKeys
 }
 
 // AuthenticateRuntimeKey checks rawKey against the lock-free SHA-256 index of active runtime keys.
@@ -91,8 +102,6 @@ func (e *Engine) AuthenticateRuntimeKey(rawKey []byte) (RuntimeKeyIdentity, bool
 	return id, true
 }
 
-var runtimeClientIDPattern = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*$`)
-
 func (e *Engine) reconcileRuntimeClients() []string {
 	if len(e.state.RuntimeClients) == 0 {
 		e.rebuildRuntimeKeyIndexLocked()
@@ -111,7 +120,7 @@ func (e *Engine) reconcileRuntimeClients() []string {
 		rc := e.state.RuntimeClients[id]
 		var reason string
 		switch {
-		case !runtimeClientIDPattern.MatchString(id):
+		case !config.IsValidID(id):
 			reason = "invalid client ID"
 		case !hasUser(e.cfg.Users, rc.User):
 			reason = fmt.Sprintf("owner user %q no longer exists", rc.User)
@@ -159,7 +168,7 @@ func (e *Engine) rebuildRuntimeKeyIndexLocked() {
 
 	idx := make(map[[sha256.Size]byte]RuntimeKeyIdentity, len(e.state.RuntimeClients))
 	for cid, rc := range e.state.RuntimeClients {
-		if !runtimeClientIDPattern.MatchString(cid) || hasClient(e.cfg.Clients, cid) || e.suppressedClientIDs[cid] {
+		if !config.IsValidID(cid) || hasClient(e.cfg.Clients, cid) || e.suppressedClientIDs[cid] {
 			continue
 		}
 		u, ok := e.cfg.Users[rc.User]
@@ -194,9 +203,40 @@ func (e *Engine) clientLocked(clientID string) (userID, metricsClientID string, 
 	return "", "", false
 }
 
-// CreateUserAPIKey mints a new runtime-created API key Client owned by userID and persists its
-// SHA-256 hash to state.yaml. The plaintext secret is returned once and never stored.
+// CreateUserAPIKey is CreateAPIKey for users who create a key for themselves.
 func (e *Engine) CreateUserAPIKey(userID, rawName string) (ClientSummary, string, error) {
+	return e.createAPIKey(userID, rawName, func(st *PersistedState) error {
+		if blocked, _ := e.isUserBlockedLocked(userID, e.now()); blocked {
+			return ErrCallerPaused
+		}
+
+		limit := e.base.Policy.MaxUserAPIKeys
+		if limit <= 0 {
+			return ErrAPIKeysDisabled
+		}
+
+		count := 0
+		for cid, rc := range st.RuntimeClients {
+			if rc.User == userID && !e.suppressedClientIDs[cid] {
+				count++
+			}
+		}
+		if count >= limit {
+			return ErrAPIKeyLimitReached
+		}
+
+		return nil
+	})
+}
+
+// CreateAPIKey creates an API key for a user and saves only its SHA-256 hash. The key itself is returned once.
+func (e *Engine) CreateAPIKey(userID, rawName string) (ClientSummary, string, error) {
+	return e.createAPIKey(userID, rawName, func(*PersistedState) error { return nil })
+}
+
+func (e *Engine) createAPIKey(
+	userID, rawName string, check func(st *PersistedState) error,
+) (ClientSummary, string, error) {
 	name := strings.TrimSpace(sanitizeReason(rawName))
 	if name == "" || utf8.RuneCountInString(name) > maxAPIKeyNameLen {
 		return ClientSummary{}, "", ErrInvalidAPIKeyName
@@ -206,108 +246,43 @@ func (e *Engine) CreateUserAPIKey(userID, rawName string) (ClientSummary, string
 	if err != nil {
 		return ClientSummary{}, "", fmt.Errorf("generate API key: %w", err)
 	}
-	digest := sha256.Sum256([]byte(secret))
-	prefix := secret[:apiKeyPrefixChars]
-	now := e.now().UTC()
+	client := NewRuntimeClient(userID, name, secret, e.now().UTC())
+	key := ClientKeySummary{Name: name, Prefix: client.Prefix, CreatedAt: client.CreatedAt}
 
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	if _, ok := e.cfg.Users[userID]; !ok {
-		return ClientSummary{}, "", ErrUnknownUser
-	}
-
-	if blocked, _ := e.isUserBlockedLocked(userID, now); blocked {
-		return ClientSummary{}, "", ErrCallerPaused
-	}
-
-	limit := e.cfg.Policy.MaxUserAPIKeys
-	if limit <= 0 {
-		return ClientSummary{}, "", ErrAPIKeysDisabled
-	}
-
-	if e.state.RuntimeClients == nil {
-		e.state.RuntimeClients = make(map[string]RuntimeClient)
-	}
-
-	count := 0
-	for cid, rc := range e.state.RuntimeClients {
-		if rc.User == userID && !e.suppressedClientIDs[cid] {
-			count++
+	var clientID string
+	err = e.change(func(st *PersistedState) error {
+		if !hasUser(e.cfg.Users, userID) {
+			return ErrUnknownUser
 		}
-	}
-	if count >= limit {
-		return ClientSummary{}, "", ErrAPIKeyLimitReached
-	}
+		if err := check(st); err != nil {
+			return err
+		}
+		if clientID, err = e.nextRuntimeClientIDLocked(userID); err != nil {
+			return err
+		}
+		st.RuntimeClients[clientID] = client
 
-	clientID, err := e.nextRuntimeClientIDLocked(userID)
+		return nil
+	})
 	if err != nil {
 		return ClientSummary{}, "", err
 	}
 
-	e.state.RuntimeClients[clientID] = RuntimeClient{
-		User:      userID,
-		Name:      name,
-		Prefix:    prefix,
-		KeySHA256: hex.EncodeToString(digest[:]),
-		CreatedAt: now,
-	}
-
-	if err := e.saveStateLocked(); err != nil {
-		delete(e.state.RuntimeClients, clientID)
-
-		return ClientSummary{}, "", err
-	}
-
-	e.rebuildRuntimeKeyIndexLocked()
-
-	return ClientSummary{
-		ID: clientID,
-		Key: &ClientKeySummary{
-			Name:      name,
-			Prefix:    prefix,
-			CreatedAt: now,
-		},
-	}, secret, nil
+	return ClientSummary{ID: clientID, Key: &key}, secret, nil
 }
 
-// RevokeAPIKey deletes a runtime-created API key Client, persists state.yaml, and cancels any
-// in-flight requests using that Client. If requiredOwner is non-empty, ownership must match.
+// RevokeAPIKey removes an API key and cancels the requests which use it. If requiredOwner is not empty, the key must
+// belong to this user.
 func (e *Engine) RevokeAPIKey(clientID, requiredOwner string) error {
-	e.mu.Lock()
-
-	rc, ok := e.state.RuntimeClients[clientID]
-	if !ok || (requiredOwner != "" && (rc.User != requiredOwner || e.suppressedClientIDs[clientID])) {
-		e.mu.Unlock()
-
-		return ErrUnknownAPIKey
-	}
-
-	delete(e.state.RuntimeClients, clientID)
-	if err := e.saveStateLocked(); err != nil {
-		e.state.RuntimeClients[clientID] = rc
-		e.mu.Unlock()
-
-		return err
-	}
-
-	e.rebuildRuntimeKeyIndexLocked()
-
-	var cancels []context.CancelFunc
-	for _, req := range e.active {
-		if req.clientID == clientID && req.cancel != nil {
-			cancels = append(cancels, req.cancel)
+	return e.change(func(st *PersistedState) error {
+		rc, ok := st.RuntimeClients[clientID]
+		if !ok || (requiredOwner != "" && (rc.User != requiredOwner || e.suppressedClientIDs[clientID])) {
+			return ErrUnknownAPIKey
 		}
-	}
-	e.dispatchAllLocked() // denies the waiting requests of the key
+		delete(st.RuntimeClients, clientID)
 
-	e.mu.Unlock()
-
-	for _, cancel := range cancels {
-		cancel()
-	}
-
-	return nil
+		return nil
+	})
 }
 
 func (e *Engine) nextRuntimeClientIDLocked(userID string) (string, error) {

@@ -72,7 +72,7 @@ config:
   storage:
     path: "/data/events.db"
     retention: 30d
-  # Required, at least one AI server.
+  # You can also add upstreams in the admin UI.
   # upstreams:
   #   mac:
   #     url: "http://ai-server:8000"
@@ -104,14 +104,14 @@ service:
   proxyPort: 8080
   # -- Service port for the optional trusted-header proxy and member portal.
   trustedProxyPort: 8081
-  # -- Service port for the admin console, Control API, MCP, and `/metrics`.
+  # -- Service port for the admin UI, Control API, MCP, and `/metrics`.
   adminPort: 9090
   # -- Annotations added to all rendered Services.
   annotations: {}
 
 ingress:
   admin:
-    # -- Enable Ingress for the admin console (restrict to trusted networks).
+    # -- Enable Ingress for the admin UI (restrict to trusted networks).
     enabled: false
     # -- IngressClass name for the admin Ingress.
     className: ""

@@ -27,11 +27,17 @@ mcp:
   role: "viewer"
 upstreams:
   primary:
-    url: "http://alice:hunter2@127.0.0.1:8000/v1?token=secret-query#frag"
+    url: "http://alice:hunter2@127.0.0.1:8000/v1"
     api_key: "sk-upstream-secret"
   images:
-    url: "http://bob:topsecret@127.0.0.1:8001/v1?key=img-secret"
+    url: "http://bob:topsecret@127.0.0.1:8001/v1"
     api_key: "sk-image-secret"
+models:
+  primary/m:
+    url: "http://link:linkpass@example.com/m?tab=a"
+    scores:
+      overall: 5
+      url: "http://link:scorepass@example.com/s"
 ui:
   proxy_url: "http://uiuser:uipass@127.0.0.1:8080"
   dashboard_url: "http://dashuser:dashpass@127.0.0.1:3000?orgId=2"
@@ -81,8 +87,8 @@ policy:
 		"sk-client-secret",
 		"hunter2",
 		"topsecret",
-		"secret-query",
-		"img-secret",
+		"linkpass",
+		"scorepass",
 		"uipass",
 		"dashpass",
 		"uiuser",

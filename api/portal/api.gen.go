@@ -722,6 +722,7 @@ type SharedSelfUsage struct {
 // SharedUsageReport defines model for SharedUsageReport.
 type SharedUsageReport struct {
 	BucketSeconds int                   `json:"bucket_seconds"`
+	Everyone      SharedUsageSummary    `json:"everyone"`
 	Heatmap       *[]int64              `json:"heatmap,omitempty"`
 	Kinds         []KindUsage           `json:"kinds"`
 	Leaderboard   []SharedUserEntry     `json:"leaderboard"`
@@ -729,7 +730,6 @@ type SharedUsageReport struct {
 	OldestAt      *time.Time            `json:"oldest_at,omitempty"`
 	Range         UsageRange            `json:"range"`
 	Self          *SharedSelfUsage      `json:"self,omitempty"`
-	Server        SharedUsageSummary    `json:"server"`
 	Since         time.Time             `json:"since"`
 	Timeseries    SharedUsageTimeseries `json:"timeseries"`
 	Until         time.Time             `json:"until"`

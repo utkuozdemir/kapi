@@ -1,10 +1,10 @@
 # kapi
 
-Multi-user gateway for local LLMs, with a queue, access levels and usage limits.
+Multi-user gateway for local LLMs, with a queue, access levels and budgets.
 
 ## Installing
 
-The chart needs a values file with at least one AI server in `config.upstreams`, one user in `config.users` and one client in `config.clients`. See [`examples/helm-values.yaml`](https://github.com/utkuozdemir/kapi/blob/main/examples/helm-values.yaml).
+You can add upstreams, users and clients in the admin UI, or set them in the values under `config.upstreams`, `config.users` and `config.clients`. Changes in the UI need `persistence.enabled`, otherwise a restart loses them. See [`examples/helm-values.yaml`](https://github.com/utkuozdemir/kapi/blob/main/examples/helm-values.yaml).
 
 If the GHCR package is private, authenticate first with `helm registry login ghcr.io`.
 
@@ -16,11 +16,11 @@ helm upgrade --install kapi oci://ghcr.io/utkuozdemir/charts/kapi \
 
 ## Listener architecture
 
-`kapi` splits traffic across up to three dedicated Services so public inference never exposes the loginless admin console:
+`kapi` splits traffic across up to three dedicated Services so public inference never exposes the loginless admin UI:
 
 - **Proxy (`service.proxyPort`, default `8080`):** API-key inference routes (`/v1/*`, `/openai/v1/*`, `/healthz`). Ignores identity headers.
 - **Trusted-header proxy (`service.trustedProxyPort`, default `8081`):** Enabled only when `config.trusted_proxy_listen` and `config.trusted_header` are set. Serves header-authenticated inference and the member self-service portal.
-- **Admin (`service.adminPort`, default `9090`):** Loginless control UI, Control API (`/api/v1`), optional `/mcp`, and Prometheus `/metrics`.
+- **Admin (`service.adminPort`, default `9090`):** Loginless admin UI, Control API (`/api/v1`), optional `/mcp`, and Prometheus `/metrics`.
 
 When exposing `trusted_proxy_listen` in-cluster, enable `networkPolicy.enabled: true` and allow ingress on `trustedProxy.from` only from your authenticating reverse proxy pod. Similarly, restrict `admin.from` to trusted networks and your Prometheus scraper.
 
@@ -70,7 +70,7 @@ Pass API keys and upstream credentials via `envFrom` referencing a Kubernetes Se
 | imagePullSecrets | list | `[]` | Optional list of imagePullSecrets for pulling from private registries. |
 | ingress.admin.annotations | object | `{}` | Annotations for the admin Ingress. |
 | ingress.admin.className | string | `""` | IngressClass name for the admin Ingress. |
-| ingress.admin.enabled | bool | `false` | Enable Ingress for the admin console (restrict to trusted networks). |
+| ingress.admin.enabled | bool | `false` | Enable Ingress for the admin UI (restrict to trusted networks). |
 | ingress.admin.hosts | list | `[]` | Hostnames routed to the admin Service. |
 | ingress.admin.tls | list | `[]` | TLS configuration for the admin Ingress. |
 | ingress.proxy.annotations | object | `{}` | Annotations for the proxy Ingress. |
@@ -109,7 +109,7 @@ Pass API keys and upstream credentials via `envFrom` referencing a Kubernetes Se
 | resources | object | `{"limits":{"memory":"512Mi"},"requests":{"cpu":"20m","memory":"32Mi"}}` | Container resource requests and limits. |
 | runtimeClassName | string | `""` | Optional RuntimeClass name for the pod. |
 | securityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}` | Container-level security context. |
-| service.adminPort | int | `9090` | Service port for the admin console, Control API, MCP, and `/metrics`. |
+| service.adminPort | int | `9090` | Service port for the admin UI, Control API, MCP, and `/metrics`. |
 | service.annotations | object | `{}` | Annotations added to all rendered Services. |
 | service.proxyPort | int | `8080` | Service port for the API-key inference proxy. |
 | service.trustedProxyPort | int | `8081` | Service port for the optional trusted-header proxy and member portal. |

@@ -311,7 +311,6 @@ export function buildQuickTestCommands(
   const payload = JSON.stringify({
     model: chatModelId,
     messages: [{ role: 'user', content: 'Say hello in one sentence.' }],
-    max_tokens: 64,
   })
   const chatLines = [`curl -fsS ${posixSingleQuote(`${target.baseURL}/chat/completions`)} \\`]
   if (target.authMode === 'api_key') {

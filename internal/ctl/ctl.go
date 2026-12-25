@@ -339,25 +339,12 @@ func (r runner) cmdUserRename(ctx context.Context, args []string) error {
 		return errUsage("usage: user rename <user> <name>")
 	}
 	name := strings.Join(args[1:], " ")
-	resp, err := r.client.RenameUserWithResponse(ctx, args[0], api.RenameUserJSONRequestBody{Name: name})
+	resp, err := r.client.UpdateUserWithResponse(ctx, args[0], api.UpdateUserJSONRequestBody{Name: &name})
 	if err != nil {
 		return err
 	}
-	if err := r.checkStatus(resp.StatusCode(), resp.Body); err != nil {
-		return err
-	}
-	if r.opts.asJSON {
-		_, err = fmt.Fprintf(r.stdout, "%s\n", strings.TrimSpace(string(resp.Body)))
 
-		return err
-	}
-	storedName := name
-	if resp.JSON200 != nil && resp.JSON200.Name != "" {
-		storedName = resp.JSON200.Name
-	}
-	_, err = fmt.Fprintf(r.stdout, "Renamed %s to %s\n", args[0], storedName)
-
-	return err
+	return r.checkStatus(resp.StatusCode(), resp.Body)
 }
 
 func (r runner) cmdUserAccess(ctx context.Context, args []string) error {
@@ -433,10 +420,10 @@ func (r runner) cmdUserPause(ctx context.Context, args []string) error {
 }
 
 func (r runner) cmdClient(ctx context.Context, args []string) error {
-	if len(args) != 2 || args[0] != "revoke" {
-		return errUsage("usage: client revoke <id>")
+	if len(args) != 2 || args[0] != "delete" {
+		return errUsage("usage: client delete <id>")
 	}
-	resp, err := r.client.RevokeClientKeyWithResponse(ctx, args[1])
+	resp, err := r.client.DeleteClientWithResponse(ctx, args[1])
 	if err != nil {
 		return err
 	}
@@ -522,7 +509,7 @@ func (r runner) cmdModelToggle(ctx context.Context, verb string, args []string) 
 
 func (r runner) cmdRequest(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errUsage("request requires a subcommand: cancel, abort")
+		return errUsage("request requires a subcommand: cancel, cancel-running")
 	}
 	switch args[0] {
 	case "cancel":
@@ -540,25 +527,25 @@ func (r runner) cmdRequest(ctx context.Context, args []string) error {
 
 		return r.checkStatus(resp.StatusCode(), resp.Body)
 
-	case "abort":
-		fs := pflag.NewFlagSet("request abort", pflag.ContinueOnError)
+	case "cancel-running":
+		fs := pflag.NewFlagSet("request cancel-running", pflag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		pool := fs.String("pool", "", "Optional pool ID")
 		if err := fs.Parse(args[1:]); err != nil {
 			return errUsage("%v", err)
 		}
 		if fs.NArg() != 0 {
-			return errUsage("usage: request abort [--pool <id>]")
+			return errUsage("usage: request cancel-running [--pool <id>]")
 		}
-		var params *api.AbortRequestsParams
+		var params *api.CancelRunningRequestsParams
 		if fs.Changed("pool") {
 			g := strings.TrimSpace(*pool)
 			if g == "" {
 				return errUsage("--pool must not be empty")
 			}
-			params = &api.AbortRequestsParams{Pool: &g}
+			params = &api.CancelRunningRequestsParams{Pool: &g}
 		}
-		resp, err := r.client.AbortRequestsWithResponse(ctx, params)
+		resp, err := r.client.CancelRunningRequestsWithResponse(ctx, params)
 		if err != nil {
 			return err
 		}
@@ -569,7 +556,7 @@ func (r runner) cmdRequest(ctx context.Context, args []string) error {
 			return writeJSON(r.stdout, resp.Body)
 		}
 		if resp.JSON200 != nil {
-			_, err = fmt.Fprintf(r.stdout, "Aborted %d requests\n", resp.JSON200.Aborted)
+			_, err = fmt.Fprintf(r.stdout, "Canceled %d requests\n", resp.JSON200.Canceled)
 			return err
 		}
 		return nil
@@ -747,12 +734,12 @@ Commands:
   user reset-budgets <user>
   user rename <user> <name>
   user delete <user>
-  client revoke <id>
+  client delete <id>
   model allow|deny (<model> | --all) [--clear-overrides]
   model access <user> <model> <allow|deny|inherit>
   model prune <model>
   request cancel <id>
-  request abort [--pool <id>]
+  request cancel-running [--pool <id>]
   activity [list] [--user ...] [--client ...] [--model ...] [--kind ...] [--endpoint ...] [--result ...] [--reason ...] [--limit N]
   activity get <id>
   usage [--range 6h|24h|7d|30d] [--group-by user|model|client|kind|endpoint] [--user <id>] [--shared]

@@ -24,7 +24,7 @@ var weeklyActivity = []float64{1, 0.6, 0.4, 0.25, 0.15}
 
 // history returns the requests of the last 30 days, oldest first.
 //
-// Each user gets as much active time as their part of the usage limits says, so the limits and the charts agree.
+// Each user gets as much active time as their part of the budgets says, so the limits and the charts agree.
 func history(now time.Time) []activity.Record {
 	records := make([]activity.Record, 0, ActivityCapacity)
 	for i, u := range users {
@@ -164,7 +164,7 @@ func toRecord(rng *rand.Rand, u user, req request, start time.Time, loaded bool)
 	case r < 0.011:
 		fail(&rec, http.StatusBadGateway, "upstream_error")
 	case r < 0.015:
-		fail(&rec, http.StatusServiceUnavailable, "server_busy")
+		fail(&rec, http.StatusServiceUnavailable, "pool_busy")
 		rec.Denied = true
 		rec.Duration, rec.LeaseDuration = 0, 0
 	}
@@ -180,7 +180,7 @@ func fail(rec *activity.Record, status int, reason string) {
 	rec.TTFT, rec.DecodeSeconds = 0, 0
 }
 
-// refusedRequests returns the attempts of a user after they reached their usage limit.
+// refusedRequests returns the attempts of a user after they reached their budget.
 func refusedRequests(u user, now time.Time) []activity.Record {
 	h := u.habits[0]
 	records := make([]activity.Record, 0, 4)
@@ -198,7 +198,7 @@ func refusedRequests(u user, now time.Time) []activity.Record {
 			Status:       http.StatusTooManyRequests,
 			Denied:       true,
 			Reason:       "budget_exceeded",
-			ReasonDetail: "Usage limit reached",
+			ReasonDetail: "Budget exceeded",
 		})
 	}
 

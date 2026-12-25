@@ -120,6 +120,47 @@ func ExtractRequestMeta(body []byte) (RequestMeta, error) {
 	}, nil
 }
 
+// OtherModels returns the models which a provider can run for a request besides the one in "model": the ones for the
+// case that the first one fails, and the ones of the tools and plugins which run at the provider.
+func OtherModels(body []byte) []string {
+	var names []string
+	add := func(raws ...json.RawMessage) {
+		for _, raw := range raws {
+			var name string
+			if json.Unmarshal(raw, &name) == nil && name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+
+	// Maps compare the keys exactly, as the providers do.
+	req := decodeAs[map[string]json.RawMessage](body)
+	add(decodeAs[[]json.RawMessage](req["models"])...)
+	for _, key := range []string{"fallbacks", "tools", "plugins"} {
+		for _, raw := range decodeAs[[]json.RawMessage](req[key]) {
+			item := decodeAs[map[string]json.RawMessage](raw)
+			for _, fields := range []map[string]json.RawMessage{
+				item, decodeAs[map[string]json.RawMessage](item["parameters"]),
+			} {
+				add(fields["model"])
+				add(decodeAs[[]json.RawMessage](fields["analysis_models"])...)
+			}
+		}
+	}
+
+	return names
+}
+
+// decodeAs returns the zero value when the JSON has another type.
+func decodeAs[T any](raw json.RawMessage) T {
+	var out, zero T
+	if json.Unmarshal(raw, &out) != nil {
+		return zero
+	}
+
+	return out
+}
+
 // ExtractMultipartModel extracts the exact "model" form field from a multipart/form-data body.
 // Duplicate keys matching "model" case-insensitively are rejected with ErrDuplicateModelKey.
 func ExtractMultipartModel(contentType string, body []byte) (string, error) {
@@ -445,23 +486,36 @@ func (o *StreamObserver) processLine(line []byte) {
 		o.parseResponsesStreamEvent(payload)
 	case EndpointMessages:
 		o.parseAnthropicStreamEvent(payload)
+	case EndpointAudioTranscriptions, EndpointImagesGenerations, EndpointImagesEdits:
+		if HasError(payload) {
+			o.summary.StreamError = true
+		}
+		if s := ParseJSONUsage(o.endpoint, payload); s.HasUsage { // only in the last event
+			o.summary.HasUsage = true
+			o.summary.InputTokens = s.InputTokens
+			o.summary.OutputTokens = s.OutputTokens
+			o.summary.Completed = true
+		}
 	case EndpointEmbeddings,
 		EndpointCountTokens,
-		EndpointAudioTranscriptions,
 		EndpointAudioSpeech,
 		EndpointRerank,
-		EndpointSystemOne,
-		EndpointImagesGenerations,
-		EndpointImagesEdits:
+		EndpointSystemOne:
 	}
 }
 
 type openAIUsage struct {
 	PromptTokens        int64 `json:"prompt_tokens"`
 	CompletionTokens    int64 `json:"completion_tokens"`
+	TotalTokens         int64 `json:"total_tokens"`
 	PromptTokensDetails *struct {
 		CachedTokens int64 `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
+}
+
+// outputTokens includes the thinking tokens, which Google counts only in total_tokens.
+func (u *openAIUsage) outputTokens() int64 {
+	return max(u.CompletionTokens, u.TotalTokens-u.PromptTokens)
 }
 
 func hasJSONError(raw json.RawMessage) bool {
@@ -472,11 +526,28 @@ func hasJSONError(raw json.RawMessage) bool {
 		!bytes.Equal(trimmed, []byte("{}"))
 }
 
+// HasError reports whether a JSON answer contains an error. OpenRouter sends one with the status 200 when a model fails
+// after the start.
+func HasError(body []byte) bool {
+	type item struct {
+		Error json.RawMessage `json:"error"`
+	}
+	resp := decodeAs[struct {
+		item
+
+		Choices []item `json:"choices"`
+	}](body)
+
+	return hasJSONError(resp.Error) ||
+		slices.ContainsFunc(resp.Choices, func(c item) bool { return hasJSONError(c.Error) })
+}
+
 func (o *StreamObserver) parseOpenAIStreamEvent(payload []byte) {
 	var ev struct {
 		Error   json.RawMessage `json:"error"`
 		Choices []struct {
-			Text  string `json:"text"`
+			Error json.RawMessage `json:"error"`
+			Text  string          `json:"text"`
 			Delta *struct {
 				Content          string            `json:"content"`
 				Reasoning        string            `json:"reasoning"`
@@ -496,6 +567,10 @@ func (o *StreamObserver) parseOpenAIStreamEvent(payload []byte) {
 	}
 
 	for _, ch := range ev.Choices {
+		if hasJSONError(ch.Error) {
+			o.summary.StreamError = true
+		}
+
 		if ch.Text != "" {
 			o.markToken()
 		}
@@ -509,7 +584,7 @@ func (o *StreamObserver) parseOpenAIStreamEvent(payload []byte) {
 	if ev.Usage != nil {
 		o.summary.HasUsage = true
 		o.summary.InputTokens = ev.Usage.PromptTokens
-		o.summary.OutputTokens = ev.Usage.CompletionTokens
+		o.summary.OutputTokens = ev.Usage.outputTokens()
 
 		if ev.Usage.PromptTokensDetails != nil {
 			o.summary.CacheReadTokens = ev.Usage.PromptTokensDetails.CachedTokens
@@ -567,10 +642,11 @@ func (o *StreamObserver) parseResponsesStreamEvent(payload []byte) {
 }
 
 type anthropicUsage struct {
-	InputTokens              *int64 `json:"input_tokens"`
-	CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
-	OutputTokens             *int64 `json:"output_tokens"`
+	InputTokens              *int64           `json:"input_tokens"`
+	CacheCreationInputTokens *int64           `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     *int64           `json:"cache_read_input_tokens"`
+	OutputTokens             *int64           `json:"output_tokens"`
+	Iterations               []anthropicUsage `json:"iterations"`
 }
 
 func (o *StreamObserver) mergeAnthropicUsage(u *anthropicUsage) {
@@ -595,6 +671,27 @@ func (o *StreamObserver) mergeAnthropicUsage(u *anthropicUsage) {
 	if u.OutputTokens != nil {
 		o.anthropicOutput = *u.OutputTokens
 	}
+
+	if len(u.Iterations) == 0 {
+		return
+	}
+
+	// The other fields leave out some of the work, such as the compaction of a long conversation.
+	o.anthropicInput, o.anthropicCacheCreation, o.anthropicCacheRead, o.anthropicOutput = 0, 0, 0, 0
+	for _, it := range u.Iterations {
+		o.anthropicInput += valueOf(it.InputTokens)
+		o.anthropicCacheCreation += valueOf(it.CacheCreationInputTokens)
+		o.anthropicCacheRead += valueOf(it.CacheReadInputTokens)
+		o.anthropicOutput += valueOf(it.OutputTokens)
+	}
+}
+
+func valueOf(n *int64) int64 {
+	if n == nil {
+		return 0
+	}
+
+	return *n
 }
 
 func (o *StreamObserver) parseAnthropicStreamEvent(payload []byte) {
@@ -610,6 +707,9 @@ func (o *StreamObserver) parseAnthropicStreamEvent(payload []byte) {
 			Thinking    string `json:"thinking"`
 			PartialJSON string `json:"partial_json"`
 		} `json:"delta"`
+		ContentBlock *struct {
+			Type string `json:"type"`
+		} `json:"content_block"`
 	}
 
 	if err := json.Unmarshal(payload, &ev); err != nil {
@@ -624,6 +724,10 @@ func (o *StreamObserver) parseAnthropicStreamEvent(payload []byte) {
 	case "message_start":
 		if ev.Message != nil {
 			o.mergeAnthropicUsage(ev.Message.Usage)
+		}
+	case "content_block_start":
+		if ev.ContentBlock != nil && ev.ContentBlock.Type == "tool_use" { // a tool can have no input
+			o.markToken()
 		}
 	case "content_block_delta":
 		if ev.Delta != nil && (ev.Delta.Text != "" || ev.Delta.Thinking != "" || ev.Delta.PartialJSON != "") {
@@ -651,7 +755,10 @@ func ParseJSONUsage(endpoint Endpoint, body []byte) Summary {
 		s := Summary{
 			HasUsage:     true,
 			InputTokens:  resp.Usage.PromptTokens,
-			OutputTokens: resp.Usage.CompletionTokens,
+			OutputTokens: resp.Usage.outputTokens(),
+		}
+		if endpoint == EndpointEmbeddings { // there is no output, and some servers send only the total
+			s.InputTokens, s.OutputTokens = max(resp.Usage.PromptTokens, resp.Usage.TotalTokens), 0
 		}
 		if resp.Usage.PromptTokensDetails != nil {
 			s.CacheReadTokens = resp.Usage.PromptTokensDetails.CachedTokens
@@ -693,7 +800,7 @@ func ParseJSONUsage(endpoint Endpoint, body []byte) Summary {
 
 		return obs.Finish()
 
-	case EndpointSystemOne, EndpointAudioTranscriptions:
+	case EndpointSystemOne, EndpointAudioTranscriptions, EndpointImagesGenerations, EndpointImagesEdits:
 		var resp struct {
 			Usage *struct {
 				InputTokens  int64 `json:"input_tokens"`
@@ -712,7 +819,7 @@ func ParseJSONUsage(endpoint Endpoint, body []byte) Summary {
 		}
 
 		return Summary{
-			HasUsage:     true,
+			HasUsage:     inTok+resp.Usage.OutputTokens > 0, // whisper-1 sends only the seconds of the audio
 			InputTokens:  inTok,
 			OutputTokens: resp.Usage.OutputTokens,
 		}
@@ -743,7 +850,7 @@ func ParseJSONUsage(endpoint Endpoint, body []byte) Summary {
 			InputTokens: inTok,
 		}
 
-	case EndpointCountTokens, EndpointAudioSpeech, EndpointImagesGenerations, EndpointImagesEdits:
+	case EndpointCountTokens, EndpointAudioSpeech:
 		return Summary{}
 	}
 

@@ -19,13 +19,13 @@ interface PortalStatusStripProps {
 function ownLevelEffect(level: AccessLevel): string {
   switch (level) {
     case 'low':
-      return 'Your requests can wait longer while the server is busy.'
+      return 'Your requests can wait longer while others use kapi.'
     case 'exclusive':
       return 'Only you can start requests.'
     case 'top':
       return 'Your requests have priority.'
     default:
-      return 'Your model stays loaded between requests, even when RAM is short.'
+      return 'Your model stays loaded between requests, even when memory is short.'
   }
 }
 
@@ -66,10 +66,10 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
         // Ignore storage restrictions.
       }
       if (wasBlocked) {
-        onNotify('ok', 'Server is available')
+        onNotify('ok', 'kapi is available')
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           try {
-            new Notification('kapi: server is available', {
+            new Notification('kapi is available', {
               body: 'Your access is available again.',
             })
           } catch {
@@ -124,7 +124,7 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
     } catch {
       // Ignore storage restrictions.
     }
-    onNotify('info', 'You will be notified when the server is available')
+    onNotify('info', 'You will be notified when kapi is available')
   }
 
   const isMultiPool = pools.length > 1
@@ -216,7 +216,7 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
                   : g.access === 'paused'
                     ? 'PAUSED'
                     : g.status === 'budget_exhausted'
-                      ? 'BUDGET LIMIT'
+                      ? 'BUDGET EXCEEDED'
                       : 'ON HOLD'
             } else if (gLevel) {
               gTone = accessLevelTone(gLevel)
@@ -256,7 +256,7 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
       <div class="status-main">
         <span class={`badge ${badgeTone}`}>{badgeText}</span>
         <InfoTip
-          text="Whether your requests can run now. When models do not fit into RAM together, users take turns, and your request waits for its turn instead of failing."
+          text="Whether your requests can run now. When models do not fit into memory together, users take turns, and your request waits for its turn instead of failing."
           label="About current status"
         />
         <span class="status-detail">{detail}</span>

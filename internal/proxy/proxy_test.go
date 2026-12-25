@@ -665,7 +665,7 @@ func TestProxyConcurrencyCapRateLimitHeadersAndSSEError(t *testing.T) {
 		return len(eng.Snapshot().ActiveRequests) == 1
 	}, 2*time.Second, 10*time.Millisecond)
 
-	// Second request hits the concurrency cap: 503 server_busy, Retry-After < 60, no X-Should-Retry, RateLimit headers.
+	// Second request hits the concurrency cap: 503 pool_busy, Retry-After < 60, no X-Should-Retry, RateLimit headers.
 	req2 := httptest.NewRequestWithContext(
 		t.Context(),
 		http.MethodPost,
@@ -682,7 +682,7 @@ func TestProxyConcurrencyCapRateLimitHeadersAndSSEError(t *testing.T) {
 	require.Equal(t, `"inference";a=0`, rec2.Header().Get("Ratelimit"))
 	body2 := rec2.Body.String()
 	require.Contains(t, body2, `"type":"server_error"`)
-	require.Contains(t, body2, `"code":"server_busy"`)
+	require.Contains(t, body2, `"code":"pool_busy"`)
 	require.NotContains(t, strings.ToLower(body2), "quota")
 	require.NotContains(t, strings.ToLower(body2), "budget")
 
@@ -1432,7 +1432,7 @@ func TestProxyJSONErrorReasonAndCancelWhileReadingBody(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, page.Events[0].Status)
 	require.Equal(t, "upstream_error", page.Events[0].Reason)
 
-	// Canceling while reading an open JSON response body records 503 request_aborted, not 502 upstream_error.
+	// Canceling while reading an open JSON response body records 503 request_canceled, not 502 upstream_error.
 	holdBody.Store(true)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
@@ -1461,7 +1461,7 @@ func TestProxyJSONErrorReasonAndCancelWhileReadingBody(t *testing.T) {
 	recent := store.Recent()
 	require.NotEmpty(t, recent)
 	require.Equal(t, http.StatusServiceUnavailable, recent[0].Status)
-	require.Equal(t, "request_aborted", recent[0].Reason)
+	require.Equal(t, "request_canceled", recent[0].Reason)
 }
 
 func TestUpstream5xxDoesNotLogResponseBody(t *testing.T) {

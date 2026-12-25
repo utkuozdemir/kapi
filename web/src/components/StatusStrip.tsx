@@ -1,13 +1,13 @@
 import { useState } from 'preact/hooks'
 
 import {
-  abortableRequests,
+  cancelableRequests,
   accessLevelHint,
   accessLevelLabel,
   accessLevelTone,
   raisedAccessLevels,
 } from '../accessLevels'
-import { apiRequest, type Status, type UserAccessLevel } from '../api'
+import { apiRequest, type ConfigSummary, type Status, type UserAccessLevel } from '../api'
 import { formatClockWithRemaining, formatTokens } from '../format'
 import { runningRequests } from '../pools'
 import { CapacityPopover } from './CapacityPopover'
@@ -16,6 +16,7 @@ import { LiveHoverCard } from './LiveHoverCard'
 
 interface StatusStripProps {
   status: Status
+  config: ConfigSummary | null
   nowMs: number
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
@@ -35,10 +36,11 @@ function accessDetail(raised: UserAccessLevel[], nowMs: number): string {
   return `${raised.map((l) => `${l.user_name}: ${accessLevelLabel(l.level)}`).join(', ')}.`
 }
 
-export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: StatusStripProps) {
+export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavigate }: StatusStripProps) {
   const [busy, setBusy] = useState(false)
 
   const pools = status.pools
+  const isManaged = (poolId: string) => config?.pools.find((p) => p.id === poolId)?.managed ?? false
   const queue = status.queue ?? []
   const totalQueued = queue.length
   const isMultiPool = pools.length > 1
@@ -97,12 +99,12 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
     }
   }
 
-  const abortRequests = async (poolId?: string) => {
+  const cancelRequests = async (poolId?: string) => {
     setBusy(true)
     try {
       const qs = poolId ? `?pool=${encodeURIComponent(poolId)}` : ''
-      const result = await apiRequest<{ aborted: number }>('DELETE', `/requests${qs}`)
-      onNotify('info', `Aborted ${result.aborted} request(s)`)
+      const result = await apiRequest<{ canceled: number }>('DELETE', `/requests${qs}`)
+      onNotify('info', `Canceled ${result.canceled} request(s)`)
       await onRefresh()
     } catch (err: unknown) {
       onNotify('err', err instanceof Error ? err.message : String(err))
@@ -128,13 +130,13 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
     )
   }
 
-  const othersRunning = abortableRequests(status).length
+  const othersRunning = cancelableRequests(status).length
 
   const stateTip = maint.enabled
     ? 'Maintenance rejects new inference with HTTP 503 while active requests finish.'
     : access
       ? accessLevelHint(access.level)
-      : 'All allowed users can run inference. They take turns when their models do not fit into RAM together.'
+      : 'All allowed users can run inference. They take turns when their models do not fit into memory together.'
 
   return (
     <>
@@ -156,12 +158,12 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
               gTone = accessLevelTone(gAccess.level)
               gBadge = accessBadge(gRaised)
             }
-            const abortable = abortableRequests(status, g.id).length
+            const cancelable = cancelableRequests(status, g.id).length
             return (
               <div
                 key={g.id}
                 style={{
-                  border: '1px solid var(--border)',
+                  border: '1px solid var(--line)',
                   borderRadius: '6px',
                   padding: '0.6rem 0.75rem',
                   display: 'flex',
@@ -176,6 +178,7 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
                 <div class="muted num" style={{ fontSize: '0.78rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
                   <CapacityPopover
                     pool={g}
+                    managed={isManaged(g.id)}
                     isMultiPool={true}
                     align="left"
                     onRefresh={onRefresh}
@@ -186,14 +189,14 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
                 {!maint.enabled && (
                   <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.15rem' }}>
                     {endButton(g.id, gRaised)}
-                    {abortable > 0 && (
+                    {cancelable > 0 && (
                       <button
                         type="button"
                         class="btn sm danger"
                         disabled={busy}
-                        onClick={() => void abortRequests(g.id)}
+                        onClick={() => void cancelRequests(g.id)}
                       >
-                        {gAccess ? 'Abort others' : 'Abort requests'} ({abortable})
+                        {gAccess ? 'Cancel others' : 'Cancel requests'} ({cancelable})
                       </button>
                     )}
                   </div>
@@ -263,6 +266,7 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
         {!isMultiPool && pools[0] ? (
           <CapacityPopover
             pool={pools[0]}
+            managed={isManaged(pools[0].id)}
             isMultiPool={false}
             onRefresh={onRefresh}
             onNotify={onNotify}
@@ -281,16 +285,16 @@ export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: 
         )}
 
         {maint.enabled && status.requests.length > 0 && (
-          <button type="button" class="btn sm danger" disabled={busy} onClick={() => void abortRequests()}>
-            Abort requests ({status.requests.length})
+          <button type="button" class="btn sm danger" disabled={busy} onClick={() => void cancelRequests()}>
+            Cancel requests ({status.requests.length})
           </button>
         )}
 
         {!maint.enabled && access && (
           <>
             {othersRunning > 0 && (
-              <button type="button" class="btn sm danger" disabled={busy} onClick={() => void abortRequests()}>
-                Abort others ({othersRunning})
+              <button type="button" class="btn sm danger" disabled={busy} onClick={() => void cancelRequests()}>
+                Cancel others ({othersRunning})
               </button>
             )}
             {endButton(pools[0].id, raised)}

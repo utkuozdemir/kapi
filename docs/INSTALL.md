@@ -8,7 +8,7 @@
 | [Kubernetes](#kubernetes) | [Helm chart](#kubernetes) |
 | [Windows](#windows) | [binary](#windows) |
 
-`kapi` needs a config file with the address of your AI server, one user and one client. Start with [examples/minimal.yaml](../examples/minimal.yaml) and set the keys in it. All settings are in [CONFIGURE.md](CONFIGURE.md).
+You can start `kapi` without a config, and add your AI server and users in the admin UI. `kapi` saves them in `state.yaml` in the current folder, `--state-file` sets another path. To use a config file instead, start with [examples/minimal.yaml](../examples/minimal.yaml) and set the keys in it. All settings are in [CONFIGURE.md](CONFIGURE.md).
 
 To look around without a config, run `kapi --demo`.
 

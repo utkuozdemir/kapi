@@ -733,7 +733,7 @@ export interface components {
             /** Format: date-time */
             oldest_at?: string;
             bucket_seconds: number;
-            server: components["schemas"]["SharedUsageSummary"];
+            everyone: components["schemas"]["SharedUsageSummary"];
             self?: components["schemas"]["SharedSelfUsage"];
             timeseries: components["schemas"]["SharedUsageTimeseries"];
             leaderboard: components["schemas"]["SharedUserEntry"][];

@@ -1,6 +1,6 @@
 # Two machines which have some of the same models.
 #
-# Each machine has its own memory, so each server gets its own pool and its own queue.
+# Each machine has its own memory, so each upstream gets its own pool and its own queue.
 # This is the default, and no pools have to be declared.
 
 admin_listen: 127.0.0.1:9090 # the admin UI has no login
@@ -16,15 +16,15 @@ upstreams:
     type: ollama
     url: http://192.0.2.20:11434
 
-# A name such as qwen3-30b leads to the first server in this list which has the model.
-# mac/qwen3-30b and desktop/qwen3-30b always lead to the named server.
+# A name such as qwen3-30b leads to the first upstream in this list which has the model.
+# mac/qwen3-30b and desktop/qwen3-30b always lead to the named upstream.
 default_upstreams: [mac, desktop]
 
 # Optional limits for one of the machines.
 pools:
   desktop:
     max_concurrent_requests: 2
-    memory: 24GiB # needed when the server does not report how much memory it can use
+    memory: 24GiB # needed when the upstream does not report how much memory it can use
 
 models:
   mac/qwen3-30b:

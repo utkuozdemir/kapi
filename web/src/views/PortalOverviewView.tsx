@@ -17,7 +17,7 @@ import { ModelRuntimeBadge } from '../components/ModelRuntimeBadge'
 import { OverviewPulse } from '../components/OverviewPulse'
 import { ReasonPill } from '../components/ReasonPill'
 import { exhaustedBudgetSummary } from '../budgets'
-import { UsageLimitsCard } from '../components/UsageLimitsCard'
+import { BudgetsCard } from '../components/BudgetsCard'
 import {
   computeScoreRanges,
   formatAge,
@@ -277,7 +277,7 @@ export function PortalOverviewView({
     return map
   }, [myUsage7d])
 
-  const serverModelPerf = useMemo(() => {
+  const totalModelPerf = useMemo(() => {
     const map = new Map<string, ModelPerfSummary>()
     for (const m of shared7d?.models ?? []) {
       map.set(m.model, m)
@@ -371,7 +371,7 @@ export function PortalOverviewView({
                   ? `On hold in ${heldPools.join(', ')}`
                   : status.pools.some((p) => p.access_level)
                   ? 'Level set by an admin'
-                  : 'Users share the server equally'}
+                  : 'Users share kapi equally'}
           </div>
         </div>
 
@@ -425,7 +425,7 @@ export function PortalOverviewView({
           <div class="kpi-label">
             Active Now
             <InfoTip
-              text="Users with a running request on the servers which you can use."
+              text="Users with a running request on the upstreams which you can use."
               label="About active users"
             />
           </div>
@@ -436,7 +436,7 @@ export function PortalOverviewView({
             )}
           </div>
           <div class="kpi-sub">
-            {status.active_users.length > 0 ? status.active_users.join(', ') : 'Server idle'}
+            {status.active_users.length > 0 ? status.active_users.join(', ') : 'Nobody'}
           </div>
         </div>
       </div>
@@ -557,7 +557,7 @@ export function PortalOverviewView({
         )}
       </section>
 
-      <UsageLimitsCard budgets={status.me.budgets} nowMs={nowMs} />
+      <BudgetsCard budgets={status.me.budgets} nowMs={nowMs} />
 
       <OverviewPulse
         mode={previewMode ? 'preview' : 'portal'}
@@ -573,15 +573,15 @@ export function PortalOverviewView({
               Ready Right Now
               <span class="tab-count num">{loadedModels.length}</span>
               <InfoTip
-                text="Enabled models currently resident in upstream RAM for the fastest first token."
+                text="Enabled models currently in the memory of their upstream for the fastest first token."
                 label="About ready right now"
               />
             </h2>
-            <span class="muted">Resident in RAM</span>
+            <span class="muted">In memory</span>
           </div>
           <div class="warm-strip">
             {loadedModels.map((m) => {
-              const perf = serverModelPerf.get(m.id)
+              const perf = totalModelPerf.get(m.id)
               return (
                 <button
                   key={m.id}
@@ -924,7 +924,7 @@ export function PortalOverviewView({
         status={status}
         scoreRanges={scoreRanges}
         myStats={selectedModel ? myModelPerf.get(selectedModel.id) : undefined}
-        serverStats={selectedModel ? serverModelPerf.get(selectedModel.id) : undefined}
+        totalStats={selectedModel ? totalModelPerf.get(selectedModel.id) : undefined}
         onClose={() => setSelectedModel(null)}
         onNavigate={onNavigate}
       />

@@ -352,7 +352,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
   const theme = useMemo(() => readChartTheme(), [params.shared, themeVersion]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeReport = params.shared ? sharedReport : adminReport
-  const summary = params.shared ? sharedReport?.server : adminReport?.summary
+  const summary = params.shared ? sharedReport?.everyone : adminReport?.summary
   const models = activeReport?.models ?? []
   const kinds = activeReport?.kinds ?? []
 
@@ -400,7 +400,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
           },
           series: [
             {
-              name: 'Server cache hit rate',
+              name: 'Cache hit rate of all users',
               type: 'line',
               data: rates,
               smooth: 0.35,
@@ -429,7 +429,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
       const selfTs = sharedReport?.self?.timeseries
       const sharedSeries: NonNullable<ECOption['series']> = [
         {
-          name: isTokens ? 'Server tokens' : 'Server requests',
+          name: isTokens ? 'Tokens of all users' : 'Requests of all users',
           type: 'bar',
           barMaxWidth: 28,
           itemStyle: { color: theme.info, borderRadius: [3, 3, 0, 0] },
@@ -1119,7 +1119,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
               value={params.previewUser}
               onChange={(e) => updateParams({ previewUser: (e.currentTarget as HTMLSelectElement).value })}
             >
-              <option value="">Server-wide (anonymous)</option>
+              <option value="">All users (anonymous)</option>
               {status.users.map((u) => (
                 <option key={u.id} value={u.id}>
                   Preview as {u.name}
@@ -1461,7 +1461,7 @@ export function UsageView({ status, portalStatus, previewMode = false, search, o
                   <InfoTip
                     text={
                       params.shared
-                        ? 'Compare anonymized usage across users. Other users are anonymized server-side as User #1, User #2, etc.'
+                        ? 'Compare anonymized usage across users. Other users appear only as User #1, User #2, etc.'
                         : 'Compare usage across users. Click a bar to filter Activity for that user.'
                     }
                     label="About user leaderboard"

@@ -19,26 +19,30 @@ The AI server itself should not be reachable for your users, because users could
 
 ## What kapi stores
 
-- **Never:** prompts, answers and API keys in plain text. They also do not appear in the log.
+- **Never:** prompts, answers and the API keys of your users in plain text. They also do not appear in the log.
 - **Request history:** time, user, client, model, status, duration and token counts. By default, it is only in memory. With `storage.path`, it is in a SQLite file, for 30 days by default.
-- **State file:** what admins changed, users who were added automatically, and hashes of the keys which users created in the portal.
+- **State file:** what admins changed in the UI, and hashes of the API keys of users. When you add an upstream with an API key in the UI, the file contains this key in plain text, because `kapi` must send it. Only the user who runs `kapi` can read the file. Protect your backups of it too.
 
 API keys in your own config are in plain text. Put them into a separate file or into environment variables, see [CONFIGURE.md](CONFIGURE.md#secrets).
 
 ## Connections to the outside
 
-`kapi` connects only to the AI servers in your config. It sends no telemetry and does not look for updates.
+`kapi` connects only to the upstreams which you add. It sends no telemetry and does not look for updates.
+
+Providers such as OpenRouter are on the internet, so the prompts leave your network. `kapi` sends a request there only when it names a model of this provider. It does not add the name, the address or the API key of the user. What the client itself writes into a request, such as the field `user`, goes to the provider.
+
+The admin UI never shows the API key of an upstream again. When you change the address of an upstream, enter the key again, because `kapi` never sends a saved key to a new address.
 
 ## What users see
 
-Members see only the models which they can use, and the servers and pools of these models. A request for another model gets the same answer as a request for a model which does not exist.
+Members see only the models which they can use, and the upstreams and pools of these models. A request for another model gets the same answer as a request for a model which does not exist.
 
-The headers and error messages of an AI server go to the user without changes. For a paid API, they can contain details of your account, such as an organization name or the remaining quota.
+Users do not get answers about your account at a provider, such as an organization name, the remaining quota or a wrong key. They get a short message of `kapi`, and you see the reason in the activity. Other errors of an upstream go to the user without changes.
 
 In the portal, the names of other users are hidden. Users see that somebody has a higher access level, and how much everyone uses together, but not who.
 
 ## Limits of this model
 
-- Users are trusted to a degree. `kapi` divides a server fairly between people who know each other. It is not made for a public service.
+- Users are trusted to a degree. `kapi` divides the models fairly between people who know each other. It is not made for a public service.
 - An admin of the AI server can see the prompts there. `kapi` cannot change that.
-- Limits are checked when a request starts. A running request can go over a limit.
+- Budgets are checked when a request starts. A running request can go over a budget.

@@ -24,7 +24,7 @@ func NewHandler(apiHandler http.Handler, version string, role config.MCPRole) (h
 	if role == "" {
 		return nil, nil //nolint:nilnil // nil handler means that MCP is off
 	}
-	if role != config.MCPRoleViewer && role != config.MCPRoleOperator {
+	if role != config.MCPRoleViewer && role != config.MCPRoleOperator && role != config.MCPRoleAdmin {
 		return nil, fmt.Errorf("invalid mcp role %q", role)
 	}
 
@@ -42,8 +42,11 @@ func NewHandler(apiHandler http.Handler, version string, role config.MCPRole) (h
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "kapi", Version: version}, nil)
 	registerReadTools(srv, client)
-	if role == config.MCPRoleOperator {
+	if role != config.MCPRoleViewer {
 		registerWriteTools(srv, client)
+	}
+	if role == config.MCPRoleAdmin {
+		registerAdminTools(srv, client)
 	}
 
 	streamHandler := mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
@@ -277,7 +280,7 @@ type poolIDInput struct {
 	Pool string `json:"pool" jsonschema:"Pool ID"`
 }
 
-type abortRequestsInput struct {
+type cancelRunningRequestsInput struct {
 	Pool *string `json:"pool,omitempty" jsonschema:"Optional pool ID"`
 }
 
@@ -296,7 +299,7 @@ type userIDInput struct {
 }
 
 type clientIDInput struct {
-	ID string `json:"id" jsonschema:"Runtime client ID to revoke"`
+	ID string `json:"id" jsonschema:"Client ID"`
 }
 
 type modelAccessInput struct {
@@ -393,46 +396,6 @@ func registerMaintenanceTools(
 	})
 }
 
-func registerProvisionedUserTools(
-	srv *mcp.Server,
-	client *api.ClientWithResponses,
-	writeAnn *mcp.ToolAnnotations,
-	destructiveAnn *mcp.ToolAnnotations,
-) {
-	type userIDInput struct {
-		User string `json:"user" jsonschema:"auto-provisioned user ID"`
-	}
-	type renameUserInput struct {
-		User string `json:"user" jsonschema:"auto-provisioned user ID"`
-		Name string `json:"name" jsonschema:"new display name"`
-	}
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "rename_user",
-		Description: "Rename an auto-provisioned user's display name.",
-		Annotations: writeAnn,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in renameUserInput) (*mcp.CallToolResult, any, error) {
-		resp, err := client.RenameUserWithResponse(ctx, in.User, api.RenameUserJSONRequestBody{Name: in.Name})
-		if err != nil {
-			return nil, nil, err
-		}
-
-		return jsonResult(resp.StatusCode(), resp.Body)
-	})
-
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "delete_user",
-		Description: "Remove an auto-provisioned user and its owned runtime state.",
-		Annotations: destructiveAnn,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in userIDInput) (*mcp.CallToolResult, any, error) {
-		resp, err := client.DeleteUserWithResponse(ctx, in.User)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		return jsonResult(resp.StatusCode(), resp.Body)
-	})
-}
-
 func registerUserAndModelTools(
 	srv *mcp.Server,
 	client *api.ClientWithResponses,
@@ -494,21 +457,6 @@ func registerUserAndModelTools(
 		Annotations: destructiveAnn,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in userIDInput) (*mcp.CallToolResult, any, error) {
 		resp, err := client.ResetUserBudgetsWithResponse(ctx, in.User)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		return jsonResult(resp.StatusCode(), resp.Body)
-	})
-
-	registerProvisionedUserTools(srv, client, writeAnn, destructiveAnn)
-
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "revoke_client_key",
-		Description: "Revoke a runtime-created portal API key client.",
-		Annotations: destructiveAnn,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in clientIDInput) (*mcp.CallToolResult, any, error) {
-		resp, err := client.RevokeClientKeyWithResponse(ctx, in.ID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -580,11 +528,11 @@ func registerUserAndModelTools(
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "abort_requests",
+		Name:        "cancel_running_requests",
 		Description: "Cancel running requests. Except during maintenance, requests of users with high, top or exclusive access keep running, or only those of the user with exclusive access. Waiting requests are not canceled.",
 		Annotations: destructiveAnn,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in abortRequestsInput) (*mcp.CallToolResult, any, error) {
-		resp, err := client.AbortRequestsWithResponse(ctx, &api.AbortRequestsParams{
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cancelRunningRequestsInput) (*mcp.CallToolResult, any, error) {
+		resp, err := client.CancelRunningRequestsWithResponse(ctx, &api.CancelRunningRequestsParams{
 			Pool: normalizeOptionalString(in.Pool),
 		})
 		if err != nil {

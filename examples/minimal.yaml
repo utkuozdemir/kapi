@@ -4,7 +4,7 @@
 admin_listen: "127.0.0.1:9090" # the admin UI has no login
 
 upstreams:
-  mac: # the ID of the server, part of the full name of its models
+  mac: # the ID of the upstream, part of the full name of its models
     type: ollama # or omlx, lmstudio, llamacpp, vllm, sglang, generic
     url: http://127.0.0.1:11434
 

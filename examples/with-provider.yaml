@@ -1,0 +1,41 @@
+# An AI server at home and a provider. For OpenAI, Anthropic or Google,
+# set the type to openai, anthropic or google.
+#
+# Set the key in an environment variable:
+#
+#   export KAPI_UPSTREAMS__OPENROUTER__API_KEY="..."
+
+admin_listen: 127.0.0.1:9090 # the admin UI has no login
+state_file: /var/lib/kapi/state.yaml
+
+upstreams:
+  home:
+    type: ollama
+    url: http://127.0.0.1:11434
+  openrouter:
+    type: openrouter
+    models: ["anthropic/*", "openai/*"] # without this, kapi offers all models
+    default_member_access: deny # members see a model only after you turn it on for them
+
+# The provider is not in this list, so it gets requests only for full names such as openrouter/openai/some-model.
+# A request never goes there because the AI server at home is busy or off.
+default_upstreams: [home]
+
+policy:
+  default_member_access: allow # for the models at home
+
+users:
+  alice:
+    name: Alice
+    role: admin
+  bob:
+    name: Bob
+    role: member
+
+clients:
+  alice_cli:
+    user: alice
+    key: replace-with-alice-key
+  bob_cli:
+    user: bob
+    key: replace-with-bob-key

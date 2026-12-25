@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,11 +34,13 @@ type memberView struct {
 	reg     *prometheus.Registry
 	trusted http.Handler
 	proxy   http.Handler
+	lists   *atomic.Int64 // requests for a model list
 }
 
 func newMemberView(t *testing.T) *memberView {
 	t.Helper()
 
+	var lists atomic.Int64
 	upstream := func(models ...string) config.UpstreamConfig {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -46,6 +49,7 @@ func newMemberView(t *testing.T) *memberView {
 
 				return
 			}
+			lists.Add(1)
 			var items []string
 			for _, m := range models {
 				items = append(items, fmt.Sprintf(`{"id":%q}`, m))
@@ -89,7 +93,7 @@ func newMemberView(t *testing.T) *memberView {
 	require.NoError(t, err)
 	as, err := admin.New(eng, reg, act, logger)
 	require.NoError(t, err)
-	as.SetMeta(admin.Meta{Models: cfg.Models, Config: &cfg})
+	as.SetMeta(admin.Meta{Config: &cfg})
 	ps.SetPortalHandler(func(w http.ResponseWriter, r *http.Request, id proxy.TrustedIdentity) {
 		as.ServePortal(w, r, admin.PortalCaller{
 			UserID: id.UserID, UserName: id.UserName, ClientID: id.ClientID, Role: id.Role,
@@ -101,7 +105,9 @@ func newMemberView(t *testing.T) *memberView {
 		{User: "bob", Model: "home/open", Access: policy.ModelAccessAllow},
 	}))
 
-	return &memberView{eng: eng, act: act, reg: reg, trusted: ps.TrustedHeaderHandler(), proxy: ps.Handler()}
+	return &memberView{
+		eng: eng, act: act, reg: reg, trusted: ps.TrustedHeaderHandler(), proxy: ps.Handler(), lists: &lists,
+	}
 }
 
 func (v *memberView) bob(
@@ -182,6 +188,106 @@ func TestMemberCannotTellHiddenFromUnknownModels(t *testing.T) {
 					)
 				}
 			}
+		})
+	}
+}
+
+// The answer is also the same when an admin takes the access away while the request waits.
+// A faster answer would show that the model exists.
+func TestHiddenModelAsksTheUpstreamsLikeAnUnknownOne(t *testing.T) {
+	t.Parallel()
+
+	for _, model := range []string{"home/hidden-1", "home/unknown"} {
+		v := newMemberView(t)
+		before := v.lists.Load()
+		rec := v.bob(t, v.proxy, http.MethodPost, "/v1/chat/completions", "application/json",
+			[]byte(`{"model":"`+model+`"}`))
+		require.Equal(t, http.StatusNotFound, rec.Code)
+		require.Equal(t, before+3, v.lists.Load(), model)
+	}
+}
+
+func TestLosingAccessInTheQueueLooksLikeAnUnknownModel(t *testing.T) {
+	t.Parallel()
+
+	v := newMemberView(t)
+	require.NoError(t, v.eng.SetPoolCapacity("home", 1, nil))
+	_, lease := v.eng.Admit("hidden_admin", "hidden_admin_cli", "home/hidden-1", nil)
+	t.Cleanup(lease.Release)
+
+	ct, body := modelRequest(t, false, "open")
+	waiting := make(chan *httptest.ResponseRecorder, 1)
+	go func() { waiting <- v.bob(t, v.proxy, http.MethodPost, "/v1/chat/completions", ct, body) }()
+	require.Eventually(
+		t,
+		func() bool { return len(v.eng.Snapshot().QueuedRequests) == 1 },
+		time.Second,
+		time.Millisecond,
+	)
+	require.NoError(t, v.eng.SetUserModelAccessBatch([]policy.UserModelAccessRule{
+		{User: "bob", Model: "home/open", Access: policy.ModelAccessDeny},
+	}))
+	refused := <-waiting
+
+	ct, body = modelRequest(t, false, "absent")
+	absent := v.bob(t, v.proxy, http.MethodPost, "/v1/chat/completions", ct, body)
+	require.Equal(t, http.StatusNotFound, refused.Code)
+	require.Equal(t, strings.ReplaceAll(absent.Body.String(), "absent", "open"), refused.Body.String())
+	require.Equal(t, absent.Header(), refused.Header())
+
+	v.act.Flush()
+	for _, ev := range v.act.Query(activity.Query{Limit: 10}).Events {
+		require.Empty(t, ev.Upstream)
+		require.Contains(t, []string{"open", "absent"}, ev.Model)
+	}
+}
+
+// An upstream which has not answered yet is visible only to users who could use its models.
+func TestUnansweredUpstreamInTheModelList(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		access config.MemberAccess
+		want   int
+	}{
+		"only admins": {config.MemberAccessDeny, http.StatusOK},
+		"members":     {config.MemberAccessAllow, http.StatusBadGateway},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.Default()
+			cfg.Upstreams = map[string]config.UpstreamConfig{
+				"down": {URL: "http://127.0.0.1:1", DefaultMemberAccess: tc.access, Models: []string{"a"}},
+			}
+			cfg.Users = map[string]config.UserConfig{"bob": {Name: "Bob", Role: config.RoleMember}}
+			cfg.Clients = map[string]config.ClientConfig{"bob_cli": {User: "bob", Key: "sk-bob"}}
+			eng, err := policy.New(cfg, "", time.Now)
+			require.NoError(t, err)
+			act := activity.NewStore(10, time.Now)
+			t.Cleanup(func() { _ = act.Close() })
+			ps, err := proxy.New(
+				cfg, eng, metrics.New(eng, prometheus.NewRegistry()), act, slog.New(slog.DiscardHandler),
+			)
+			require.NoError(t, err)
+
+			v := &memberView{}
+			require.Equal(t, tc.want, v.bob(t, ps.Handler(), http.MethodGet, "/v1/models", "", nil).Code)
+			require.Equal(t, tc.want == http.StatusBadGateway,
+				v.bob(t, ps.Handler(), http.MethodGet, "/v1/models/down/a", "", nil).Code == http.StatusBadGateway)
+			require.Equal(
+				t,
+				http.StatusNotFound,
+				v.bob(
+					t,
+					ps.Handler(),
+					http.MethodGet,
+					"/v1/models/down/b",
+					"",
+					nil,
+				).Code,
+				"not offered by the upstream",
+			)
 		})
 	}
 }

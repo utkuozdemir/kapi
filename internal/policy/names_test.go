@@ -185,3 +185,21 @@ func FuzzLookupModel(f *testing.F) {
 		require.Equal(t, id, again)
 	})
 }
+
+func TestAccessToAModelWhichIsNotOffered(t *testing.T) {
+	cfg := testConfig()
+	cfg.Policy.DefaultMemberAccess = config.MemberAccessDeny
+	statePath := filepath.Join(t.TempDir(), "state.yaml")
+	eng, err := policy.New(cfg, statePath, time.Now)
+	require.NoError(t, err)
+	require.False(t, eng.CanUseAnyUpstream("bob"))
+	eng.UpdateDiscoveredModels([]string{"mac/qwen"})
+	require.NoError(t, eng.SetModelMemberEnabled("mac/qwen", true))
+	require.True(t, eng.CanUseAnyUpstream("bob"))
+
+	cfg.Upstreams["mac"] = config.UpstreamConfig{URL: "http://127.0.0.1:8000", Models: []string{"llama"}}
+	eng, err = policy.New(cfg, statePath, time.Now)
+	require.NoError(t, err)
+	require.False(t, eng.CanUseAnyUpstream("bob"))
+	require.True(t, eng.CanUseAnyUpstream("alice"))
+}

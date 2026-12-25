@@ -55,11 +55,11 @@ func TestMultiPoolAdminAndPortalAPI(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/v1/requests?pool=ghost", nil)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 unknown pool on abort, got %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 404 unknown pool on cancel, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// ConfigSummary includes pools with real caps.
-	cs := BuildConfigSummary(&cfg)
+	cs := BuildConfigSummary(&cfg, &cfg)
 	if len(cs.Pools) != 2 {
 		t.Fatalf("expected 2 pools in ConfigSummary, got %+v", cs.Pools)
 	}

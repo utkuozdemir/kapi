@@ -60,7 +60,7 @@ func TestPolicyPrecedence(t *testing.T) {
 	requireDenied("alice", "mac/m1", http.StatusServiceUnavailable, "maintenance")
 }
 
-func TestAbortKeepsRequestsOfUserWithRaisedAccess(t *testing.T) {
+func TestCancelKeepsRequestsOfUserWithRaisedAccess(t *testing.T) {
 	eng, err := policy.New(testConfig(), "", time.Now)
 	require.NoError(t, err)
 	eng.UpdateDiscoveredModels([]string{"mac/m1"})
@@ -74,12 +74,12 @@ func TestAbortKeepsRequestsOfUserWithRaisedAccess(t *testing.T) {
 	_, aliceLease := eng.Admit("alice", "alice_cli", "mac/m1", aliceCancel)
 	defer aliceLease.Release()
 
-	require.Equal(t, 1, eng.AbortRequests())
+	require.Equal(t, 1, eng.CancelRunningRequests())
 	require.Error(t, carolCtx.Err())
 	require.NoError(t, aliceCtx.Err())
 
 	require.NoError(t, eng.SetMaintenance(true, ""))
-	eng.AbortRequests()
+	eng.CancelRunningRequests()
 	require.Error(t, aliceCtx.Err())
 }
 
@@ -125,7 +125,7 @@ func applyFuzzPolicyAction(
 	case 11:
 		_ = eng.SetPoolCapacity("mac", int(op/18), new(dur))
 	case 12:
-		_ = eng.AbortRequests()
+		_ = eng.CancelRunningRequests()
 	case 13:
 		modes := []policy.ModelAccess{
 			policy.ModelAccessInherit,
@@ -341,7 +341,7 @@ func TestConcurrencyCapAndRetryAfterPacing(t *testing.T) {
 	require.False(t, decAdmin.Allowed)
 	require.Nil(t, lAdmin)
 	require.Equal(t, http.StatusServiceUnavailable, decAdmin.HTTPStatus)
-	require.Equal(t, "server_busy", decAdmin.Reason)
+	require.Equal(t, "pool_busy", decAdmin.Reason)
 	require.GreaterOrEqual(t, decAdmin.RetryAfterSeconds, 3)
 	require.LessOrEqual(t, decAdmin.RetryAfterSeconds, 15)
 	require.Equal(t, 2, decAdmin.ConcurrencyLimit)

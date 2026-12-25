@@ -45,7 +45,7 @@ export function UpstreamChip({
   if (upstreams.length === 1) {
     const single = upstreams[0]
     const typeLabel = upstreamTypeLabel(single.type)
-    const label = `${typeLabel} · ${single.name}`
+    const label = typeLabel === single.name ? single.name : `${typeLabel} · ${single.name}`
     const modelCount = single.model_count
     const title = single.error
       ? `Unreachable: ${single.error}`

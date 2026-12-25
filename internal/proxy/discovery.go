@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -28,10 +26,19 @@ type upstreamModels struct {
 	rawItems map[string]json.RawMessage // by the full name
 }
 
-// RefreshModels asks all upstreams for their models. The answer of each one is used at once, so a slow upstream does
-// not hold back the others.
+// RefreshModels asks the upstreams for their models, providers only every providerRefreshInterval. The answer of each one
+// is used at once, so a slow upstream does not hold back the others.
 func (s *Server) RefreshModels(ctx context.Context) error {
-	return s.refreshUpstreams(ctx, s.upstreams)
+	return s.refreshUpstreams(ctx, s.targetsToAsk(func(t *upstreamTarget) bool {
+		return !t.isProvider() || s.failing[t.id] || time.Since(t.refreshedAt) >= providerRefreshInterval
+	}))
+}
+
+func (s *Server) targetsToAsk(ask func(t *upstreamTarget) bool) []*upstreamTarget {
+	s.modelsMu.RLock()
+	defer s.modelsMu.RUnlock()
+
+	return slices.DeleteFunc(slices.Clone(s.upstreams), func(t *upstreamTarget) bool { return !ask(t) })
 }
 
 func (s *Server) refreshUpstreams(ctx context.Context, targets []*upstreamTarget) error {
@@ -54,6 +61,10 @@ func (s *Server) refreshUpstream(ctx context.Context, target *upstreamTarget) er
 	s.modelsMu.Lock()
 	defer s.modelsMu.Unlock()
 
+	if !slices.Contains(s.upstreams, target) {
+		return nil // removed or changed in the meantime
+	}
+
 	wasFailing := s.failing[target.id]
 	s.failing[target.id] = err != nil
 	if err != nil {
@@ -61,10 +72,10 @@ func (s *Server) refreshUpstream(ctx context.Context, target *upstreamTarget) er
 		if !wasFailing {
 			s.logger.Warn("upstream does not list its models", "upstream", target.id, "error", err)
 		}
-		if target.upType == "llamacpp" {
+		if target.cfg.Type == "llamacpp" {
 			s.engine.ClearUpstreamRuntime(target.id)
 		}
-		s.engine.RecordUpstreamHealth(target.id, false, 0, errors.Unwrap(err).Error())
+		s.engine.RecordUpstreamHealth(target.id, false, 0, explainCheckError(target, errors.Unwrap(err)))
 
 		return err
 	}
@@ -72,52 +83,16 @@ func (s *Server) refreshUpstream(ctx context.Context, target *upstreamTarget) er
 		s.logger.Info("upstream lists its models again", "upstream", target.id)
 	}
 
+	answer = answer.offeredBy(target)
+	target.refreshedAt = time.Now()
 	s.lastModels[target.id] = answer
-	var all []policy.DiscoveredModel
-	for _, t := range s.upstreams {
-		all = append(all, s.lastModels[t.id].models...)
-	}
-	s.engine.UpdateDiscoveredModelsWithMeta(all)
-	if target.upType == "llamacpp" {
+	s.publishModelsLocked()
+	if target.cfg.Type == "llamacpp" {
 		recordLlamaCPPRuntime(s.engine, target.id, answer.models)
 	}
 	s.engine.RecordUpstreamHealth(target.id, true, len(answer.models), "")
 
 	return nil
-}
-
-func fetchUpstreamModels(ctx context.Context, target *upstreamTarget) (upstreamModels, error) {
-	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.url.String()+"/v1/models", nil)
-	if err != nil {
-		return upstreamModels{}, err
-	}
-	if target.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+target.apiKey)
-	}
-
-	resp, err := target.httpClient.Do(req)
-	if err != nil {
-		return upstreamModels{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return upstreamModels{}, fmt.Errorf("upstream /v1/models returned HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, modelsMaxBodyBytes))
-	if err != nil {
-		return upstreamModels{}, err
-	}
-	models, err := parseDiscoveredModels(body, target.id)
-	if err != nil {
-		return upstreamModels{}, err
-	}
-
-	return upstreamModels{models: models, rawItems: parseRawModelItems(body, target.id)}, nil
 }
 
 // parseRawModelItems returns the items of a model list by the full name of the model.
@@ -146,12 +121,19 @@ func parseRawModelItems(body []byte, upstreamID string) map[string]json.RawMessa
 }
 
 // AllUpstreamsDiscovered reports whether every upstream has answered at least once since the start. Until then, the
-// models of the missing ones are unknown.
+// models of the missing ones are unknown. A provider which does not answer is left out, because its API key is
+// usually missing or wrong, and asking more often does not change that.
 func (s *Server) AllUpstreamsDiscovered() bool {
 	s.modelsMu.RLock()
 	defer s.modelsMu.RUnlock()
 
-	return len(s.lastModels) == len(s.upstreams)
+	for _, t := range s.upstreams {
+		if _, ok := s.lastModels[t.id]; !ok && (!t.isProvider() || !s.failing[t.id]) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // discoveredModelNames returns the names which the models have on the upstream.
@@ -171,11 +153,12 @@ func (s *Server) discoveredModelNames(upstreamID string) []string {
 }
 
 // lookupModel returns the full name of the model which a user means. When it is unknown, kapi asks the upstreams for
-// their models again, so that a new model works at once.
+// their models again, so that a new model works at once. It does the same for a model which the user may not use,
+// because a faster answer would show that the model exists.
 func (s *Server) lookupModel(ctx context.Context, userID, name string) (string, error) {
 	id, err := s.engine.LookupModel(userID, name)
-	if err == nil || errors.Is(err, policy.ErrModelNotAllowed) {
-		return id, err
+	if err == nil {
+		return id, nil
 	}
 	s.askAgain(ctx)
 
@@ -191,9 +174,9 @@ func (s *Server) askAgain(ctx context.Context) {
 	}
 
 	// A request must not wait for an upstream which is off. The regular refresh finds out when it is back.
-	s.modelsMu.RLock()
-	targets := slices.DeleteFunc(slices.Clone(s.upstreams), func(t *upstreamTarget) bool { return s.failing[t.id] })
-	s.modelsMu.RUnlock()
+	targets := s.targetsToAsk(func(t *upstreamTarget) bool {
+		return !s.failing[t.id] && (!t.isProvider() || time.Since(t.refreshedAt) >= time.Minute)
+	})
 
 	_ = s.refreshUpstreams(context.WithoutCancel(ctx), targets) // the health of the upstreams has the errors
 	s.askedAgainAt = time.Now()

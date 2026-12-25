@@ -24,13 +24,13 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
   }
 
   return (
-    <section id="runtime" class="panel" aria-label="Upstream runtime">
+    <section id="runtime" class="panel" aria-label="Memory">
       <div class="panel-head">
         <h2 class="panel-title">
-          Upstream Runtime
+          Memory
           <InfoTip
-            text="Loaded models and their RAM, read from supported upstreams (oMLX, Ollama, LM Studio, llama.cpp). The queue uses the sizes to decide which models fit together."
-            label="About upstream runtime"
+            text="Loaded models and their memory, read from the upstreams which report them (oMLX, Ollama, LM Studio, llama.cpp). The queue uses the sizes to decide which models fit together."
+            label="About memory"
           />
         </h2>
       </div>
@@ -49,7 +49,7 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
           const hasLimit = used !== undefined && limit !== undefined && limit > 0
           const rawPct = hasLimit ? (used / limit) * 100 : 0
           const barPct = hasLimit ? Math.max(0, Math.min(100, rawPct)) : 0
-          const memUnit = u.type === 'ollama' ? 'VRAM' : 'RAM'
+          const memUnit = u.type === 'ollama' ? 'VRAM' : 'memory'
 
           const segLayout = hasLimit
             ? buildMemorySegments(
@@ -70,11 +70,11 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
                 <div class="upstream-runtime-name">
                   {onNavigate ? (
                     <a
-                      href={appURL(buildURL('/settings', { upstream: id }))}
+                      href={appURL(buildURL('/upstreams', { upstream: id }))}
                       class="cell-main link-plain"
                       onClick={(e) => {
                         e.preventDefault()
-                        onNavigate(buildURL('/settings', { upstream: id }))
+                        onNavigate(buildURL('/upstreams', { upstream: id }))
                       }}
                     >
                       {label}
@@ -122,7 +122,7 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
                         <div
                           class="memory-track segmented"
                           role="progressbar"
-                          aria-label={`${label} RAM breakdown`}
+                          aria-label={`${label} memory breakdown`}
                           aria-valuemin={0}
                           aria-valuemax={100}
                           aria-valuenow={Math.round(barPct)}
@@ -165,7 +165,7 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
                               trigger={<div class="memory-seg-free" />}
                               content={
                                 <div class="live-hover-rows">
-                                  <div class="live-hover-title">Free RAM</div>
+                                  <div class="live-hover-title">Free memory</div>
                                   <div class="live-hover-row">
                                     <span class="muted">Available</span>
                                     <span class="num">
@@ -184,7 +184,7 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
                             <div
                               class="memory-track"
                               role="progressbar"
-                              aria-label={`${label} RAM`}
+                              aria-label={`${label} memory`}
                               aria-valuemin={0}
                               aria-valuemax={100}
                               aria-valuenow={Math.round(barPct)}
@@ -194,7 +194,7 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
                           }
                           content={
                             <div class="live-hover-rows">
-                              <div class="live-hover-title">{label} RAM</div>
+                              <div class="live-hover-title">{label} memory</div>
                               <div class="live-hover-row">
                                 <span class="muted">Used</span>
                                 <span class="num">{formatGiB(used)}</span>
@@ -280,7 +280,7 @@ function SegmentDetails({ seg }: { seg: MemorySegment }) {
         <span class={seg.kind === 'model' ? 'mono' : ''}>{seg.modelId ?? seg.label}</span>
       </div>
       <div class="live-hover-row">
-        <span class="muted">RAM</span>
+        <span class="muted">Memory</span>
         <span class="num">
           {formatGiB(seg.bytes)} ({seg.shareOfLimitPct.toFixed(1)}%)
         </span>

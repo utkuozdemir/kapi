@@ -31,8 +31,8 @@ type apiFixture struct {
 	now      time.Time
 }
 
-func newAPIFixture(t *testing.T) *apiFixture {
-	t.Helper()
+func newAPIFixture(tb testing.TB) *apiFixture {
+	tb.Helper()
 
 	cfg := config.Default()
 	cfg.Upstreams = map[string]config.UpstreamConfig{
@@ -61,20 +61,19 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	f := &apiFixture{logs: &bytes.Buffer{}, now: time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)}
 
 	eng, err := policy.New(cfg, "", func() time.Time { return f.now })
-	require.NoError(t, err)
+	require.NoError(tb, err)
 
 	eng.UpdateDiscoveredModels([]string{"mac/m1", "mac/org/m2"})
 
 	actStore := activity.NewStore(100, func() time.Time { return f.now })
-	t.Cleanup(func() { _ = actStore.Close() })
+	tb.Cleanup(func() { _ = actStore.Close() })
 	srv, err := admin.New(eng, nil, actStore,
 		slog.New(slog.NewTextHandler(f.logs, nil)))
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	srv.SetMeta(admin.Meta{
 		Version:      "v1.0.0-test",
 		DashboardURL: cfg.UI.DashboardURL,
 		ProxyURL:     cfg.UI.ProxyURL,
-		Models:       cfg.Models,
 		Config:       &cfg,
 	})
 
@@ -243,13 +242,10 @@ func TestAPIModelCapabilitiesMerge(t *testing.T) {
 	t.Parallel()
 
 	f := newAPIFixture(t)
-	f.srv.SetMeta(admin.Meta{
-		Models: map[string]config.ModelConfig{
-			"mac/vision-override": {
-				Capabilities: config.ModelCapabilities{Vision: new(false)},
-			},
-		},
-	})
+	f.eng.UpdateDiscoveredModels([]string{"mac/vision-override"})
+	require.NoError(t, f.eng.SetModelDetails("mac/vision-override", config.ModelConfig{
+		Capabilities: config.ModelCapabilities{Vision: new(false)},
+	}))
 	f.eng.UpdateDiscoveredModelsWithMeta([]policy.DiscoveredModel{
 		{
 			ID:           "mac/auto-model",
@@ -307,12 +303,12 @@ func TestAPIRequests(t *testing.T) {
 	require.True(t, dec.Allowed)
 	defer aliceLease.Release()
 
-	// A misspelled path is rejected instead of aborting every request.
+	// A misspelled path is rejected instead of canceling every request.
 	f.do(t, http.MethodDelete, "/api/v1/requests?id=1", "", http.StatusBadRequest)
 	require.False(t, bobCancelled)
 
-	// Outside maintenance, aborting spares the user with high access.
-	require.JSONEq(t, `{"aborted":1}`, string(f.do(t, http.MethodDelete, "/api/v1/requests", "", http.StatusOK)))
+	// Outside maintenance, canceling spares the user with high access.
+	require.JSONEq(t, `{"canceled":1}`, string(f.do(t, http.MethodDelete, "/api/v1/requests", "", http.StatusOK)))
 	require.True(t, bobCancelled)
 	require.False(t, aliceCancelled)
 
@@ -536,13 +532,13 @@ func TestAPIDeleteProvisionedUser(t *testing.T) {
 	// Provisioned user is flagged in status.
 	foundProv := false
 	for _, u := range st.Users {
-		if u.Id == bob.UserID && u.Provisioned != nil && *u.Provisioned {
+		if u.Id == bob.UserID && u.Managed != nil && *u.Managed {
 			foundProv = true
 		}
 	}
 	require.True(t, foundProv)
 
-	// Rename provisioned user returns 200 and updates snapshot.
+	// Rename provisioned user returns 204 and updates snapshot.
 	renReq, err := http.NewRequestWithContext(
 		context.Background(),
 		http.MethodPatch,
@@ -553,7 +549,7 @@ func TestAPIDeleteProvisionedUser(t *testing.T) {
 	renReq.Header.Set("Content-Type", "application/json")
 	renResp, err := http.DefaultClient.Do(renReq)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, renResp.StatusCode)
+	require.Equal(t, http.StatusNoContent, renResp.StatusCode)
 	_ = renResp.Body.Close()
 
 	info, ok := eng.LookupTrustedIdentity("bob@example.com")
@@ -888,6 +884,19 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 		Reason:       "budget_exceeded",
 		ReasonDetail: "Rolling active-time budget reached",
 	})
+	f.activity.Record(activity.Record{
+		Upstream:     "mac",
+		Listener:     activity.ListenerProxy,
+		UserID:       "bob",
+		UserName:     "Bob",
+		ClientID:     "bob_cli",
+		Model:        "mac/m1",
+		Endpoint:     "/v1/chat/completions",
+		Kind:         activity.KindChat,
+		Status:       502,
+		Reason:       "upstream_account_error",
+		ReasonDetail: "The account at the provider has no credit left.",
+	})
 	adminRes := f.activity.Record(activity.Record{
 		Upstream:     "mac",
 		Listener:     activity.ListenerProxy,
@@ -909,7 +918,7 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 	require.NoError(t, json.Unmarshal(adminBody, &adminPage))
 	require.Contains(t, string(adminBody), "Alice")
 	require.Positive(t, adminPage.Capacity)
-	require.Equal(t, 3, adminPage.Total)
+	require.Equal(t, 4, adminPage.Total)
 
 	var adminDetail api.ActivityEvent
 	adminDetailBody := f.do(t, http.MethodGet, fmt.Sprintf("/api/v1/activity/%d", autoRes.ID), "", http.StatusOK)
@@ -923,11 +932,11 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 	require.NoError(t, json.Unmarshal(portalBody, &portalPage))
 	require.NotContains(t, string(portalBody), "Alice")
 	require.Equal(t, 0, portalPage.Capacity)
-	require.Equal(t, 2, portalPage.Total)
+	require.Equal(t, 3, portalPage.Total)
 	for _, ev := range portalPage.Events {
 		require.NotNil(t, ev.Reason)
 		switch *ev.Reason {
-		case "exclusive":
+		case "exclusive", "upstream_account_error":
 			require.Nil(t, ev.ReasonDetail)
 		case "budget_exceeded":
 			require.NotNil(t, ev.ReasonDetail)

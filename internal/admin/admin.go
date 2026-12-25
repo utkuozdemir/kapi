@@ -33,11 +33,10 @@ type Meta struct {
 	DashboardURL     string
 	ProxyURL         string
 	ModelURLTemplate string
-	Models           map[string]config.ModelConfig
-	Config           *config.Config
+	Config           *config.Config // from the config files
 }
 
-// Server serves the loginless control UI, Control API, Prometheus /metrics, and /healthz on --admin-listen.
+// Server serves the loginless admin UI, Control API, Prometheus /metrics, and /healthz on --admin-listen.
 type Server struct {
 	engine    *policy.Engine
 	gatherer  prometheus.Gatherer
@@ -158,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 		"GET /{$}",
 		"GET /users",
 		"GET /models",
+		"GET /upstreams",
 		"GET /activity",
 		"GET /usage",
 		"GET /connect",
@@ -276,10 +276,14 @@ func formatCooldown(d time.Duration) string {
 var hfRepoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 
 // resolveModelURL returns the page of a model. The upstream is not part of the name there.
-func resolveModelURL(modelID, explicitURL, tmpl string) string {
+func resolveModelURL(modelID, explicitURL, tmpl, upstreamType string) string {
 	_, id := config.SplitModelID(modelID)
 	if u := strings.TrimSpace(explicitURL); u != "" {
 		return config.RedactURLKeepQuery(u)
+	}
+
+	if upstreamType == "openrouter" {
+		return "https://openrouter.ai/" + id
 	}
 
 	if hfRepoPattern.MatchString(id) && !strings.Contains(id, "..") {

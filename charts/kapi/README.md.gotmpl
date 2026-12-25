@@ -4,7 +4,7 @@
 
 ## Installing
 
-The chart needs a values file with at least one AI server in `config.upstreams`, one user in `config.users` and one client in `config.clients`. See [`examples/helm-values.yaml`](https://github.com/utkuozdemir/kapi/blob/main/examples/helm-values.yaml).
+You can add upstreams, users and clients in the admin UI, or set them in the values under `config.upstreams`, `config.users` and `config.clients`. Changes in the UI need `persistence.enabled`, otherwise a restart loses them. See [`examples/helm-values.yaml`](https://github.com/utkuozdemir/kapi/blob/main/examples/helm-values.yaml).
 
 If the GHCR package is private, authenticate first with `helm registry login ghcr.io`.
 
@@ -16,11 +16,11 @@ helm upgrade --install kapi oci://ghcr.io/utkuozdemir/charts/kapi \
 
 ## Listener architecture
 
-`kapi` splits traffic across up to three dedicated Services so public inference never exposes the loginless admin console:
+`kapi` splits traffic across up to three dedicated Services so public inference never exposes the loginless admin UI:
 
 - **Proxy (`service.proxyPort`, default `8080`):** API-key inference routes (`/v1/*`, `/openai/v1/*`, `/healthz`). Ignores identity headers.
 - **Trusted-header proxy (`service.trustedProxyPort`, default `8081`):** Enabled only when `config.trusted_proxy_listen` and `config.trusted_header` are set. Serves header-authenticated inference and the member self-service portal.
-- **Admin (`service.adminPort`, default `9090`):** Loginless control UI, Control API (`/api/v1`), optional `/mcp`, and Prometheus `/metrics`.
+- **Admin (`service.adminPort`, default `9090`):** Loginless admin UI, Control API (`/api/v1`), optional `/mcp`, and Prometheus `/metrics`.
 
 When exposing `trusted_proxy_listen` in-cluster, enable `networkPolicy.enabled: true` and allow ingress on `trustedProxy.from` only from your authenticating reverse proxy pod. Similarly, restrict `admin.from` to trusted networks and your Prometheus scraper.
 
