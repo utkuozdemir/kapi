@@ -1,0 +1,319 @@
+package proxy_test
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
+
+	"github.com/utkuozdemir/kapi/internal/activity"
+	"github.com/utkuozdemir/kapi/internal/config"
+	"github.com/utkuozdemir/kapi/internal/metrics"
+	"github.com/utkuozdemir/kapi/internal/policy"
+	"github.com/utkuozdemir/kapi/internal/proxy"
+)
+
+func setupKeepaliveProxy(
+	t *testing.T,
+	upstream http.Handler,
+	queueTimeout time.Duration,
+) (*proxy.Server, *policy.Engine, *activity.Store) {
+	t.Helper()
+	upSrv := httptest.NewServer(upstream)
+	t.Cleanup(upSrv.Close)
+	cfg := config.Default()
+	proxy.SetUpstream(&cfg, config.UpstreamConfig{URL: upSrv.URL})
+	cfg.Pools = map[string]config.PoolConfig{"mac": {MaxConcurrentRequests: 1, QueueTimeout: &queueTimeout}}
+	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
+	cfg.Users = map[string]config.UserConfig{
+		"alice": {Name: "Alice", Role: config.RoleMember},
+		"bob":   {Name: "Bob", Role: config.RoleMember},
+	}
+	cfg.Clients = map[string]config.ClientConfig{
+		"alice_cli": {User: "alice", Key: "sk-alice"},
+		"bob_cli":   {User: "bob", Key: "sk-bob"},
+	}
+	eng, err := policy.New(cfg, "", time.Now)
+	require.NoError(t, err)
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
+	store, err := activity.Open(activity.Options{Path: ":memory:"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	srv, err := proxy.New(cfg, eng, metrics.New(eng, prometheus.NewRegistry()), store, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	return srv, eng, store
+}
+
+// syncRecorder is a goroutine-safe ResponseWriter for polling a queued request.
+type syncRecorder struct {
+	mu      sync.Mutex
+	header  http.Header
+	code    int
+	body    bytes.Buffer
+	flushed bool
+}
+
+func newSyncRecorder() *syncRecorder {
+	return &syncRecorder{header: make(http.Header), code: http.StatusOK}
+}
+func (r *syncRecorder) Header() http.Header { return r.header }
+func (r *syncRecorder) WriteHeader(code int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.code == http.StatusOK && r.body.Len() == 0 {
+		r.code = code
+	}
+}
+
+func (r *syncRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.body.Write(p)
+}
+
+func (r *syncRecorder) Flush() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.flushed = true
+}
+func (r *syncRecorder) Code() int { r.mu.Lock(); defer r.mu.Unlock(); return r.code }
+func (r *syncRecorder) BodyString() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.body.String()
+}
+
+func (r *syncRecorder) FlushedValue() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.flushed
+}
+
+func doSyncAsync(h http.Handler, key, body string) (chan struct{}, *syncRecorder) {
+	rec := newSyncRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1/chat/completions",
+			strings.NewReader(body),
+		)
+		req.Header.Set("Authorization", "Bearer "+key)
+		h.ServeHTTP(rec, req)
+	}()
+	return done, rec
+}
+
+func doAsync(h http.Handler, key, body string) chan *httptest.ResponseRecorder {
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/v1/chat/completions",
+			strings.NewReader(body),
+		)
+		req.Header.Set("Authorization", "Bearer "+key)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		done <- rec
+	}()
+	return done
+}
+
+func TestQueueKeepaliveStreaming(t *testing.T) {
+	var calls atomic.Int32
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	up := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			close(firstStarted)
+			<-releaseFirst
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n"))
+	})
+	srv, eng, _ := setupKeepaliveProxy(t, up, 10*time.Second)
+	srv.SetQueueKeepaliveTimings(80*time.Millisecond, 30*time.Millisecond)
+	h := srv.Handler()
+	first := doAsync(h, "sk-alice", `{"model":"m1","stream":true}`)
+	<-firstStarted
+
+	bobDone, bobRec := doSyncAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	require.Eventually(
+		t,
+		func() bool { return eng.Snapshot().Pools[0].QueuedRequests == 1 },
+		time.Second,
+		5*time.Millisecond,
+	)
+	// Silence before the initial delay.
+	require.False(t, bobRec.FlushedValue())
+	require.Empty(t, bobRec.BodyString())
+	// First keepalive, then cadence.
+	require.Eventually(
+		t,
+		func() bool { return strings.Count(bobRec.BodyString(), ": keepalive\n\n") >= 1 },
+		time.Second,
+		5*time.Millisecond,
+	)
+	require.True(t, bobRec.FlushedValue())
+	require.Eventually(
+		t,
+		func() bool { return strings.Count(bobRec.BodyString(), ": keepalive\n\n") >= 2 },
+		time.Second,
+		5*time.Millisecond,
+	)
+	close(releaseFirst)
+	<-bobDone
+	require.Equal(t, http.StatusOK, bobRec.Code())
+	require.Contains(t, bobRec.BodyString(), ": keepalive\n\n")
+	require.Contains(t, bobRec.BodyString(), `"content":"hi"`)
+	require.Equal(t, http.StatusOK, (<-first).Code)
+}
+
+func TestQueueKeepaliveTimeoutBecomesSSEError(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var once atomic.Bool
+	up := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if once.CompareAndSwap(false, true) {
+			close(firstStarted)
+			<-releaseFirst
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	})
+	srv, _, store := setupKeepaliveProxy(t, up, 200*time.Millisecond)
+	srv.SetQueueKeepaliveTimings(30*time.Millisecond, 10*time.Millisecond)
+	h := srv.Handler()
+	go func() { <-doAsync(h, "sk-alice", `{"model":"m1","stream":true}`) }()
+	<-firstStarted
+	rec := <-doAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	close(releaseFirst)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), ": keepalive\n\n")
+	require.Contains(t, rec.Body.String(), `"code":"server_busy"`)
+	require.NotContains(t, rec.Body.String(), `"error":{"message"`)
+	store.Flush()
+	page := store.Query(activity.Query{User: "bob", Limit: 5})
+	require.Len(t, page.Events, 1)
+	require.Equal(t, http.StatusServiceUnavailable, page.Events[0].Status)
+	require.Equal(t, "server_busy", page.Events[0].Reason)
+	require.True(t, page.Events[0].Denied)
+}
+
+func TestQueueKeepaliveNonStreamingUnchanged(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var once atomic.Bool
+	up := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if once.CompareAndSwap(false, true) {
+			close(firstStarted)
+			<-releaseFirst
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"usage":{"prompt_tokens":1}}`))
+	})
+	srv, _, store := setupKeepaliveProxy(t, up, 120*time.Millisecond)
+	srv.SetQueueKeepaliveTimings(20*time.Millisecond, 10*time.Millisecond)
+	h := srv.Handler()
+	go func() { <-doAsync(h, "sk-alice", `{"model":"m1"}`) }()
+	<-firstStarted
+	rec := <-doAsync(h, "sk-bob", `{"model":"m1"}`)
+	close(releaseFirst)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.Contains(t, rec.Body.String(), `"code":"server_busy"`)
+	require.NotContains(t, rec.Body.String(), "keepalive")
+	store.Flush()
+	page := store.Query(activity.Query{User: "bob", Limit: 5})
+	require.Len(t, page.Events, 1)
+	require.Equal(t, http.StatusServiceUnavailable, page.Events[0].Status)
+}
+
+func TestQueueKeepaliveUpstreamFailureBecomesSSEError(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var calls atomic.Int32
+	up := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			close(firstStarted)
+			<-releaseFirst
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		default:
+			// Drop the connection without a response: upstream error.
+			if hj, ok := w.(http.Hijacker); ok {
+				conn, _, _ := hj.Hijack()
+				_ = conn.Close()
+			}
+		}
+	})
+	srv, _, store := setupKeepaliveProxy(t, up, 10*time.Second)
+	srv.SetQueueKeepaliveTimings(30*time.Millisecond, 10*time.Millisecond)
+	h := srv.Handler()
+	go func() { <-doAsync(h, "sk-alice", `{"model":"m1","stream":true}`) }()
+	<-firstStarted
+	bobDone, bobRec := doSyncAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	require.Eventually(
+		t,
+		func() bool { return strings.Contains(bobRec.BodyString(), ": keepalive\n\n") },
+		time.Second,
+		5*time.Millisecond,
+	)
+	close(releaseFirst)
+	<-bobDone
+	require.Equal(t, http.StatusOK, bobRec.Code())
+	require.Contains(t, bobRec.BodyString(), `"code":"upstream_error"`)
+	store.Flush()
+	page := store.Query(activity.Query{User: "bob", Limit: 5})
+	require.Len(t, page.Events, 1)
+	require.Equal(t, http.StatusBadGateway, page.Events[0].Status)
+	require.Equal(t, "upstream_error", page.Events[0].Reason)
+}
+
+func TestQueueKeepaliveOnRequeue(t *testing.T) {
+	var calls atomic.Int32
+	up := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusInsufficientStorage)
+
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"again\"}}]}\n\ndata: [DONE]\n\n"))
+	})
+	srv, eng, _ := setupKeepaliveProxy(t, up, 30*time.Second)
+	srv.SetQueueKeepaliveTimings(30*time.Millisecond, 30*time.Millisecond)
+	h := srv.Handler()
+	// Hold the sole slot with a lease, so Bob's requeue has to wait.
+	dec, holder := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, policy.AdmitOptions{})
+	require.True(t, dec.Allowed)
+	require.NotNil(t, holder)
+	require.Eventually(
+		t,
+		func() bool { return len(eng.Snapshot().ActiveRequests) == 1 },
+		time.Second,
+		5*time.Millisecond,
+	)
+	bob := doAsync(h, "sk-bob", `{"model":"m1","stream":true}`)
+	// Bob waits behind the holder (which keeps the pool busy for a
+	// grace period after release), gets 507, and requeues.
+	holder.Release()
+	rec := <-bob
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), ": keepalive\n\n")
+	require.Contains(t, rec.Body.String(), `"content":"again"`)
+	require.Equal(t, int32(2), calls.Load())
+}

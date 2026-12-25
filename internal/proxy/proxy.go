@@ -34,6 +34,12 @@ const (
 	streamBufSize          = 32 << 10 // 32 KiB
 	modelsMaxBodyBytes     = 4 << 20  // 4 MiB
 	defaultBodyReadTimeout = 30 * time.Second
+	// Queue keepalives for streaming requests: silent for the first
+	// queueKeepaliveInitial, then one SSE comment every
+	// queueKeepaliveInterval until the request leaves the queue.
+	queueKeepaliveInitial  = 2 * time.Minute
+	queueKeepaliveInterval = 10 * time.Second
+	queueKeepaliveComment  = ": keepalive\n\n"
 )
 
 type clientEntry struct {
@@ -87,6 +93,9 @@ type Server struct {
 	trustedNameHeader string
 	portal            func(http.ResponseWriter, *http.Request, TrustedIdentity)
 	bodyReadTimeout   time.Duration
+	// Test-only overrides for queue keepalive timings (see export_test.go).
+	queueKeepaliveInitial  time.Duration
+	queueKeepaliveInterval time.Duration
 }
 
 // SetPortalHandler mounts the member self-service portal on --trusted-proxy-listen
@@ -135,17 +144,19 @@ func New(
 	}
 
 	s := &Server{
-		cfg:               cfg,
-		lastModels:        make(map[string]upstreamModels),
-		failing:           make(map[string]bool),
-		engine:            engine,
-		metrics:           col,
-		activity:          store,
-		logger:            logger,
-		clients:           entries,
-		trustedHeader:     trustedHeader,
-		trustedNameHeader: trustedNameHeader,
-		bodyReadTimeout:   defaultBodyReadTimeout,
+		cfg:                    cfg,
+		lastModels:             make(map[string]upstreamModels),
+		failing:                make(map[string]bool),
+		engine:                 engine,
+		metrics:                col,
+		activity:               store,
+		logger:                 logger,
+		clients:                entries,
+		trustedHeader:          trustedHeader,
+		trustedNameHeader:      trustedNameHeader,
+		bodyReadTimeout:        defaultBodyReadTimeout,
+		queueKeepaliveInitial:  queueKeepaliveInitial,
+		queueKeepaliveInterval: queueKeepaliveInterval,
 	}
 	if err := s.SetUpstreams(engine.Config().ResolvedUpstreams()); err != nil {
 		return nil, err
@@ -173,6 +184,172 @@ func (w *statusTrackWriter) Write(p []byte) (int, error) {
 
 func (w *statusTrackWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
+}
+
+// lockedResponseWriter serializes writes after a queue keepalive has
+// committed a 200, so relay and error output cannot race each other.
+type lockedResponseWriter struct {
+	sync.Mutex
+	http.ResponseWriter
+}
+
+func (w *lockedResponseWriter) WriteHeader(code int) {
+	w.Lock()
+	defer w.Unlock()
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *lockedResponseWriter) Write(p []byte) (int, error) {
+	w.Lock()
+	defer w.Unlock()
+
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *lockedResponseWriter) Flush() {
+	w.Lock()
+	defer w.Unlock()
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *lockedResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// queueKeepalive sends SSE comments while a streaming request waits in
+// the queue. It writes nothing (including headers) for the first
+// initial duration; after that it commits 200 with SSE headers and
+// writes one comment every interval until stop is called.
+type queueKeepalive struct {
+	w         http.ResponseWriter
+	mu        sync.Mutex
+	committed bool
+	stopCh    chan struct{}
+	doneCh    chan struct{}
+	initial   time.Duration
+	interval  time.Duration
+}
+
+func startQueueKeepalive(w http.ResponseWriter, initial, interval time.Duration) *queueKeepalive {
+	k := &queueKeepalive{
+		w:        w,
+		stopCh:   make(chan struct{}),
+		doneCh:   make(chan struct{}),
+		initial:  initial,
+		interval: interval,
+	}
+	go k.run()
+
+	return k
+}
+
+func (k *queueKeepalive) run() {
+	defer close(k.doneCh)
+	timer := time.NewTimer(k.initial)
+	defer timer.Stop()
+
+	select {
+	case <-k.stopCh:
+		return
+	case <-timer.C:
+	}
+
+	k.writeComment()
+
+	if k.interval <= 0 {
+		<-k.stopCh
+
+		return
+	}
+	ticker := time.NewTicker(k.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-k.stopCh:
+			return
+		case <-ticker.C:
+			k.writeComment()
+		}
+	}
+}
+
+func (k *queueKeepalive) writeComment() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.committed {
+		k.w.Header().Set("Content-Type", "text/event-stream")
+		k.w.Header().Set("Cache-Control", "no-cache")
+		k.w.WriteHeader(http.StatusOK)
+		k.committed = true
+	}
+	_, _ = k.w.Write([]byte(queueKeepaliveComment))
+	_ = http.NewResponseController(k.w).Flush()
+}
+
+// stop ends the helper and waits for any in-flight write to finish.
+func (k *queueKeepalive) stop() bool {
+	close(k.stopCh)
+	<-k.doneCh
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	return k.committed
+}
+
+func (s *Server) admitWithKeepalive(
+	w http.ResponseWriter,
+	r *http.Request,
+	cl clientEntry,
+	model string,
+	cancel context.CancelFunc,
+	opts policy.AdmitOptions,
+	stream bool,
+) (policy.Decision, *policy.Lease, bool) {
+	if !stream {
+		dec, lease := s.engine.AdmitWait(r.Context(), cl.userID, cl.id, model, cancel, opts)
+
+		return dec, lease, false
+	}
+	k := startQueueKeepalive(w, s.queueKeepaliveInitial, s.queueKeepaliveInterval)
+	dec, lease := s.engine.AdmitWait(r.Context(), cl.userID, cl.id, model, cancel, opts)
+	committed := k.stop()
+
+	return dec, lease, committed
+}
+
+func (s *Server) requeueWithKeepalive(
+	ctx context.Context,
+	w http.ResponseWriter,
+	lease *policy.Lease,
+	stream bool,
+) (policy.Decision, *policy.Lease, bool) {
+	if !stream {
+		dec, l := lease.Requeue(ctx)
+
+		return dec, l, false
+	}
+	k := startQueueKeepalive(w, s.queueKeepaliveInitial, s.queueKeepaliveInterval)
+	dec, l := lease.Requeue(ctx)
+	committed := k.stop()
+
+	return dec, l, committed
+}
+
+// writeCommittedError writes an error as an SSE event on an already
+// committed 200 stream, using the same payload as writeError.
+func writeCommittedError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	var payload any
+	if isAnthropicPath(canonicalProxyPath(r.URL.Path)) {
+		payload = anthropicError(status, code, msg)
+	} else {
+		payload = openAIError(status, code, msg)
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_, _ = w.Write([]byte("data: " + string(data) + "\n\n"))
+	_ = http.NewResponseController(w).Flush()
 }
 
 // Handler returns the HTTP handler for --proxy-listen with panic recovery.
@@ -1080,14 +1257,19 @@ func (s *Server) runInference(
 		BodyBytes:         len(rawBody),
 	}
 	var (
-		dec   policy.Decision
-		lease *policy.Lease
+		dec       policy.Decision
+		lease     *policy.Lease
+		committed bool
 	)
 	if endpoint == usage.EndpointCountTokens {
 		dec = s.engine.CheckTokenCount(cl.userID, cl.id, model)
 	} else {
-		dec, lease = s.engine.AdmitWait(r.Context(), cl.userID, cl.id, model, cancel, opts)
+		dec, lease, committed = s.admitWithKeepalive(w, r, cl, model, cancel, opts, stream)
 		defer func() { lease.Release() }() // the lease changes when the request goes back into the queue
+	}
+	outWriter := w
+	if committed {
+		outWriter = &lockedResponseWriter{ResponseWriter: w}
 	}
 
 	var forwardBody []byte
@@ -1104,7 +1286,7 @@ func (s *Server) runInference(
 		resp, upErr := s.doUpstream(reqCtx, r, target, endpoint, forwardBody, forwardContentType)
 		if upErr != nil {
 			s.handleUpstreamError(
-				w,
+				outWriter,
 				r,
 				target,
 				cl,
@@ -1116,6 +1298,7 @@ func (s *Server) runInference(
 				startedAt,
 				admittedAt,
 				upErr,
+				committed,
 			)
 
 			return
@@ -1129,7 +1312,12 @@ func (s *Server) runInference(
 				"model", model,
 				"upstream_status", resp.StatusCode,
 			)
-			dec, lease = lease.Requeue(r.Context())
+			var requeued bool
+			dec, lease, requeued = s.requeueWithKeepalive(r.Context(), w, lease, stream)
+			if requeued {
+				committed = true
+				outWriter = &lockedResponseWriter{ResponseWriter: w}
+			}
 			if dec.Allowed {
 				// The upstream can still count the last finished request for a moment.
 				select {
@@ -1153,7 +1341,7 @@ func (s *Server) runInference(
 		}
 
 		s.relayResponse(
-			w,
+			outWriter,
 			r,
 			resp,
 			target,
@@ -1166,6 +1354,7 @@ func (s *Server) runInference(
 			startedAt,
 			dec.ConcurrencyLimit,
 			dec.ConcurrencyAvailable,
+			committed,
 		)
 
 		return
@@ -1213,6 +1402,11 @@ func (s *Server) runInference(
 	if dec.Reason == "client_canceled" {
 		return
 	}
+	if committed {
+		writeCommittedError(outWriter, r, dec.HTTPStatus, dec.Reason, dec.Message)
+
+		return
+	}
 	writeRateLimitHeaders(w, dec.ConcurrencyLimit, dec.ConcurrencyAvailable)
 	if dec.RetryAfterSeconds > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(dec.RetryAfterSeconds))
@@ -1241,6 +1435,7 @@ func (s *Server) handleUpstreamError(
 	startedAt time.Time,
 	admittedAt time.Time,
 	upErr error,
+	committed bool,
 ) {
 	endpoint := spec.Endpoint
 	status := http.StatusBadGateway
@@ -1285,7 +1480,11 @@ func (s *Server) handleUpstreamError(
 		LeaseDuration: leaseDur,
 	})
 	if writeResp {
-		writeError(w, r, status, code, msg, code == "request_canceled")
+		if committed {
+			writeCommittedError(w, r, status, code, msg)
+		} else {
+			writeError(w, r, status, code, msg, code == "request_canceled")
+		}
 	}
 }
 
@@ -1388,6 +1587,7 @@ func (s *Server) relayResponse(
 	startedAt time.Time,
 	concLimit int,
 	concAvail int,
+	committed bool,
 ) {
 	endpoint := spec.Endpoint
 	defer func() { _ = resp.Body.Close() }()
@@ -1396,18 +1596,22 @@ func (s *Server) relayResponse(
 	isSSE := strings.Contains(ct, "text/event-stream")
 
 	if isSSE {
-		copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
-		writeRateLimitHeaders(w, concLimit, concAvail)
-		w.WriteHeader(resp.StatusCode)
+		if !committed {
+			copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
+			writeRateLimitHeaders(w, concLimit, concAvail)
+			w.WriteHeader(resp.StatusCode)
+		}
 		s.relaySSE(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
 
 		return
 	}
 
 	if !strings.Contains(ct, "json") {
-		copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
-		writeRateLimitHeaders(w, concLimit, concAvail)
-		w.WriteHeader(resp.StatusCode)
+		if !committed {
+			copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
+			writeRateLimitHeaders(w, concLimit, concAvail)
+			w.WriteHeader(resp.StatusCode)
+		}
 		s.relayPassthrough(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
 
 		return
@@ -1456,7 +1660,11 @@ func (s *Server) relayResponse(
 			LeaseDuration: leaseDur,
 		})
 		if writeResp {
-			writeError(w, r, status, reason, msg, reason == "request_canceled")
+			if committed {
+				writeCommittedError(w, r, status, reason, msg)
+			} else {
+				writeError(w, r, status, reason, msg, reason == "request_canceled")
+			}
 		}
 
 		return
@@ -1488,7 +1696,17 @@ func (s *Server) relayResponse(
 			Duration:      dur,
 			LeaseDuration: leaseDur,
 		})
-		writeError(w, r, http.StatusBadGateway, "upstream_response_too_large", "upstream response too large", false)
+		if committed {
+			writeCommittedError(
+				w,
+				r,
+				http.StatusBadGateway,
+				"upstream_response_too_large",
+				"upstream response too large",
+			)
+		} else {
+			writeError(w, r, http.StatusBadGateway, "upstream_response_too_large", "upstream response too large", false)
+		}
 
 		return
 	}
@@ -1498,11 +1716,13 @@ func (s *Server) relayResponse(
 	if target.hasAccount() && (failedLate || resp.StatusCode >= http.StatusBadRequest) {
 		respBody = withoutAccountID(respBody)
 	}
-	copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
-	w.Header().Del("Content-Length")
-	writeRateLimitHeaders(w, concLimit, concAvail)
+	if !committed {
+		copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
+		w.Header().Del("Content-Length")
+		writeRateLimitHeaders(w, concLimit, concAvail)
+		w.WriteHeader(resp.StatusCode)
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
-	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(respBody)
 
 	status := resp.StatusCode

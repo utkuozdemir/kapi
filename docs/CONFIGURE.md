@@ -219,7 +219,7 @@ pools:
 | `memory` | none | Memory which all models of the pool can use together, such as `96GiB`. |
 | `turn_duration` | `30s` | How long a user keeps their models in memory while another user waits. |
 | `max_concurrent_requests` | `0` | How many requests can run at the same time, `0` for no limit. |
-| `queue_timeout` | `4m` | How long a request can wait. `0s` turns the queue off. |
+| `queue_timeout` | `4m` | How long a request can wait. `0s` turns the queue off. A streaming request which waits gets a `: keepalive` SSE comment after 2 minutes, then every 10 seconds. |
 
 You need an entry here to change one of these settings, or when an upstream uses the pool of another upstream or a new one. An empty entry such as `mac: {}` is enough. Without `name`, a pool has the name of its upstream when this is the only upstream and has the same ID. Otherwise, it has its ID as the name.
 
