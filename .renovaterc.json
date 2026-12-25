@@ -72,6 +72,32 @@
       "schedule": [
         "before 6am on the first day of the month"
       ]
+    },
+    {
+      "description": "openapi-typescript needs TypeScript 5",
+      "matchPackageNames": [
+        "typescript"
+      ],
+      "allowedVersions": "<6"
+    },
+    {
+      "description": "oapi-codegen generates code for v3",
+      "matchPackageNames": [
+        "go.yaml.in/yaml/v3"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "modernc.org/sqlite and github.com/ncruces/go-sqlite3 need the exact version in their go.mod",
+      "matchPackageNames": [
+        "modernc.org/libc",
+        "modernc.org/memory",
+        "github.com/ncruces/go-sqlite3-wasm/**"
+      ],
+      "enabled": false
     }
   ],
   "customManagers": [

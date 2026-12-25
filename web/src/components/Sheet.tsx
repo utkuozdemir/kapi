@@ -79,13 +79,10 @@ export function Sheet({
   }, [])
 
   return createPortal(
-    <div class="sheet-backdrop">
+    <div class="sheet-backdrop" role="dialog" aria-modal="true" aria-label={title}>
       <form
         ref={ref}
         class={`sheet ${size}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
         tabIndex={-1}
         noValidate
         autoComplete="off"
