@@ -1363,7 +1363,7 @@ func (s *Server) runInference(
 		if problem := findUpstreamProblem(target, resp); problem != nil {
 			_ = resp.Body.Close()
 			s.handleUpstreamProblem(
-				w, r, resp, problem, target, cl, listener, spec, model, stream, runtimeState, startedAt, admittedAt,
+				outWriter, r, resp, problem, target, cl, listener, spec, model, stream, runtimeState, startedAt, admittedAt, committed,
 			)
 
 			return
@@ -1396,6 +1396,11 @@ func (s *Server) runInference(
 	if dec.Reason == policy.ReasonModelNotFound { // an admin has changed the access while the request waited
 		denied := errors.New(reasonDetail)
 		s.recordUnknownModel(cl, listener, spec, *meta, denied)
+		if committed {
+			writeCommittedError(outWriter, r, dec.HTTPStatus, dec.Reason, dec.Message)
+
+			return
+		}
 		writeLookupError(w, r, meta.Model, denied)
 
 		return
@@ -1533,6 +1538,7 @@ func (s *Server) handleUpstreamProblem(
 	runtimeState string,
 	startedAt time.Time,
 	admittedAt time.Time,
+	committed bool,
 ) {
 	s.logger.Warn("upstream refused a request",
 		"upstream", target.id,
@@ -1564,6 +1570,11 @@ func (s *Server) handleUpstreamProblem(
 		Duration:      now.Sub(startedAt),
 		LeaseDuration: leaseDur,
 	})
+	if committed {
+		writeCommittedError(w, r, problem.status, problem.code, problem.client)
+
+		return
+	}
 	if problem.status == http.StatusTooManyRequests {
 		copySelectedHeaders(w.Header(), resp.Header, []string{"Retry-After", "Retry-After-Ms"})
 	}
@@ -1722,7 +1733,7 @@ func (s *Server) relayResponse(
 		if !committed {
 			relayUncommittedHeaders(w, resp, concLimit, concAvail)
 		}
-		s.relaySSE(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
+		s.relaySSE(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt, committed)
 
 		return
 	}
@@ -1731,7 +1742,7 @@ func (s *Server) relayResponse(
 		if !committed {
 			relayUncommittedHeaders(w, resp, concLimit, concAvail)
 		}
-		s.relayPassthrough(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
+		s.relayPassthrough(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt, committed)
 
 		return
 	}
@@ -1811,6 +1822,35 @@ func (s *Server) relayResponse(
 
 	// OpenRouter can fail after it has sent the status.
 	failedLate := resp.StatusCode == http.StatusOK && usage.HasError(respBody)
+	if committed && failedLate {
+		// The 200 is already committed: report the failure as an SSE
+		// error event instead of writing the raw upstream body.
+		sum := usage.ParseJSONUsage(endpoint, respBody)
+		now := time.Now()
+		s.recordRequest(cl, activity.Record{
+			Upstream:        target.id,
+			Listener:        listener,
+			UserID:          cl.userID,
+			UserName:        cl.userName,
+			ClientID:        cl.id,
+			Model:           model,
+			Endpoint:        string(endpoint),
+			Kind:            spec.Kind,
+			Status:          http.StatusBadGateway,
+			Reason:          activity.ClassifyHTTPStatusReason(http.StatusBadGateway),
+			RuntimeState:    runtimeState,
+			Duration:        now.Sub(startedAt),
+			LeaseDuration:   leaseDurationSince(lease, now),
+			HasUsage:        sum.HasUsage,
+			InputTokens:     sum.InputTokens,
+			CacheReadTokens: sum.CacheReadTokens,
+			OutputTokens:    sum.OutputTokens,
+		})
+		writeCommittedError(w, r, http.StatusBadGateway,
+			activity.ClassifyHTTPStatusReason(http.StatusBadGateway), "upstream reported an error")
+
+		return
+	}
 	if target.hasAccount() && (failedLate || resp.StatusCode >= http.StatusBadRequest) {
 		respBody = withoutAccountID(respBody)
 	}
@@ -2010,6 +2050,7 @@ func (s *Server) relayPassthrough(
 	runtimeState string,
 	lease *policy.Lease,
 	startedAt time.Time,
+	committed bool,
 ) {
 	rc := http.NewResponseController(w)
 	buf := make([]byte, streamBufSize)
@@ -2064,6 +2105,11 @@ func (s *Server) relayPassthrough(
 		LeaseDuration: leaseDurationSince(lease, now),
 	})
 	if upstreamErr != nil {
+		if committed {
+			writeCommittedUpstreamReadError(w, r, status, errReason)
+
+			return
+		}
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -2080,6 +2126,7 @@ func (s *Server) relaySSE(
 	runtimeState string,
 	lease *policy.Lease,
 	startedAt time.Time,
+	committed bool,
 ) {
 	endpoint := spec.Endpoint
 	rc := http.NewResponseController(w)
@@ -2163,6 +2210,11 @@ func (s *Server) relaySSE(
 		OutputTokens:    sum.OutputTokens,
 	})
 	if upstreamErr != nil {
+		if committed {
+			writeCommittedUpstreamReadError(w, r, status, errReason)
+
+			return
+		}
 		if errReason == "stream_interrupted" {
 			s.logger.Error("upstream SSE stream interrupted",
 				"user", cl.userName,
@@ -2205,6 +2257,23 @@ func (s *Server) relaySSE(
 		"ttft_ms", int64(ttftSec*1000),
 		"duration_ms", int64(durSec*1000),
 	)
+}
+
+// writeCommittedUpstreamReadError reports an interrupted upstream body
+// as an SSE error event on an already committed 200. A client cancel
+// (499) writes nothing, as with the other committed error paths.
+func writeCommittedUpstreamReadError(w http.ResponseWriter, r *http.Request, status int, reason string) {
+	if status == 499 {
+		return
+	}
+	msg := "failed reading upstream response"
+	switch reason {
+	case "request_canceled":
+		msg = "an admin canceled the request"
+	case "stream_interrupted":
+		msg = "upstream stream interrupted"
+	}
+	writeCommittedError(w, r, status, reason, msg)
 }
 
 func classifySSEOutcome(respStatus int, reqCtxErr, writeErr, upstreamErr error, streamErr bool) (int, string) {
