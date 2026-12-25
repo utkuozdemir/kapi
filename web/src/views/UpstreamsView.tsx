@@ -19,7 +19,6 @@ import { UpstreamSheet, UpstreamTiles } from '../components/UpstreamSheet'
 import { Confirm, Sheet } from '../components/Sheet'
 import { durationWords, parseDuration } from '../durations'
 import { formatAge, formatGiB, upstreamTypeLabel } from '../format'
-import { memoryLimit } from '../memorySegments'
 import { useHashScroll } from '../router'
 import { isProvider, upstreamKind, type UpstreamType } from '../upstreams'
 import { useAction } from '../state'
@@ -215,7 +214,6 @@ export function UpstreamsView({
           <UpstreamDetails
             upstream={selected}
             live={liveUpstreams[selected.id]}
-            pools={config.pools}
             poolmates={config.upstreams.filter((u) => u.pool === selected.pool && u.id !== selected.id)}
             nowMs={nowMs}
             onEdit={() => go({ edit: '1' })}
@@ -289,7 +287,6 @@ export function UpstreamsView({
 interface UpstreamDetailsProps {
   upstream: ConfigUpstream
   live?: Upstream
-  pools: ConfigPool[]
   poolmates: ConfigUpstream[]
   nowMs: number
   onEdit: () => void
@@ -300,7 +297,6 @@ interface UpstreamDetailsProps {
 function UpstreamDetails({
   upstream,
   live,
-  pools,
   poolmates,
   nowMs,
   onEdit,
@@ -309,7 +305,7 @@ function UpstreamDetails({
 }: UpstreamDetailsProps) {
   const state = upstreamState(live)
   const runtime = live?.runtime
-  const limit = memoryLimit(upstream.id, runtime?.memory_limit_bytes, pools)
+  const limit = runtime?.memory_limit_bytes
   const modelsURL = buildURL('/models', { upstream: upstream.id })
   return (
     <div>

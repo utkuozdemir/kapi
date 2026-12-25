@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { buildPreviewURL, buildURL, normalizeHash, parsePreviewParams, patchURL } from '../src/urlState.ts'
+import { buildPreviewURL, buildURL, forOtherUser, normalizeHash, parsePreviewParams, patchURL } from '../src/urlState.ts'
 
 test('normalizeHash adds leading hash and drops empty values', () => {
   assert.equal(normalizeHash(''), '')
@@ -38,9 +38,18 @@ test('parsePreviewParams and buildPreviewURL round-trip preview routes', () => {
     previewTo: '/activity?user=alice',
   })
 
-  // Non-relative preview_to falls back to '/'.
-  assert.deepEqual(parsePreviewParams('?preview=alice&preview_to=https://evil.example'), {
-    previewUser: 'alice',
-    previewTo: '/',
-  })
+  // Everything but a path falls back to '/'.
+  for (const to of ['https://other.example', '//', '//other.example/activity', '/\\other.example', 'activity']) {
+    assert.deepEqual(parsePreviewParams(`?${new URLSearchParams({ preview: 'alice', preview_to: to })}`), {
+      previewUser: 'alice',
+      previewTo: '/',
+    })
+  }
+})
+
+test('forOtherUser drops only what belongs to the previous user', () => {
+  assert.equal(forOtherUser('/activity?client=bob_cli&id=7&result=denied'), '/activity?result=denied')
+  assert.equal(forOtherUser('/usage?client=bob_cli&range=7d'), '/usage?range=7d')
+  assert.equal(forOtherUser('/connect?client=claude#setup'), '/connect?client=claude#setup')
+  assert.equal(forOtherUser('/'), '/')
 })

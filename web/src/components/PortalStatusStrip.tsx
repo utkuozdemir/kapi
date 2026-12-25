@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 
-import { appURL } from '../base'
 import { accessLevelLabel, accessLevelTone, isRaised, type AccessLevel } from '../accessLevels'
 import { formatClockWithRemaining, formatTokens, waitReasonLabel } from '../format'
 import { overallAccess, runningRequests, slotsLabel } from '../pools'
+import { READ_ONLY_TITLE, usePortal } from '../portal'
 import type { MemberStatus } from '../portalApi'
 import { InfoTip } from './InfoTip'
 import { exhaustedBudgetSummary } from '../budgets'
@@ -11,7 +11,6 @@ import { exhaustedBudgetSummary } from '../budgets'
 interface PortalStatusStripProps {
   status: MemberStatus
   nowMs: number
-  readOnly?: boolean
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
   onNavigate: (to: string) => void
 }
@@ -29,8 +28,12 @@ function ownLevelEffect(level: AccessLevel): string {
   }
 }
 
-export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, onNavigate }: PortalStatusStripProps) {
+export function PortalStatusStrip({ status, nowMs, onNotify, onNavigate }: PortalStatusStripProps) {
+  const { readOnly, href } = usePortal()
   const [watchOpen, setWatchOpen] = useState(() => {
+    if (readOnly) {
+      return false
+    }
     try {
       return window.localStorage.getItem('kapi_notify_open') === '1'
     } catch {
@@ -99,9 +102,6 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
   }, [readOnly, watchOpen, isBlockedNow, running.streaming])
 
   const toggleNotifyWhenOpen = async () => {
-    if (readOnly) {
-      return
-    }
     if (watchOpen) {
       setWatchOpen(false)
       try {
@@ -266,7 +266,7 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
         {waiting.length > 0 && (
           <a
             class="badge warn"
-            href={appURL('/#my-requests')}
+            href={href('/#my-requests')}
             onClick={(e) => {
               e.preventDefault()
               onNavigate('/#my-requests')
@@ -299,12 +299,13 @@ export function PortalStatusStrip({ status, nowMs, readOnly = false, onNotify, o
           {slotLabel}
         </span>
         <InfoTip text={slotTip} label="About concurrency slots" />
-        {isBlockedNow && !readOnly && (
+        {isBlockedNow && (
           <button
             type="button"
             class={`btn sm${watchOpen ? ' primary' : ''}`}
             onClick={() => void toggleNotifyWhenOpen()}
-            title="Show a browser alert and toast as soon as your access becomes available"
+            disabled={readOnly}
+            title={readOnly ? READ_ONLY_TITLE : 'Show a browser alert and toast as soon as your access becomes available'}
           >
             {watchOpen ? 'Alert on' : 'Notify when available'}
           </button>

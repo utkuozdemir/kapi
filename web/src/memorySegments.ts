@@ -41,24 +41,11 @@ export function shortSegmentLabel(modelId: string): string {
   return tail.length > 26 ? `${tail.slice(0, 24)}..` : tail
 }
 
-// Returns the limit which the upstream reports, or the memory of its pool. A pool with more upstreams has no single bar,
-// because each one would show the memory of the others as free.
-export function memoryLimit(
-  upstreamId: string,
-  reported: number | undefined,
-  pools: { upstreams: string[]; memory_bytes?: number }[],
-): number | undefined {
-  if (reported) {
-    return reported
-  }
-  const pool = pools.find((p) => p.upstreams.includes(upstreamId))
-  return pool?.upstreams.length === 1 ? pool.memory_bytes : undefined
-}
-
 export function buildMemorySegments(
   usedBytes: number,
   limitBytes: number,
   models: MemoryModelInput[],
+  overheadLabel = 'KV cache & overhead',
 ): MemorySegmentLayout {
   const cap = limitBytes > 0 ? limitBytes : usedBytes
   const active = models
@@ -100,7 +87,7 @@ export function buildMemorySegments(
     segments.push({
       key: 'overhead',
       kind: 'overhead',
-      label: 'KV cache & overhead',
+      label: overheadLabel,
       bytes: overheadBytes,
       widthPct: (overheadBytes / cap) * 100,
       shareOfLimitPct: (overheadBytes / cap) * 100,

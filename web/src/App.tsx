@@ -1,6 +1,8 @@
-import { useCallback, useRef, useState, useEffect } from 'preact/hooks'
+import { Fragment } from 'preact'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import { getUserPortalPreview, type Status } from './api'
+import type { Status } from './api'
+import { appURL } from './base'
 import { Header } from './components/Header'
 import { PortalHeader } from './components/PortalHeader'
 import { PortalStatusStrip } from './components/PortalStatusStrip'
@@ -8,11 +10,12 @@ import { PortalTabs } from './components/PortalTabs'
 import { StatusStrip } from './components/StatusStrip'
 import { Tabs } from './components/Tabs'
 import { ToastStack, type ToastItem } from './components/Toast'
-import type { MemberStatus } from './portalApi'
-import { normalizePath, useRoute } from './router'
+import { PortalContext, usePortal, type Portal } from './portal'
+import { portalAPI, type MemberStatus } from './portalApi'
+import { normalizePath, scrollToHash, useRoute, type RouteState } from './router'
 import { isPortalScope } from './scope'
 import { useConfig, useNow, usePortalStatusPoller, useStatusPoller } from './state'
-import { buildPreviewURL, parsePreviewParams } from './urlState'
+import { buildPreviewURL, forOtherUser, parsePreviewParams } from './urlState'
 import { ActivityView } from './views/ActivityView'
 import { ConnectView } from './views/ConnectView'
 import { ModelsView } from './views/ModelsView'
@@ -25,7 +28,6 @@ import { UsersView } from './views/UsersView'
 type UsageComp = (props: {
   status?: Status
   portalStatus?: MemberStatus
-  previewMode?: boolean
   search: string
   onNavigate: (to: string, replace?: boolean) => void
 }) => preact.JSX.Element
@@ -33,7 +35,6 @@ type UsageComp = (props: {
 function LazyUsageView(props: {
   status?: Status
   portalStatus?: MemberStatus
-  previewMode?: boolean
   search: string
   onNavigate: (to: string, replace?: boolean) => void
 }) {
@@ -98,30 +99,28 @@ function useToasts() {
   return { toasts, dismissToast, notify }
 }
 
-function PortalApp() {
-  const { route, navigate } = useRoute(true)
-  const { status, error, serverOffsetMs, refresh } = usePortalStatusPoller()
+interface PortalPagesProps {
+  route: RouteState
+  navigate: (to: string, replace?: boolean) => void
+}
+
+function PortalPages({ route, navigate }: PortalPagesProps) {
+  const { status, error, serverOffsetMs, refresh } = usePortalStatusPoller(usePortal())
   const nowMs = useNow(1000) + serverOffsetMs
   const { toasts, dismissToast, notify } = useToasts()
 
   if (!status) {
     return (
-      <main class="shell">
-        <div class="panel">
-          <div class="empty-state">
-            {error ? (
-              <span class="fail">Failed to load kapi portal: {error}</span>
-            ) : (
-              'Loading kapi...'
-            )}
-          </div>
+      <div class="panel">
+        <div class="empty-state">
+          {error ? <span class="fail">Failed to load kapi portal: {error}</span> : 'Loading kapi...'}
         </div>
-      </main>
+      </div>
     )
   }
 
   return (
-    <main class="shell" key={status.me.id}>
+    <Fragment key={status.me.id}>
       <PortalHeader status={status} onNavigate={navigate} onNotify={notify} />
       <PortalStatusStrip status={status} nowMs={nowMs} onNotify={notify} onNavigate={navigate} />
       <PortalTabs active={route.path} onNavigate={navigate} />
@@ -166,6 +165,84 @@ function PortalApp() {
 
       <footer class="footer">kapi {status.version}</footer>
       <ToastStack items={toasts} onDismiss={dismissToast} />
+    </Fragment>
+  )
+}
+
+function PortalApp() {
+  const { route, navigate } = useRoute(true)
+
+  return (
+    <main class="shell">
+      <PortalPages route={route} navigate={navigate} />
+    </main>
+  )
+}
+
+interface ViewAsProps {
+  userId: string
+  to: string // the page of the portal, with its search and hash
+  users: Status['users']
+  onNavigate: (to: string, replace?: boolean) => void
+  onExit: () => void
+}
+
+// Shows the portal of a user with the pages and the API which the user gets, but read-only.
+function ViewAs({ userId, to, users, onNavigate, onExit }: ViewAsProps) {
+  const portal = useMemo<Portal>(
+    () => ({
+      api: portalAPI(`/users/${encodeURIComponent(userId)}/portal`),
+      readOnly: true,
+      href: (page) => appURL(buildPreviewURL(userId, page)),
+    }),
+    [userId],
+  )
+  const url = new URL(to, window.location.origin)
+  const navigate = useCallback(
+    (page: string, replace = false) => {
+      const target = buildPreviewURL(userId, page)
+      if (page.includes('#') && target === buildPreviewURL(userId, to)) {
+        scrollToHash(new URL(page, window.location.origin).hash) // the route stays the same, so useHashScroll does not run
+        return
+      }
+      onNavigate(target, replace)
+    },
+    [userId, to, onNavigate],
+  )
+
+  return (
+    <main class="shell">
+      <div class="preview-bar" role="region" aria-label="View as">
+        <div class="toolbar-group">
+          <span class="badge purple">VIEW AS</span>
+          <select
+            id="preview-switch-user"
+            class="select sm"
+            aria-label="View as another user"
+            value={userId}
+            onChange={(e) => onNavigate(buildPreviewURL(e.currentTarget.value, forOtherUser(to)), true)}
+          >
+            {!users.some((u) => u.id === userId) && <option value={userId}>{userId}</option>}
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name}
+                {u.role === 'admin' ? ' (admin)' : ''}
+              </option>
+            ))}
+          </select>
+          <span class="muted">The portal as this user sees it, read-only</span>
+        </div>
+        <button type="button" class="btn sm" onClick={onExit}>
+          Back to Admin
+        </button>
+      </div>
+      <PortalContext.Provider value={portal}>
+        <PortalPages
+          key={userId}
+          route={{ path: normalizePath(url.pathname, true), search: url.search, hash: url.hash }}
+          navigate={navigate}
+        />
+      </PortalContext.Provider>
     </main>
   )
 }
@@ -181,63 +258,12 @@ function AdminApp() {
   const refresh = useCallback(async () => {
     await Promise.all([refreshStatus(), reloadConfig()])
   }, [refreshStatus, reloadConfig])
-  const [previewStatus, setPreviewStatus] = useState<MemberStatus | null>(null)
-  const [previewError, setPreviewError] = useState<string | null>(null)
-
-  const { previewUser: previewUserId, previewTo } = parsePreviewParams(route.search)
-  const previewParsedURL = new URL(previewTo, window.location.origin)
-  const previewRoute = {
-    path: normalizePath(previewParsedURL.pathname, true),
-    search: previewParsedURL.search,
-    hash: previewParsedURL.hash,
+  const { previewUser, previewTo } = parsePreviewParams(route.search)
+  const adminPageRef = useRef('/')
+  if (!previewUser) {
+    adminPageRef.current = `${route.path}${route.search}${route.hash}`
   }
-
-  const enterPreview = useCallback(
-    (userId: string) => {
-      setPreviewStatus(null)
-      setPreviewError(null)
-      navigate(buildPreviewURL(userId))
-    },
-    [navigate],
-  )
-
-  const exitPreview = useCallback(() => {
-    setPreviewStatus(null)
-    setPreviewError(null)
-    navigate('/')
-  }, [navigate])
-
-  useEffect(() => {
-    if (!previewUserId) {
-      setPreviewStatus(null)
-      setPreviewError(null)
-      return
-    }
-    const controller = new AbortController()
-    getUserPortalPreview(previewUserId, controller.signal)
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setPreviewStatus(data)
-          setPreviewError(null)
-        }
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) {
-          setPreviewError(err instanceof Error ? err.message : String(err))
-        }
-      })
-    return () => controller.abort()
-  }, [previewUserId, version])
-
-  const previewNavigate = useCallback(
-    (to: string, replace = false) => {
-      if (!previewUserId) {
-        return
-      }
-      navigate(buildPreviewURL(previewUserId, to), replace)
-    },
-    [navigate, previewUserId],
-  )
+  const viewAs = useCallback((userId: string) => navigate(buildPreviewURL(userId)), [navigate])
 
   if (!status) {
     return (
@@ -255,128 +281,15 @@ function AdminApp() {
     )
   }
 
-  if (previewUserId) {
-    if (!previewStatus) {
-      return (
-        <main class="shell" key={`preview-loading:${previewUserId}`}>
-          <div class="preview-bar" role="region" aria-label="Portal preview banner">
-            <div class="toolbar-group">
-              <span class="badge purple">PREVIEW</span>
-              <span class="cell-main">Viewing portal as {previewUserId}</span>
-            </div>
-            <button type="button" class="btn sm" onClick={exitPreview}>
-              Back to Admin
-            </button>
-          </div>
-          <div class="panel">
-            <div class="empty-state">
-              {previewError ? (
-                <span class="fail">Failed to load portal preview: {previewError}</span>
-              ) : (
-                'Loading portal preview...'
-              )}
-            </div>
-          </div>
-        </main>
-      )
-    }
+  if (previewUser) {
     return (
-      <main class="shell" key={`preview:${previewUserId}`}>
-        <div class="preview-bar" role="region" aria-label="Portal preview banner">
-          <div class="toolbar-group">
-            <span class="badge purple">PREVIEW</span>
-            <span class="cell-main">Viewing portal as</span>
-            <select
-              id="preview-switch-user"
-              class="select sm"
-              aria-label="Switch previewed user"
-              value={previewUserId}
-              onChange={(e) => {
-                const next = (e.currentTarget).value
-                if (next) {
-                  setPreviewStatus(null)
-                  setPreviewError(null)
-                  navigate(buildPreviewURL(next, previewTo), true)
-                }
-              }}
-            >
-              {status.users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                  {u.role === 'admin' ? ' (admin)' : ''}
-                </option>
-              ))}
-            </select>
-            <span class="muted">Read-only preview</span>
-          </div>
-          <button type="button" class="btn sm" onClick={exitPreview}>
-            Back to Admin
-          </button>
-        </div>
-
-        <PortalHeader status={previewStatus} previewMode onNavigate={previewNavigate} onNotify={notify} />
-        <PortalStatusStrip
-          status={previewStatus}
-          nowMs={nowMs}
-          readOnly
-          onNotify={notify}
-          onNavigate={previewNavigate}
-        />
-        <PortalTabs active={previewRoute.path} onNavigate={previewNavigate} />
-
-        {error && (
-          <div class="holds-strip" role="alert">
-            <div class="hold-chip">
-              <span class="badge fail">OFFLINE</span>
-              <span>Lost contact with kapi: {error}</span>
-            </div>
-          </div>
-        )}
-
-        {previewRoute.path === '/' && (
-          <PortalOverviewView
-            status={previewStatus}
-            search={previewRoute.search}
-            hash={previewRoute.hash}
-            nowMs={nowMs}
-            previewMode
-            onRefresh={refresh}
-            onNotify={notify}
-            onNavigate={previewNavigate}
-          />
-        )}
-        {previewRoute.path === '/activity' && (
-          <ActivityView
-            portalStatus={previewStatus}
-            previewMode
-            search={previewRoute.search}
-            nowMs={nowMs}
-            onNavigate={previewNavigate}
-          />
-        )}
-        {previewRoute.path === '/usage' && (
-          <LazyUsageView
-            portalStatus={previewStatus}
-            previewMode
-            search={previewRoute.search}
-            onNavigate={previewNavigate}
-          />
-        )}
-        {previewRoute.path === '/connect' && (
-          <ConnectView
-            status={previewStatus}
-            search={previewRoute.search}
-            hash={previewRoute.hash}
-            nowMs={nowMs}
-            previewMode
-            onNotify={notify}
-            onNavigate={previewNavigate}
-          />
-        )}
-
-        <footer class="footer">kapi {status.version}</footer>
-        <ToastStack items={toasts} onDismiss={dismissToast} />
-      </main>
+      <ViewAs
+        userId={previewUser}
+        to={previewTo}
+        users={status.users}
+        onNavigate={navigate}
+        onExit={() => navigate(adminPageRef.current)}
+      />
     )
   }
 
@@ -387,7 +300,7 @@ function AdminApp() {
         onNavigate={navigate}
         onRefresh={refresh}
         onNotify={notify}
-        onPreviewUser={enterPreview}
+        onViewAs={viewAs}
       />
       {status.upstreams.length > 0 && (
         <StatusStrip status={status} config={config} nowMs={nowMs} onRefresh={refresh} onNotify={notify} onNavigate={navigate} />
@@ -447,7 +360,7 @@ function AdminApp() {
           onNavigate={navigate}
           onRefresh={refresh}
           onNotify={notify}
-          onPreviewUser={enterPreview}
+          onViewAs={viewAs}
         />
       )}
       {route.path === '/models' && (

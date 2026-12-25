@@ -1,6 +1,7 @@
 import { render } from 'preact'
 
 import { App } from './App'
+import { openLinksInNewTabs } from './router'
 import './styles.css'
 import { showTitlesOnTap } from './touchTitles'
 
@@ -13,6 +14,7 @@ async function main() {
   if (root) {
     render(<App />, root)
     showTitlesOnTap()
+    openLinksInNewTabs()
   }
 }
 

@@ -9,7 +9,7 @@
 
 ## Addendum (Member self-service portal)
 
-The member self-service portal and its API (`api/portal/openapi.yaml`, mounted under `/api/v1/me/*` and `/api/v1/shared/usage`) are served exclusively on `--trusted-proxy-listen`. Admin endpoints, `/metrics`, and admin SPA routes remain strictly unreachable from proxy listeners, even when the authenticated caller has role `admin`, and `/api/v1/me/*` routes are never mounted on `--admin-listen` or `--proxy-listen`. The admin UI's read-only "View as user" portal preview calls `GET /api/v1/users/{user}/portal-preview` on `--admin-listen`, which invokes the same server-side `buildMemberStatus` evaluator without mounting `/api/v1/me/*`.
+The member self-service portal and its API (`api/portal/openapi.yaml`, mounted under `/api/v1/me/*` and `/api/v1/shared/usage`) are served exclusively on `--trusted-proxy-listen`. Admin endpoints, `/metrics`, and admin SPA routes remain strictly unreachable from proxy listeners, even when the authenticated caller has role `admin`, and `/api/v1/me/*` routes are never mounted on `--admin-listen` or `--proxy-listen`.
 
 ## Addendum (Optional MCP endpoint)
 
@@ -18,3 +18,9 @@ When `mcp.mode` is `read_only` or `read_write`, `--admin-listen` mounts a statel
 ## Addendum (2026-12-25, ADR 0019)
 
 [ADR 0019](0019-settings-owners-and-member-view.md) replaces `mcp.mode` with `mcp.role` (`viewer` instead of `read_only`, `operator` instead of `read_write`, no role instead of `disabled`). `--admin-listen` is `127.0.0.1:9090` by default, and refuses host names which it does not know (`admin_hosts`).
+
+## Addendum (2026-12-26, View as)
+
+"View as" in the admin UI shows the portal of a **User** to an admin. `GET /api/v1/users/{user}/portal/...` on `--admin-listen` passes the request to the portal API as this **User**, for example `/api/v1/users/bob/portal/me/status` to `/api/v1/me/status`. The UI uses the same portal pages for both, and only the address, the links and the disabled controls differ. Before, "View as" had its own endpoint and read the rest from the admin API, so each page had two implementations which could differ.
+
+Only `GET` is mounted, so an admin cannot change anything in the name of a **User**. `/api/v1/me/*` is still never mounted on `--admin-listen`. An admin can see all of this data anyway, so the address gives them nothing new.

@@ -853,7 +853,7 @@ func TestControlAPIUserModelAccess(t *testing.T) {
 	require.False(t, f.eng.IsModelAllowedForUser("bob", "mac/m1"))
 }
 
-func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
+func TestViewAsActivityRedaction(t *testing.T) {
 	f := newAPIFixture(t)
 
 	autoRes := f.activity.Record(activity.Record{
@@ -926,9 +926,9 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 	require.NotNil(t, adminDetail.ReasonDetail)
 	require.Contains(t, *adminDetail.ReasonDetail, "Alice")
 
-	// Member preview with portal_view=true omits who has exclusive access, keeps other reasons, and scopes summary.
+	// "View as" a member omits who has exclusive access and keeps the reasons which concern the member.
 	var portalPage api.ActivityPage
-	portalBody := f.do(t, http.MethodGet, "/api/v1/activity?user=bob&portal_view=true", "", http.StatusOK)
+	portalBody := f.do(t, http.MethodGet, "/api/v1/users/bob/portal/me/activity", "", http.StatusOK)
 	require.NoError(t, json.Unmarshal(portalBody, &portalPage))
 	require.NotContains(t, string(portalBody), "Alice")
 	require.Equal(t, 0, portalPage.Capacity)
@@ -948,7 +948,7 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 	portalAutoBody := f.do(
 		t,
 		http.MethodGet,
-		fmt.Sprintf("/api/v1/activity/%d?portal_view=true", autoRes.ID),
+		fmt.Sprintf("/api/v1/users/bob/portal/me/activity/%d", autoRes.ID),
 		"",
 		http.StatusOK,
 	)
@@ -963,7 +963,7 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 			f.do(
 				t,
 				http.MethodGet,
-				fmt.Sprintf("/api/v1/activity/%d?portal_view=true", budgetDenied.ID),
+				fmt.Sprintf("/api/v1/users/bob/portal/me/activity/%d", budgetDenied.ID),
 				"",
 				http.StatusOK,
 			),
@@ -973,12 +973,12 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 	require.NotNil(t, portalBudget.ReasonDetail)
 	require.Equal(t, "Rolling active-time budget reached", *portalBudget.ReasonDetail)
 
-	// Admin user keeps reason_detail even with portal_view=true.
+	// "View as" an admin keeps reason_detail.
 	var alicePage api.ActivityPage
 	require.NoError(
 		t,
 		json.Unmarshal(
-			f.do(t, http.MethodGet, "/api/v1/activity?user=alice&portal_view=true", "", http.StatusOK),
+			f.do(t, http.MethodGet, "/api/v1/users/alice/portal/me/activity", "", http.StatusOK),
 			&alicePage,
 		),
 	)
@@ -993,7 +993,7 @@ func TestControlAPIActivityPortalViewRedaction(t *testing.T) {
 			f.do(
 				t,
 				http.MethodGet,
-				fmt.Sprintf("/api/v1/activity/%d?portal_view=true", adminRes.ID),
+				fmt.Sprintf("/api/v1/users/alice/portal/me/activity/%d", adminRes.ID),
 				"",
 				http.StatusOK,
 			),

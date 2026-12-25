@@ -41,7 +41,7 @@ interface UsersViewProps {
   onNavigate: (to: string, replace?: boolean) => void
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
-  onPreviewUser: (userId: string) => void
+  onViewAs: (userId: string) => void
 }
 
 const DURATION_OPTIONS = [
@@ -78,7 +78,7 @@ function clientCount(u: User): string {
   return `${n} ${n === 1 ? 'client' : 'clients'}`
 }
 
-export function UsersView({ status, config, search: routeSearch = '', hash = '', nowMs, onNavigate, onRefresh, onNotify, onPreviewUser }: UsersViewProps) {
+export function UsersView({ status, config, search: routeSearch = '', hash = '', nowMs, onNavigate, onRefresh, onNotify, onViewAs }: UsersViewProps) {
   const urlParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch])
   const urlQuery = urlParams.get('q') ?? ''
   const rawFilter = urlParams.get('filter')
@@ -566,7 +566,7 @@ export function UsersView({ status, config, search: routeSearch = '', hash = '',
                 onClick={() => {
                   const id = selectedUser.id
                   setSelectedUserId(null)
-                  onPreviewUser(id)
+                  onViewAs(id)
                 }}
               >
                 See what they see

@@ -43,3 +43,7 @@ The memory bar uses `pools.<id>.memory` for an **Upstream** which reports its me
 ## Addendum (2026-12-25, ADR 0019)
 
 Since [ADR 0019](0019-settings-owners-and-member-view.md), `/api/v1/me/status` contains only the **Models** which the caller can use, and the field `enabled` is gone. This replaces the parts of the portal privacy boundary about disabled models, and the addendum about their context window with its exception for oMLX.
+
+Members see the memory bar in the portal since 2026-12-26. `/api/v1/me/status` contains the memory in use and the limit of each **Upstream** which the caller can use, and the size of each of their **Models** in memory. This replaces the rule of the portal privacy boundary that the portal gets no memory numbers.
+
+The memory in use also counts **Models** which the member may not use. The bar shows them together with the KV cache as "Other", with the same label whether there are such **Models** or not, because a member must not learn that they exist. A member can see that "Other" grows, but not why. The telemetry error of an **Upstream** stays out of the portal, because it can contain an internal address.

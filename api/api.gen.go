@@ -1269,9 +1269,11 @@ type UpstreamCreate struct {
 
 // UpstreamRuntime Optional read-only runtime telemetry reported by a backend-specific adapter.
 type UpstreamRuntime struct {
-	Error            *string `json:"error,omitempty"`
-	MemoryLimitBytes *int64  `json:"memory_limit_bytes,omitempty"`
-	MemoryUsedBytes  *int64  `json:"memory_used_bytes,omitempty"`
+	Error *string `json:"error,omitempty"`
+
+	// MemoryLimitBytes The limit which the upstream reports. Without one, it is the memory of the pool when no other upstream is in it.
+	MemoryLimitBytes *int64 `json:"memory_limit_bytes,omitempty"`
+	MemoryUsedBytes  *int64 `json:"memory_used_bytes,omitempty"`
 }
 
 // UpstreamTest defines model for UpstreamTest.
@@ -1596,9 +1598,6 @@ type ListActivityParams struct {
 	Before   *int64                    `form:"before,omitempty" json:"before,omitempty"`
 	After    *int64                    `form:"after,omitempty" json:"after,omitempty"`
 	Limit    *int                      `form:"limit,omitempty" json:"limit,omitempty"`
-
-	// PortalView When true, apply member portal redaction and user-scoped summary behavior for the event user so admin preview matches /api/v1/me/activity.
-	PortalView *bool `form:"portal_view,omitempty" json:"portal_view,omitempty"`
 }
 
 // ListActivityParamsResult defines parameters for ListActivity.
@@ -1606,12 +1605,6 @@ type ListActivityParamsResult string
 
 // ListActivityParamsSort defines parameters for ListActivity.
 type ListActivityParamsSort string
-
-// GetActivityParams defines parameters for GetActivity.
-type GetActivityParams struct {
-	// PortalView When true, apply member portal redaction for the event user so admin preview matches /api/v1/me/activity/{id}.
-	PortalView *bool `form:"portal_view,omitempty" json:"portal_view,omitempty"`
-}
 
 // PruneModelParams defines parameters for PruneModel.
 type PruneModelParams struct {
@@ -1774,7 +1767,7 @@ type ClientInterface interface {
 	// GetActivity Return one retained request record by ID.
 	//
 	// Corresponds with GET /activity/{id} (the `GetActivity` operationId).
-	GetActivity(ctx context.Context, id int64, params *GetActivityParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetActivity(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteBudget Remove a budget.
 	//
@@ -2156,14 +2149,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /users/{user}/pause (the `PauseUser` operationId).
 	PauseUser(ctx context.Context, user UserID, body PauseUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetUserPortalPreview Return the server-computed member portal status projection for one user.
-	//
-	// Used by the admin UI "View as user" preview so it shares the exact same server-side
-	// access, pool, access level, and budget evaluation as /api/v1/me/status.
-	//
-	// Corresponds with GET /users/{user}/portal-preview (the `GetUserPortalPreview` operationId).
-	GetUserPortalPreview(ctx context.Context, user UserID, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ListActivity Query retained inference request records with filters, sorting, and cursor pagination.
@@ -2184,8 +2169,8 @@ func (c *ControlClient) ListActivity(ctx context.Context, params *ListActivityPa
 // GetActivity Return one retained request record by ID.
 //
 // Corresponds with GET /activity/{id} (the `GetActivity` operationId).
-func (c *ControlClient) GetActivity(ctx context.Context, id int64, params *GetActivityParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetActivityRequest(c.Server, id, params)
+func (c *ControlClient) GetActivity(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetActivityRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -3057,24 +3042,6 @@ func (c *ControlClient) PauseUser(ctx context.Context, user UserID, body PauseUs
 	return c.Client.Do(req)
 }
 
-// GetUserPortalPreview Return the server-computed member portal status projection for one user.
-//
-// Used by the admin UI "View as user" preview so it shares the exact same server-side
-// access, pool, access level, and budget evaluation as /api/v1/me/status.
-//
-// Corresponds with GET /users/{user}/portal-preview (the `GetUserPortalPreview` operationId).
-func (c *ControlClient) GetUserPortalPreview(ctx context.Context, user UserID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetUserPortalPreviewRequest(c.Server, user)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // NewListActivityRequest constructs an http.Request for the ListActivity method
 func NewListActivityRequest(server string, params *ListActivityParams) (*http.Request, error) {
 	var err error
@@ -3259,18 +3226,6 @@ func NewListActivityRequest(server string, params *ListActivityParams) (*http.Re
 
 		}
 
-		if params.PortalView != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "portal_view", *params.PortalView, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -3286,7 +3241,7 @@ func NewListActivityRequest(server string, params *ListActivityParams) (*http.Re
 }
 
 // NewGetActivityRequest constructs an http.Request for the GetActivity method
-func NewGetActivityRequest(server string, id int64, params *GetActivityParams) (*http.Request, error) {
+func NewGetActivityRequest(server string, id int64) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -3309,33 +3264,6 @@ func NewGetActivityRequest(server string, id int64, params *GetActivityParams) (
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.PortalView != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "portal_view", *params.PortalView, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -4768,40 +4696,6 @@ func NewPauseUserRequestWithBody(server string, user UserID, contentType string,
 	return req, nil
 }
 
-// NewGetUserPortalPreviewRequest constructs an http.Request for the GetUserPortalPreview method
-func NewGetUserPortalPreviewRequest(server string, user UserID) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "user", user, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/users/" + pathParam0 + "/portal-preview"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 func (c *ControlClient) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -4858,7 +4752,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /activity/{id} (the `GetActivity` operationId).
-	GetActivityWithResponse(ctx context.Context, id int64, params *GetActivityParams, reqEditors ...RequestEditorFn) (*GetActivityHTTPResponse, error)
+	GetActivityWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*GetActivityHTTPResponse, error)
 
 	// DeleteBudgetWithResponse Remove a budget.
 	//
@@ -5272,16 +5166,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /users/{user}/pause (the `PauseUser` operationId).
 	PauseUserWithResponse(ctx context.Context, user UserID, body PauseUserJSONRequestBody, reqEditors ...RequestEditorFn) (*PauseUserHTTPResponse, error)
-
-	// GetUserPortalPreviewWithResponse Return the server-computed member portal status projection for one user.
-	//
-	// Used by the admin UI "View as user" preview so it shares the exact same server-side
-	// access, pool, access level, and budget evaluation as /api/v1/me/status.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /users/{user}/portal-preview (the `GetUserPortalPreview` operationId).
-	GetUserPortalPreviewWithResponse(ctx context.Context, user UserID, reqEditors ...RequestEditorFn) (*GetUserPortalPreviewHTTPResponse, error)
 }
 
 type ListActivityHTTPResponse struct {
@@ -6965,54 +6849,6 @@ func (r PauseUserHTTPResponse) ContentType() string {
 	return ""
 }
 
-type GetUserPortalPreviewHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *map[string]any
-	// JSON404 the response for an HTTP 404 `application/json` response
-	JSON404 *NotFound
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetUserPortalPreviewHTTPResponse) GetJSON200() *map[string]any {
-	return r.JSON200
-}
-
-// GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r GetUserPortalPreviewHTTPResponse) GetJSON404() *NotFound {
-	return r.JSON404
-}
-
-// GetBody returns the raw response body bytes
-func (r GetUserPortalPreviewHTTPResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r GetUserPortalPreviewHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetUserPortalPreviewHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r GetUserPortalPreviewHTTPResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
 // ListActivityWithResponse Query retained inference request records with filters, sorting, and cursor pagination.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -7031,8 +6867,8 @@ func (c *ClientWithResponses) ListActivityWithResponse(ctx context.Context, para
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /activity/{id} (the `GetActivity` operationId).
-func (c *ClientWithResponses) GetActivityWithResponse(ctx context.Context, id int64, params *GetActivityParams, reqEditors ...RequestEditorFn) (*GetActivityHTTPResponse, error) {
-	rsp, err := c.GetActivity(ctx, id, params, reqEditors...)
+func (c *ClientWithResponses) GetActivityWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*GetActivityHTTPResponse, error) {
+	rsp, err := c.GetActivity(ctx, id, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -7738,22 +7574,6 @@ func (c *ClientWithResponses) PauseUserWithResponse(ctx context.Context, user Us
 		return nil, err
 	}
 	return ParsePauseUserHTTPResponse(rsp)
-}
-
-// GetUserPortalPreviewWithResponse Return the server-computed member portal status projection for one user.
-//
-// Used by the admin UI "View as user" preview so it shares the exact same server-side
-// access, pool, access level, and budget evaluation as /api/v1/me/status.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /users/{user}/portal-preview (the `GetUserPortalPreview` operationId).
-func (c *ClientWithResponses) GetUserPortalPreviewWithResponse(ctx context.Context, user UserID, reqEditors ...RequestEditorFn) (*GetUserPortalPreviewHTTPResponse, error) {
-	rsp, err := c.GetUserPortalPreview(ctx, user, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetUserPortalPreviewHTTPResponse(rsp)
 }
 
 // ParseListActivityHTTPResponse parses an HTTP response from a ListActivityWithResponse call
@@ -8987,39 +8807,6 @@ func ParsePauseUserHTTPResponse(rsp *http.Response) (*PauseUserHTTPResponse, err
 	return response, nil
 }
 
-// ParseGetUserPortalPreviewHTTPResponse parses an HTTP response from a GetUserPortalPreviewWithResponse call
-func ParseGetUserPortalPreviewHTTPResponse(rsp *http.Response) (*GetUserPortalPreviewHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetUserPortalPreviewHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest map[string]any
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest NotFound
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON404 = &dest
-
-	}
-
-	return response, nil
-}
-
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ListActivity Query retained inference request records with filters, sorting, and cursor pagination.
@@ -9027,7 +8814,7 @@ type ServerInterface interface {
 	ListActivity(w http.ResponseWriter, r *http.Request, params ListActivityParams)
 	// GetActivity Return one retained request record by ID.
 	// (GET /activity/{id})
-	GetActivity(w http.ResponseWriter, r *http.Request, id int64, params GetActivityParams)
+	GetActivity(w http.ResponseWriter, r *http.Request, id int64)
 	// DeleteBudget Remove a budget.
 	// (DELETE /budgets/{budget})
 	DeleteBudget(w http.ResponseWriter, r *http.Request, budget ID)
@@ -9124,9 +8911,6 @@ type ServerInterface interface {
 	// PauseUser Pause a user's inference.
 	// (PUT /users/{user}/pause)
 	PauseUser(w http.ResponseWriter, r *http.Request, user UserID)
-	// GetUserPortalPreview Return the server-computed member portal status projection for one user.
-	// (GET /users/{user}/portal-preview)
-	GetUserPortalPreview(w http.ResponseWriter, r *http.Request, user UserID)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -9316,19 +9100,6 @@ func (siw *ServerInterfaceWrapper) ListActivity(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// ------------- Optional query parameter "portal_view" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "portal_view", r.URL.Query(), &params.PortalView, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "portal_view"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "portal_view", Err: err})
-		}
-		return
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListActivity(w, r, params)
 	}))
@@ -9355,24 +9126,8 @@ func (siw *ServerInterfaceWrapper) GetActivity(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetActivityParams
-
-	// ------------- Optional query parameter "portal_view" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "portal_view", r.URL.Query(), &params.PortalView, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "portal_view"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "portal_view", Err: err})
-		}
-		return
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetActivity(w, r, id, params)
+		siw.Handler.GetActivity(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10249,32 +10004,6 @@ func (siw *ServerInterfaceWrapper) PauseUser(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
-// GetUserPortalPreview operation middleware
-func (siw *ServerInterfaceWrapper) GetUserPortalPreview(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "user" -------------
-	var user UserID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "user", r.PathValue("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetUserPortalPreview(w, r, user)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -10413,7 +10142,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/users/{user}/pause", wrapper.PauseUser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users/{user}/budgets/reset", wrapper.ResetUserBudgets)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/users/{user}/budgets/{budget}", wrapper.SetBudgetEnforced)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/users/{user}/portal-preview", wrapper.GetUserPortalPreview)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/clients/{id}", wrapper.DeleteClient)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/models", wrapper.PruneModel)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/models", wrapper.SetModelAccess)
@@ -10477,8 +10205,7 @@ func (response ListActivity400JSONResponse) VisitListActivityResponse(w http.Res
 }
 
 type GetActivityRequestObject struct {
-	Id     int64 `json:"id"`
-	Params GetActivityParams
+	Id int64 `json:"id"`
 }
 
 type GetActivityResponseObject interface {
@@ -11951,42 +11678,6 @@ func (response PauseUser404JSONResponse) VisitPauseUserResponse(w http.ResponseW
 	return err
 }
 
-type GetUserPortalPreviewRequestObject struct {
-	User UserID `json:"user"`
-}
-
-type GetUserPortalPreviewResponseObject interface {
-	VisitGetUserPortalPreviewResponse(w http.ResponseWriter) error
-}
-
-type GetUserPortalPreview200JSONResponse map[string]any
-
-func (response GetUserPortalPreview200JSONResponse) VisitGetUserPortalPreviewResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetUserPortalPreview404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response GetUserPortalPreview404JSONResponse) VisitGetUserPortalPreviewResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListActivity Query retained inference request records with filters, sorting, and cursor pagination.
@@ -12091,9 +11782,6 @@ type StrictServerInterface interface {
 	// PauseUser Pause a user's inference.
 	// (PUT /users/{user}/pause)
 	PauseUser(ctx context.Context, request PauseUserRequestObject) (PauseUserResponseObject, error)
-	// GetUserPortalPreview Return the server-computed member portal status projection for one user.
-	// (GET /users/{user}/portal-preview)
-	GetUserPortalPreview(ctx context.Context, request GetUserPortalPreviewRequestObject) (GetUserPortalPreviewResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -12165,11 +11853,10 @@ func (sh *strictHandler) ListActivity(w http.ResponseWriter, r *http.Request, pa
 }
 
 // GetActivity operation middleware
-func (sh *strictHandler) GetActivity(w http.ResponseWriter, r *http.Request, id int64, params GetActivityParams) {
+func (sh *strictHandler) GetActivity(w http.ResponseWriter, r *http.Request, id int64) {
 	var request GetActivityRequestObject
 
 	request.Id = id
-	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.GetActivity(ctx, request.(GetActivityRequestObject))
@@ -13113,32 +12800,6 @@ func (sh *strictHandler) PauseUser(w http.ResponseWriter, r *http.Request, user 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PauseUserResponseObject); ok {
 		if err := validResponse.VisitPauseUserResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// GetUserPortalPreview operation middleware
-func (sh *strictHandler) GetUserPortalPreview(w http.ResponseWriter, r *http.Request, user UserID) {
-	var request GetUserPortalPreviewRequestObject
-
-	request.User = user
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.GetUserPortalPreview(ctx, request.(GetUserPortalPreviewRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetUserPortalPreview")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetUserPortalPreviewResponseObject); ok {
-		if err := validResponse.VisitGetUserPortalPreviewResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

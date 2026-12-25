@@ -528,7 +528,8 @@ type MemberModel struct {
 
 // MemberModelRuntime defines model for MemberModelRuntime.
 type MemberModelRuntime struct {
-	State ModelLoadState `json:"state"`
+	MemoryBytes *int64         `json:"memory_bytes,omitempty"`
+	State       ModelLoadState `json:"state"`
 }
 
 // MemberPoolStatus defines model for MemberPoolStatus.
@@ -606,7 +607,16 @@ type MemberUpstream struct {
 	ModelCount int        `json:"model_count"`
 	Name       string     `json:"name"`
 	Pool       string     `json:"pool"`
-	Type       string     `json:"type"`
+
+	// Runtime The memory of the upstream. It includes the memory of models which the caller cannot use, without naming them.
+	Runtime *MemberUpstreamRuntime `json:"runtime,omitempty"`
+	Type    string                 `json:"type"`
+}
+
+// MemberUpstreamRuntime The memory of the upstream. It includes the memory of models which the caller cannot use, without naming them.
+type MemberUpstreamRuntime struct {
+	MemoryLimitBytes *int64 `json:"memory_limit_bytes,omitempty"`
+	MemoryUsedBytes  int64  `json:"memory_used_bytes"`
 }
 
 // ModelCapabilities defines model for ModelCapabilities.

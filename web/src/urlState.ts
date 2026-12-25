@@ -48,6 +48,7 @@ export function patchURL(
   return `${path}${qs ? `?${qs}` : ''}${h}`
 }
 
+// The parameters of "View as" in the admin UI.
 export interface PreviewParams {
   previewUser: string | null
   previewTo: string
@@ -58,7 +59,7 @@ export function parsePreviewParams(search: string): PreviewParams {
   const rawUser = sp.get('preview')?.trim() ?? ''
   const previewUser = rawUser || null
   const rawTo = sp.get('preview_to')?.trim() ?? ''
-  const previewTo = rawTo && rawTo.startsWith('/') ? rawTo : '/'
+  const previewTo = /^\/(?![/\\])/.test(rawTo) ? rawTo : '/'
   return { previewUser, previewTo }
 }
 
@@ -68,4 +69,12 @@ export function buildPreviewURL(userId: string, previewTo?: string): string {
     preview: userId,
     preview_to: trimmedTo && trimmedTo !== '/' ? trimmedTo : undefined,
   })
+}
+
+// Returns the same page for another user, without the client and the request of the previous one.
+export function forOtherUser(previewTo: string): string {
+  const url = new URL(previewTo, 'http://kapi')
+  return url.pathname === '/activity' || url.pathname === '/usage'
+    ? patchURL(url.pathname, url.search, { client: null, id: null }, url.hash)
+    : previewTo
 }

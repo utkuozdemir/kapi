@@ -394,11 +394,6 @@ func (c controlAPI) ListActivity(
 		q.Limit = *req.Params.Limit
 	}
 
-	portalView := req.Params.PortalView != nil && *req.Params.PortalView
-	if portalView && q.User != "" {
-		q.ScopeSummaryToUser = true
-	}
-
 	var page activity.Page
 	if c.s.activity != nil {
 		page = c.s.activity.Query(q)
@@ -406,18 +401,11 @@ func (c controlAPI) ListActivity(
 		page.Events = []activity.Record{}
 	}
 
-	capacity := page.Capacity
-	var admins map[string]bool
-	if portalView {
-		capacity = 0
-		admins = c.s.adminUserSet()
-	}
-
 	out := api.ActivityPage{
 		Total:    page.Total,
 		Denied:   page.Denied,
 		Matched:  page.Matched,
-		Capacity: capacity,
+		Capacity: page.Capacity,
 		OldestAt: optional(page.OldestAt),
 		Events:   make([]api.ActivityEvent, 0, len(page.Events)),
 	}
@@ -427,11 +415,7 @@ func (c controlAPI) ListActivity(
 	}
 
 	for _, ev := range page.Events {
-		e := apiActivityEvent(ev)
-		if portalView {
-			e.ReasonDetail = redactActivityReasonDetail(ev.Reason, ev.ReasonDetail, admins[ev.UserID])
-		}
-		out.Events = append(out.Events, e)
+		out.Events = append(out.Events, apiActivityEvent(ev))
 	}
 
 	return api.ListActivity200JSONResponse(out), nil
@@ -449,12 +433,7 @@ func (c controlAPI) GetActivity(
 		return nil, &apiError{status: http.StatusNotFound, code: "not_found", msg: "activity event not found"}
 	}
 
-	ev := apiActivityEvent(rec)
-	if req.Params.PortalView != nil && *req.Params.PortalView {
-		ev.ReasonDetail = redactActivityReasonDetail(rec.Reason, rec.ReasonDetail, c.s.adminUserSet()[rec.UserID])
-	}
-
-	return api.GetActivity200JSONResponse(ev), nil
+	return api.GetActivity200JSONResponse(apiActivityEvent(rec)), nil
 }
 
 func (c controlAPI) GetConfig(
@@ -572,46 +551,6 @@ func (c controlAPI) DeleteClient(
 	}
 
 	return api.DeleteClient204Response{}, nil
-}
-
-func (c controlAPI) GetUserPortalPreview(
-	_ context.Context, req api.GetUserPortalPreviewRequestObject,
-) (api.GetUserPortalPreviewResponseObject, error) {
-	snap := c.s.engine.Snapshot()
-	var user *policy.UserSnapshot
-	for i := range snap.Users {
-		if snap.Users[i].ID == req.User {
-			user = &snap.Users[i]
-			break
-		}
-	}
-	if user == nil {
-		return nil, fmt.Errorf("%w %q", policy.ErrUnknownUser, req.User)
-	}
-
-	clientID := ""
-	for _, cl := range user.Clients {
-		if cl.ID == config.TrustedClientID(user.ID) {
-			clientID = cl.ID
-			break
-		}
-		if clientID == "" {
-			clientID = cl.ID
-		}
-	}
-
-	ms := c.s.buildMemberStatus(PortalCaller{
-		UserID:   user.ID,
-		UserName: user.Name,
-		ClientID: clientID,
-		Role:     user.Role,
-	})
-	var out api.GetUserPortalPreview200JSONResponse
-	if err := remarshal(ms, &out); err != nil {
-		return nil, err
-	}
-
-	return out, nil
 }
 
 func (c controlAPI) SetModelAccess(
@@ -782,7 +721,7 @@ func (s *Server) buildStatus() api.Status {
 			CheckedAt:  optional(u.LastCheck),
 			Error:      optional(u.LastError),
 			ModelCount: modelCount(u.UpstreamHealth),
-			Runtime:    apiUpstreamRuntime(snap.UpstreamRuntime, u.ID),
+			Runtime:    s.apiUpstreamRuntime(snap, u),
 		})
 	}
 	for _, p := range snap.Pools {
@@ -932,8 +871,8 @@ func applyAdminModelMeta(
 	}
 }
 
-func apiUpstreamRuntime(m map[string]policy.UpstreamRuntime, upstreamID string) *api.UpstreamRuntime {
-	rt, ok := m[upstreamID]
+func (s *Server) apiUpstreamRuntime(snap policy.Snapshot, u policy.UpstreamSnapshot) *api.UpstreamRuntime {
+	rt, ok := snap.UpstreamRuntime[u.ID]
 	if !ok {
 		return nil
 	}
@@ -943,9 +882,24 @@ func apiUpstreamRuntime(m map[string]policy.UpstreamRuntime, upstreamID string) 
 
 	return &api.UpstreamRuntime{
 		MemoryUsedBytes:  rt.MemoryUsedBytes,
-		MemoryLimitBytes: rt.MemoryLimitBytes,
+		MemoryLimitBytes: s.memoryLimit(snap, u),
 		Error:            optional(rt.Error),
 	}
+}
+
+// memoryLimit returns the limit which the upstream reports, or the memory of its pool. An upstream which shares its pool
+// gets no limit from it, because the memory of the others would look free.
+func (s *Server) memoryLimit(snap policy.Snapshot, u policy.UpstreamSnapshot) *int64 {
+	if limit := snap.UpstreamRuntime[u.ID].MemoryLimitBytes; limit != nil && *limit > 0 {
+		return limit
+	}
+	for _, other := range snap.Upstreams {
+		if other.Pool == u.Pool && other.ID != u.ID {
+			return nil
+		}
+	}
+
+	return optional(int64(s.engine.Config().Pools[u.Pool].Memory))
 }
 
 func apiPoolStatus(g policy.PoolSnapshot) api.PoolStatus {

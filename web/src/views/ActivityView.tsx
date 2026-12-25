@@ -24,17 +24,13 @@ import {
   formatTokens,
   upstreamDisplayName,
 } from '../format'
-import {
-  getMyActivity,
-  listMyActivity,
-  type MemberStatus,
-} from '../portalApi'
+import { usePortal } from '../portal'
+import type { MemberStatus } from '../portalApi'
 import { rowKeys } from '../components/rowKeys'
 
 interface ActivityViewProps {
   status?: Status
   portalStatus?: MemberStatus
-  previewMode?: boolean
   search: string
   nowMs: number
   onNavigate: (to: string, replace?: boolean) => void
@@ -170,9 +166,9 @@ function eventStatusTone(ev: ActivityEvent): 'ok' | 'warn' | 'fail' {
   return 'ok'
 }
 
-export function ActivityView({ status, portalStatus, previewMode = false, search, nowMs, onNavigate }: ActivityViewProps) {
+export function ActivityView({ status, portalStatus, search, nowMs, onNavigate }: ActivityViewProps) {
   const isPortal = Boolean(portalStatus)
-  const portalUserId = portalStatus?.me.id ?? ''
+  const { api } = usePortal()
   const upstreams = portalStatus?.upstreams ?? status?.upstreams
   const availableModels = portalStatus ? portalStatus.models : (status?.models ?? [])
   const filters = useMemo(() => parseFilters(search), [search])
@@ -260,9 +256,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
         const q = buildQuery()
         const { user: _ignoredUser, ...portalQ } = q
         const res = isPortal
-          ? previewMode
-            ? await listActivity({ ...portalQ, user: portalUserId, portal_view: true })
-            : await listMyActivity(portalQ)
+          ? await api.listMyActivity(portalQ)
           : await listActivity(q)
         if (gen !== reqGenRef.current) {
           return
@@ -283,7 +277,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
         }
       }
     },
-    [buildQuery, isFirstPage, isPortal, previewMode, portalUserId],
+    [buildQuery, isFirstPage, isPortal, api],
   )
 
   // Reset pagination whenever filters change.
@@ -323,9 +317,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
         const probeQuery = buildQuery({ after: topId, before: undefined, limit: 100 })
         const { user: _ignoredUser, ...portalProbe } = probeQuery
         const probePromise = isPortal
-          ? previewMode
-            ? listActivity({ ...portalProbe, user: portalUserId, portal_view: true })
-            : listMyActivity(portalProbe)
+          ? api.listMyActivity(portalProbe)
           : listActivity(probeQuery)
         probePromise
           .then((probe) => {
@@ -340,7 +332,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
     }, LIVE_POLL_MS)
 
     return () => window.clearInterval(id)
-  }, [canAutoLive, filters.selectedId, page, fetchPage, buildQuery, isPortal, previewMode, portalUserId])
+  }, [canAutoLive, filters.selectedId, page, fetchPage, buildQuery, isPortal, api])
 
   // Load detail drawer event from current page or GET /api/v1/activity/{id}.
   useEffect(() => {
@@ -369,17 +361,11 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
     const controller = new AbortController()
     setDetailLoading(true)
     setDetailError(null)
-    const detailPromise =
-      isPortal && !previewMode
-        ? getMyActivity(filters.selectedId, controller.signal)
-        : getActivity(filters.selectedId, controller.signal, isPortal && previewMode)
+    const detailPromise = isPortal
+      ? api.getMyActivity(filters.selectedId, controller.signal)
+      : getActivity(filters.selectedId, controller.signal)
     detailPromise
       .then((ev) => {
-        if (isPortal && previewMode && ev.user !== portalUserId) {
-          setDetailError(`Event #${filters.selectedId} does not belong to this user.`)
-          setSelectedEvent(null)
-          return
-        }
         setSelectedEvent(ev)
         setDetailError(null)
       })
@@ -406,7 +392,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
       }
       setDetailLoading(false)
     }
-  }, [filters.selectedId, page, isPortal, previewMode, portalUserId])
+  }, [filters.selectedId, page, isPortal, api])
 
   const activeChips = useMemo(() => {
     const chips: { key: keyof ParsedFilters; label: string; clearValue: string }[] = []

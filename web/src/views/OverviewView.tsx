@@ -148,7 +148,7 @@ export function OverviewView({ status, config, version, hash = '', nowMs, onNavi
 
       {config && <SetupChecklist status={status} config={config} onNavigate={onNavigate} />}
 
-      <UpstreamRuntimePanel status={status} pools={config?.pools ?? []} onNavigate={onNavigate} />
+      <UpstreamRuntimePanel status={status} onNavigate={onNavigate} />
 
       <section id="live-requests" class="panel" aria-label="Live requests">
         <div class="panel-head">

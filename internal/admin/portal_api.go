@@ -327,18 +327,6 @@ func redactActivityReasonDetail(reason, detail string, isAdmin bool) *string {
 	}
 }
 
-func (s *Server) adminUserSet() map[string]bool {
-	snap := s.engine.Snapshot()
-	admins := make(map[string]bool, len(snap.Users))
-	for _, u := range snap.Users {
-		if u.Role == config.RoleAdmin {
-			admins[u.ID] = true
-		}
-	}
-
-	return admins
-}
-
 func toPortalActivityEvent(rec activity.Record, isAdmin bool) portalapi.ActivityEvent {
 	var listener *portalapi.ActivityEventListener
 	if rec.Listener != "" {
@@ -439,7 +427,7 @@ func (s *Server) buildMemberStatus(caller PortalCaller) portalapi.MemberStatus {
 			Enabled: snap.Maintenance,
 			Reason:  optional(snap.MaintenanceReason),
 		},
-		Upstreams:   buildMemberUpstreams(snap, allowedModels, me.Role == portalapi.Admin),
+		Upstreams:   s.buildMemberUpstreams(snap, allowedModels, me.Role == portalapi.Admin),
 		Pools:       memberPools,
 		MaxApiKeys:  maxAPIKeys,
 		ProxyUrl:    proxyURL,
@@ -797,7 +785,7 @@ func applyMemberPoolStatus(
 
 // buildMemberUpstreams returns the upstreams on which the caller can use a model, without internal URLs and error
 // texts. Admins get all upstreams.
-func buildMemberUpstreams(
+func (s *Server) buildMemberUpstreams(
 	snap policy.Snapshot, allowedModels map[string]bool, isAdmin bool,
 ) []portalapi.MemberUpstream {
 	counts := make(map[string]int)
@@ -819,10 +807,26 @@ func buildMemberUpstreams(
 			Healthy:    u.Healthy,
 			CheckedAt:  optional(u.LastCheck),
 			ModelCount: counts[u.ID],
+			Runtime:    s.memberUpstreamRuntime(snap, u),
 		})
 	}
 
 	return out
+}
+
+// memberUpstreamRuntime leaves out the error of the upstream, because it can contain an internal address.
+func (s *Server) memberUpstreamRuntime(
+	snap policy.Snapshot, u policy.UpstreamSnapshot,
+) *portalapi.MemberUpstreamRuntime {
+	rt := snap.UpstreamRuntime[u.ID]
+	if rt.Error != "" || rt.MemoryUsedBytes == nil {
+		return nil
+	}
+
+	return &portalapi.MemberUpstreamRuntime{
+		MemoryUsedBytes:  *rt.MemoryUsedBytes,
+		MemoryLimitBytes: s.memoryLimit(snap, u),
+	}
 }
 
 func (s *Server) buildMemberModels(
@@ -914,7 +918,8 @@ func (s *Server) buildMemberModel(
 	}
 	if mr, ok := snap.ModelRuntime[modelID]; ok && mr.State != "" {
 		pm.Runtime = &portalapi.MemberModelRuntime{
-			State: portalapi.ModelLoadState(mr.State),
+			State:       portalapi.ModelLoadState(mr.State),
+			MemoryBytes: mr.MemoryBytes,
 		}
 	}
 

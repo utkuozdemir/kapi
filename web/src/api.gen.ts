@@ -308,29 +308,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/users/{user}/portal-preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                user: components["parameters"]["UserID"];
-            };
-            cookie?: never;
-        };
-        /**
-         * Return the server-computed member portal status projection for one user.
-         * @description Used by the admin UI "View as user" preview so it shares the exact same server-side
-         *     access, pool, access level, and budget evaluation as /api/v1/me/status.
-         */
-        get: operations["getUserPortalPreview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/clients/{id}": {
         parameters: {
             query?: never;
@@ -879,7 +856,10 @@ export interface components {
         UpstreamRuntime: {
             /** Format: int64 */
             memory_used_bytes?: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The limit which the upstream reports. Without one, it is the memory of the pool when no other upstream is in it.
+             */
             memory_limit_bytes?: number;
             error?: string;
         };
@@ -1717,8 +1697,6 @@ export interface operations {
                 before?: number;
                 after?: number;
                 limit?: number;
-                /** @description When true, apply member portal redaction and user-scoped summary behavior for the event user so admin preview matches /api/v1/me/activity. */
-                portal_view?: boolean;
             };
             header?: never;
             path?: never;
@@ -1740,10 +1718,7 @@ export interface operations {
     };
     getActivity: {
         parameters: {
-            query?: {
-                /** @description When true, apply member portal redaction for the event user so admin preview matches /api/v1/me/activity/{id}. */
-                portal_view?: boolean;
-            };
+            query?: never;
             header?: never;
             path: {
                 id: number;
@@ -2105,31 +2080,6 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    getUserPortalPreview: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                user: components["parameters"]["UserID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Member portal status projection for the requested user. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
             404: components["responses"]["NotFound"];
         };
     };

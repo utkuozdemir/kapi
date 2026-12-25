@@ -1,4 +1,4 @@
-import { appURL } from '../base'
+import { usePortal } from '../portal'
 import type { RoutePath } from '../router'
 
 interface PortalTabsProps {
@@ -19,6 +19,7 @@ const PORTAL_TABS: TabDef[] = [
 ]
 
 export function PortalTabs({ active, onNavigate }: PortalTabsProps) {
+  const { href } = usePortal()
   return (
     <nav class="tabs" aria-label="Member portal sections">
       {PORTAL_TABS.map((tab) => {
@@ -26,7 +27,7 @@ export function PortalTabs({ active, onNavigate }: PortalTabsProps) {
         return (
           <a
             key={tab.path}
-            href={appURL(tab.path)}
+            href={href(tab.path)}
             class={`tab ${isActive ? 'active' : ''}`}
             aria-current={isActive ? 'page' : undefined}
             onClick={(e) => {

@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
@@ -366,14 +367,15 @@ func TestPortalIsolationAndZeroLeaks(t *testing.T) {
 
 	f := newPortalFixture(t)
 	// Attach runtime telemetry including an admin-only loaded model and aggregate memory.
-	// Neither aggregate memory nor the hidden model should leak in Bob's /me/status response.
+	// Bob sees the memory in use, but nothing says that a part of it belongs to a model which he may not use.
 	portalUsed := int64(81 << 30)
 	portalLimit := int64(112 << 30)
+	portalModel := int64(20 << 30)
 	f.eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{
 		MemoryUsedBytes:  &portalUsed,
 		MemoryLimitBytes: &portalLimit,
 		Models: map[string]policy.ModelRuntime{
-			upstreamName(portalMemberModelID):    {State: policy.ModelStateLoaded},
+			upstreamName(portalMemberModelID):    {State: policy.ModelStateLoaded, MemoryBytes: &portalModel},
 			upstreamName(portalAdminOnlyModelID): {State: policy.ModelStateLoaded},
 		},
 	})
@@ -412,9 +414,11 @@ func TestPortalIsolationAndZeroLeaks(t *testing.T) {
 	require.Nil(t, memberModel.AdminOnly)
 	require.NotNil(t, memberModel.Runtime)
 	require.Equal(t, portalapi.Loaded, memberModel.Runtime.State)
-	require.NotContains(t, body, "memory_used_bytes")
-	require.NotContains(t, body, "memory_limit_bytes")
-	require.NotContains(t, body, "memory_bytes")
+	require.Equal(t, portalModel, *memberModel.Runtime.MemoryBytes)
+	require.Equal(t, portalapi.MemberUpstreamRuntime{
+		MemoryUsedBytes: portalUsed, MemoryLimitBytes: &portalLimit,
+	}, *st.Upstreams[0].Runtime)
+	require.NotContains(t, body, upstreamName(portalAdminOnlyModelID))
 	require.Equal(t, 1, st.Upstreams[0].ModelCount)
 
 	// Admin caller sees both models, with admin_only set only on the model turned off for members.
@@ -1002,7 +1006,7 @@ func TestPortalShowsOnlyOwnWaitingRequests(t *testing.T) {
 	require.Equal(t, "request_canceled", (<-denied).Reason)
 }
 
-func TestPortalPreviewClientOfProvisionedUser(t *testing.T) {
+func TestViewAsClientOfProvisionedUser(t *testing.T) {
 	cfg := config.Default()
 	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:1"}}
 	cfg.DefaultUpstreams = []string{"mac"}
@@ -1033,8 +1037,76 @@ func TestPortalPreviewClientOfProvisionedUser(t *testing.T) {
 	rec := doReq(h, http.MethodPost, "/api/v1/me/keys", "dave@example.com", `{"name":"laptop"}`, nil)
 	t.Log(rec.Code, rec.Body.String())
 	me := jsonOf(t, h, "/api/v1/me/status", "dave@example.com")["me"].(map[string]any)
-	pv := jsonOf(t, as.LocalHandler(), "/api/v1/users/"+me["id"].(string)+"/portal-preview", "")["me"].(map[string]any)
+	pv := jsonOf(t, as.LocalHandler(), "/api/v1/users/"+me["id"].(string)+"/portal/me/status", "")["me"].(map[string]any)
 	require.Equal(t, me["client"], pv["client"])
+}
+
+// "View as" shows an admin exactly what the user sees, and cannot change anything.
+func TestViewAsIsThePortalOfTheUser(t *testing.T) {
+	t.Parallel()
+
+	f := newPortalFixture(t)
+	used := int64(81 << 30)
+	f.eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{MemoryUsedBytes: &used})
+	dec, lease := f.eng.Admit("bob", "bob_cli", portalMemberModelID, func() {})
+	require.True(t, dec.Allowed)
+	t.Cleanup(lease.Release)
+
+	doc, err := openapi3.NewLoader().LoadFromData(portalapi.Spec)
+	require.NoError(t, err)
+	var paths []string
+	for path, item := range doc.Paths.Map() {
+		if item.Get != nil {
+			paths = append(paths, path)
+		}
+	}
+	require.Contains(t, paths, "/me/status")
+	paths = append(
+		paths,
+		"/me/activity?limit=1&result=denied",
+		"/me/activity?limit=x",
+		"/me/unknown",
+		"/status",
+		"/config",
+	)
+
+	for user, identity := range map[string]string{
+		"alice": portalAliceIdentity, "bob": portalBobIdentity, "carol": portalCarolIdentity,
+	} {
+		for _, path := range paths {
+			for _, id := range []uint64{f.aliceEvID, f.bobEvID} {
+				path := strings.ReplaceAll(path, "{id}", strconv.FormatUint(id, 10))
+				want := doReq(f.trustedH, http.MethodGet, "/api/v1"+path, identity, "", nil)
+				got := doReq(f.adminH, http.MethodGet, "/api/v1/users/"+user+"/portal"+path, "", "", nil)
+				require.Equal(t, want.Code, got.Code, user+path)
+				require.Equal(t, want.Body.String(), got.Body.String(), user+path)
+				require.Equal(t, want.Header(), got.Header(), user+path)
+			}
+		}
+	}
+
+	f.eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{Error: portalUpstreamErrCanary})
+	for _, user := range []string{"alice", "bob"} {
+		rec := doReq(f.adminH, http.MethodGet, "/api/v1/users/"+user+"/portal/me/status", "", "", nil)
+		require.NotContains(t, rec.Body.String(), portalUpstreamErrCanary)
+	}
+
+	request := strconv.FormatUint(f.eng.Snapshot().ActiveRequestList[0].ID, 10)
+	for _, change := range [][2]string{
+		{http.MethodPost, "/me/keys"},
+		{http.MethodDelete, "/me/keys/bob_cli"},
+		{http.MethodDelete, "/me/requests/" + request},
+	} {
+		body := ""
+		if change[0] == http.MethodPost {
+			body = `{"name":"laptop"}`
+		}
+		rec := doReq(f.adminH, change[0], "/api/v1/users/bob/portal"+change[1], "", body, nil)
+		require.GreaterOrEqual(t, rec.Code, 400, change)
+	}
+	require.Len(t, f.eng.Snapshot().ActiveRequestList, 1)
+	require.Equal(t, http.StatusNotFound,
+		doReq(f.adminH, http.MethodGet, "/api/v1/users/nobody/portal/me/status", "", "", nil).Code)
 }
 
 func jsonOf(t *testing.T, h http.Handler, path, ident string) map[string]any {
