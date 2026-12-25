@@ -209,8 +209,23 @@ func (w *lockedResponseWriter) Write(p []byte) (int, error) {
 func (w *lockedResponseWriter) Flush() {
 	w.Lock()
 	defer w.Unlock()
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
+	// Delegate through the Unwrap chain (e.g. statusTrackWriter) so the
+	// flush reaches the underlying writer, not just the immediate wrapper.
+	for cur := w.ResponseWriter; cur != nil; {
+		if f, ok := cur.(http.Flusher); ok {
+			f.Flush()
+
+			return
+		}
+		u, ok := cur.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		next := u.Unwrap()
+		if next == cur || next == nil {
+			return
+		}
+		cur = next
 	}
 }
 
@@ -230,13 +245,18 @@ type queueKeepalive struct {
 	interval  time.Duration
 }
 
-func startQueueKeepalive(w http.ResponseWriter, initial, interval time.Duration) *queueKeepalive {
+func startQueueKeepalive(
+	w http.ResponseWriter,
+	initial, interval time.Duration,
+	alreadyCommitted bool,
+) *queueKeepalive {
 	k := &queueKeepalive{
-		w:        w,
-		stopCh:   make(chan struct{}),
-		doneCh:   make(chan struct{}),
-		initial:  initial,
-		interval: interval,
+		w:         w,
+		stopCh:    make(chan struct{}),
+		doneCh:    make(chan struct{}),
+		initial:   initial,
+		interval:  interval,
+		committed: alreadyCommitted,
 	}
 	go k.run()
 
@@ -310,7 +330,7 @@ func (s *Server) admitWithKeepalive(
 
 		return dec, lease, false
 	}
-	k := startQueueKeepalive(w, s.queueKeepaliveInitial, s.queueKeepaliveInterval)
+	k := startQueueKeepalive(w, s.queueKeepaliveInitial, s.queueKeepaliveInterval, false)
 	dec, lease := s.engine.AdmitWait(r.Context(), cl.userID, cl.id, model, cancel, opts)
 	committed := k.stop()
 
@@ -322,13 +342,14 @@ func (s *Server) requeueWithKeepalive(
 	w http.ResponseWriter,
 	lease *policy.Lease,
 	stream bool,
+	alreadyCommitted bool,
 ) (policy.Decision, *policy.Lease, bool) {
 	if !stream {
 		dec, l := lease.Requeue(ctx)
 
 		return dec, l, false
 	}
-	k := startQueueKeepalive(w, s.queueKeepaliveInitial, s.queueKeepaliveInterval)
+	k := startQueueKeepalive(w, s.queueKeepaliveInitial, s.queueKeepaliveInterval, alreadyCommitted)
 	dec, l := lease.Requeue(ctx)
 	committed := k.stop()
 
@@ -1313,7 +1334,7 @@ func (s *Server) runInference(
 				"upstream_status", resp.StatusCode,
 			)
 			var requeued bool
-			dec, lease, requeued = s.requeueWithKeepalive(r.Context(), w, lease, stream)
+			dec, lease, requeued = s.requeueWithKeepalive(r.Context(), w, lease, stream, committed)
 			if requeued {
 				committed = true
 				outWriter = &lockedResponseWriter{ResponseWriter: w}
@@ -1573,6 +1594,60 @@ func (s *Server) doUpstream(
 	return up.httpClient.Do(req)
 }
 
+// relayCommittedUpstreamError handles an upstream HTTP error after a
+// queue keepalive has committed a 200: the client gets an SSE error
+// event instead of the raw upstream body, while activity still
+// records the real upstream status and reason.
+func (s *Server) relayCommittedUpstreamError(
+	w http.ResponseWriter,
+	r *http.Request,
+	resp *http.Response,
+	target *upstreamTarget,
+	cl clientEntry,
+	listener activity.Listener,
+	spec routeSpec,
+	model string,
+	runtimeState string,
+	lease *policy.Lease,
+	startedAt time.Time,
+) {
+	reason := activity.ClassifyHTTPStatusReason(resp.StatusCode)
+	now := time.Now()
+	s.recordRequest(cl, activity.Record{
+		Upstream:      target.id,
+		Listener:      listener,
+		UserID:        cl.userID,
+		UserName:      cl.userName,
+		ClientID:      cl.id,
+		Model:         model,
+		Endpoint:      string(spec.Endpoint),
+		Kind:          spec.Kind,
+		Stream:        true,
+		Status:        resp.StatusCode,
+		Reason:        reason,
+		RuntimeState:  runtimeState,
+		Duration:      now.Sub(startedAt),
+		LeaseDuration: leaseDurationSince(lease, now),
+	})
+	if resp.StatusCode >= http.StatusInternalServerError {
+		s.logger.Error("upstream returned 5xx response",
+			"user", cl.userName,
+			"client", cl.id,
+			"model", model,
+			"endpoint", string(spec.Endpoint),
+			"status", resp.StatusCode,
+		)
+	}
+	writeCommittedError(w, r, resp.StatusCode, reason,
+		fmt.Sprintf("upstream returned status %d", resp.StatusCode))
+}
+
+func writeUncommittedHeaders(w http.ResponseWriter, resp *http.Response, concLimit, concAvail int) {
+	copyHeaders(w.Header(), resp.Header)
+	writeRateLimitHeaders(w, concLimit, concAvail)
+	w.WriteHeader(resp.StatusCode)
+}
+
 func (s *Server) relayResponse(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -1594,6 +1669,12 @@ func (s *Server) relayResponse(
 
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	isSSE := strings.Contains(ct, "text/event-stream")
+
+	if committed && resp.StatusCode >= http.StatusBadRequest {
+		s.relayCommittedUpstreamError(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
+
+		return
+	}
 
 	if isSSE {
 		if !committed {
