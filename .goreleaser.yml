@@ -94,6 +94,4 @@ changelog:
   sort: asc
   filters:
     exclude:
-      - "^docs:"
-      - "^test:"
-      - "^chore:"
+      - '^(chore|docs|test)(\(.+\))?!?:'

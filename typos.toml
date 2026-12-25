@@ -1,0 +1,5 @@
+[default.extend-words]
+# short for usage error and URL error
+ue = "ue"
+# a wrong model kind in a test
+caht = "caht"

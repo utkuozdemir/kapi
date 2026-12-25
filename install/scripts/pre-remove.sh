@@ -8,4 +8,5 @@ case "$1" in
       systemctl disable --now kapi.service || true
     fi
     ;;
+  *) ;;
 esac

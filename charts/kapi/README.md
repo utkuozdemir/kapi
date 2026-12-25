@@ -39,7 +39,7 @@ Pass API keys and upstream credentials via `envFrom` referencing a Kubernetes Se
 | affinity | object | `{}` | Affinity rules for scheduling. |
 | commonAnnotations | object | `{}` | Additional annotations applied to every rendered resource. |
 | commonLabels | object | `{}` | Additional labels applied to every rendered resource. |
-| config | object | `{"admin_listen":":9090","clients":{},"policy":{"default_member_access":"deny"},"proxy_listen":":8080","state_file":"/data/state.yaml","storage":{"path":"/data/events.db","retention":"30d"},"users":{}}` | Configuration rendered into `config.yaml` when `existingConfigMap` is empty. See https://github.com/utkuozdemir/kapi/blob/main/docs/CONFIGURE.md for all keys. |
+| config | object | `{"admin_listen":":9090","clients":{},"policy":{"default_member_access":"deny"},"proxy_listen":":8080","state_file":"/data/state.yaml","storage":{"path":"/data/events.db","retention":"30d"},"users":{}}` | Configuration rendered into `config.yaml` when `existingConfigMap` is empty. See <https://github.com/utkuozdemir/kapi/blob/main/docs/CONFIGURE.md> for all keys. |
 | env | list | `[]` | Extra environment variables added to the `kapi` container. |
 | envFrom | list | `[]` | Extra `envFrom` entries (for example Secrets holding API keys like `KAPI_UPSTREAMS__<id>__API_KEY`). |
 | existingConfigMap | string | `""` | Existing ConfigMap name containing `config.yaml`. When set, skips rendering a ConfigMap. Keep `config.*_listen` matching the external ConfigMap so Services, probes, and NetworkPolicy stay in sync. |

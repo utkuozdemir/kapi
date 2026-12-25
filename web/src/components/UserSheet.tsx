@@ -137,7 +137,7 @@ export function UserSheet({
             data-autofocus
             disabled={created !== null}
             value={name}
-            onInput={(e) => setName((e.currentTarget as HTMLInputElement).value)}
+            onInput={(e) => setName((e.currentTarget).value)}
           />
         </Field>
         {customID !== null && (
@@ -153,7 +153,7 @@ export function UserSheet({
               maxLength={64}
               spellcheck={false}
               value={customID}
-              onInput={(e) => setCustomID((e.currentTarget as HTMLInputElement).value)}
+              onInput={(e) => setCustomID((e.currentTarget).value)}
             />
           </Field>
         )}
@@ -189,7 +189,7 @@ export function UserSheet({
               class="input"
               spellcheck={false}
               value={identity}
-              onInput={(e) => setIdentity((e.currentTarget as HTMLInputElement).value)}
+              onInput={(e) => setIdentity((e.currentTarget).value)}
             />
           </Field>
         </div>
@@ -250,7 +250,7 @@ export function ClientSheet({ userId, userName, proxyURL, onSaved, onClose }: Cl
           placeholder="Laptop"
           data-autofocus
           value={name}
-          onInput={(e) => setName((e.currentTarget as HTMLInputElement).value)}
+          onInput={(e) => setName((e.currentTarget).value)}
         />
       </Field>
     </Sheet>

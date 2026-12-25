@@ -260,9 +260,9 @@ export function ConnectView({
   const adminProxyURL = proxyBaseURL(adminStatus?.ui?.proxy_url, proxyListen)
   const portalProxyURL = status?.proxy_url?.trim().replace(/\/+$/, '') || ''
   const hasPortalKeys =
-    Boolean(status) &&
+    status !== undefined &&
     !isAdminAPIKeyMode &&
-    (status!.max_api_keys > 0 || status!.me.clients.some((c) => Boolean(c.key)))
+    (status.max_api_keys > 0 || status.me.clients.some((c) => Boolean(c.key)))
   const showPortalAuthToggle = hasPortalKeys && Boolean(portalProxyURL)
   const useAPIKeySnippets = isAdminAPIKeyMode || (showPortalAuthToggle && portalAuthTab === 'api_key')
   const actionsDisabled = Boolean(previewMode) || (isAdminAPIKeyMode && !adminProxyURL)
@@ -354,12 +354,13 @@ export function ConnectView({
       listMyActivity({ since: watchingSince, limit: 1, sort: 'newest' }, ctrl.signal)
         .then((page) => {
           if (!active) return
-          if (page.events.length > 0) {
-            setDetectedEvent(page.events[0])
+          const [event] = page.events
+          if (event) {
+            setDetectedEvent(event)
             setWatchingSince(null)
             onNotify(
-              page.events[0].denied || page.events[0].status >= 400 ? 'err' : 'ok',
-              `Received request on ${page.events[0].model || page.events[0].endpoint} (HTTP ${page.events[0].status})`,
+              event.denied || event.status >= 400 ? 'err' : 'ok',
+              `Received request on ${event.model || event.endpoint} (HTTP ${event.status})`,
             )
           }
         })
@@ -646,7 +647,7 @@ export function ConnectView({
                     const ocr = isOcrTagged(m)
                     const ctxLabel = formatContextWindow(m.context_window)
                     const caps = capabilityLabels(m)
-                    const adminOnly = Boolean(m.admin_only || m.member_enabled === false)
+                    const adminOnly = m.admin_only || m.member_enabled === false
                     const offSince = m.disabled_since || m.member_access_changed_at
                     return (
                       <label key={m.id} class={`connect-model-row ${checked ? 'checked' : ''}`}>
@@ -772,7 +773,7 @@ export function ConnectView({
                       class="select sm connect-select"
                       value={selectedAnyModel}
                       onChange={(e) => {
-                        const val = (e.currentTarget as HTMLSelectElement).value
+                        const val = (e.currentTarget).value
                         setSelectedAnyModel(val)
                         if (onNavigate) {
                           onNavigate(patchURL('/connect', search, { model: val || null }, hash), true)
@@ -863,7 +864,7 @@ export function ConnectView({
                     id="connect-claude-model"
                     class="select sm connect-select"
                     value={selectedChatModel}
-                    onChange={(e) => updateChatModel((e.currentTarget as HTMLSelectElement).value)}
+                    onChange={(e) => updateChatModel((e.currentTarget).value)}
                   >
                     {chatModels.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -940,7 +941,7 @@ export function ConnectView({
                     id="connect-codex-model"
                     class="select sm connect-select"
                     value={selectedChatModel}
-                    onChange={(e) => updateChatModel((e.currentTarget as HTMLSelectElement).value)}
+                    onChange={(e) => updateChatModel((e.currentTarget).value)}
                   >
                     {chatModels.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -1028,7 +1029,7 @@ export function ConnectView({
                     id="connect-curl-model"
                     class="select sm connect-select"
                     value={selectedChatModel}
-                    onChange={(e) => updateChatModel((e.currentTarget as HTMLSelectElement).value)}
+                    onChange={(e) => updateChatModel((e.currentTarget).value)}
                   >
                     {chatModels.map((m) => (
                       <option key={m.id} value={m.id}>

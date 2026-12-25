@@ -101,7 +101,7 @@ export function getPortalSharedUsage(
 }
 
 export function cancelMyRequest(id: number): Promise<void> {
-  return apiRequest<void>('DELETE', `/me/requests/${encodeURIComponent(String(id))}`)
+  return apiRequest('DELETE', `/me/requests/${encodeURIComponent(String(id))}`)
 }
 
 export function createMyAPIKey(name: string): Promise<CreateAPIKeyResponse> {
@@ -109,5 +109,5 @@ export function createMyAPIKey(name: string): Promise<CreateAPIKeyResponse> {
 }
 
 export function revokeMyAPIKey(id: string): Promise<void> {
-  return apiRequest<void>('DELETE', `/me/keys/${encodeURIComponent(id)}`)
+  return apiRequest('DELETE', `/me/keys/${encodeURIComponent(id)}`)
 }

@@ -27,7 +27,7 @@ func writeJSON(w io.Writer, body []byte) error {
 
 func formatAPIError(status int, body []byte, asJSON bool) string {
 	trimmed := strings.TrimSpace(string(body))
-	if asJSON && len(trimmed) > 0 {
+	if asJSON && trimmed != "" {
 		return trimmed
 	}
 

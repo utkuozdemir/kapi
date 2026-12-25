@@ -269,9 +269,9 @@ export function OverviewPulse({ mode, previewUserId, compact, onNavigate }: Over
                   })}
                 </svg>
                 <div class="pulse-axis">
-                  <span>{formatHourTick(buckets[0].ts)}</span>
+                  <span>{formatHourTick(buckets[0]?.ts ?? '')}</span>
                   <span class="muted">Requests per hour (peak {peakReqs})</span>
-                  <span>{formatHourTick(buckets[buckets.length - 1].ts)}</span>
+                  <span>{formatHourTick(buckets.at(-1)?.ts ?? '')}</span>
                 </div>
               </div>
             )}

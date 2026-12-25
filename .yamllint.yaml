@@ -1,0 +1,17 @@
+# Finds what still parses and is wrong, such as a key which is there twice. The layout is free.
+extends: default
+ignore:
+  - node_modules
+  # Go templates, `task chart:lint` renders and checks them
+  - charts/kapi/templates
+rules:
+  braces: disable
+  brackets: disable
+  comments: disable
+  comments-indentation: disable
+  document-start: disable
+  indentation: disable
+  line-length: disable
+  truthy:
+    # `on:` in a workflow
+    check-keys: false

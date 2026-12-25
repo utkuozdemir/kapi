@@ -12,6 +12,7 @@ tags:
   - name: status
   - name: activity
   - name: usage
+  - name: keys
 paths:
   /me/status:
     get:
@@ -321,10 +322,6 @@ components:
     ID:
       type: string
       pattern: "^[a-z0-9]+(_[a-z0-9]+)*$"
-    Duration:
-      type: string
-      minLength: 1
-      maxLength: 32
     Error:
       type: object
       required: [error]
@@ -691,8 +688,8 @@ components:
         id:
           type: string
         key:
+          # present on API keys which were created in kapi, omitted on clients from the config files
           $ref: "#/components/schemas/APIKeyMetadata"
-          description: Present on runtime-created API key clients. Omitted on static clients from config.
     ModelKind:
       type: string
       enum: [chat, embedding, image, audio, rerank, decision]

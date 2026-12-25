@@ -2,9 +2,9 @@ version: "3"
 
 tasks:
   default:
-    desc: lint and test
+    desc: check and test
     cmds:
-      - task: lint
+      - task: check
       - task: test
 
   fmt:
@@ -46,10 +46,20 @@ tasks:
       - npm run dev --prefix web
 
   lint:
-    desc: lint code
+    desc: lint the Go code
     cmds:
       - go mod tidy --diff
       - golangci-lint run ./...
+
+  check:
+    desc: run all fast checks on every type of file (needs `mise install` and `task web:deps`)
+    cmds:
+      - ./scripts/check.sh
+
+  hooks:
+    desc: run `task check` before every commit in this clone
+    cmds:
+      - git config core.hooksPath .githooks
 
   test:
     desc: run unit tests
@@ -105,12 +115,14 @@ tasks:
       - helm-docs --chart-search-root charts
 
   chart:lint:
-    desc: lint and template-test the Helm chart across CI value fixtures
+    desc: lint the Helm chart, and check its manifests against the schemas of Kubernetes, for all CI value fixtures
     cmds:
       - |
-        set -eu
-        for f in charts/kapi/ci/*.yaml; do
+        set -euo pipefail
+        for f in charts/kapi/ci/*.yaml examples/helm-values.yaml; do
           echo "==> helm lint/template $f"
           helm lint --strict charts/kapi -f "$f"
-          helm template kapi charts/kapi -f "$f" > /dev/null
+          helm template kapi charts/kapi -f "$f" | kubeconform -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{`{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}`}}.json'
         done

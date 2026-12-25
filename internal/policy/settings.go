@@ -102,13 +102,13 @@ func (s *settings) addUpstreams(st *PersistedState) {
 
 			continue
 		}
-		uc, err := config.CheckUpstream(id, uc)
+		checked, err := config.CheckUpstream(id, uc)
 		if err != nil {
 			s.skip("upstream", id, err.Error())
 
 			continue
 		}
-		s.cfg.Upstreams[id] = uc
+		s.cfg.Upstreams[id] = checked
 	}
 
 	// The list of the config files is used as a whole, because the order of its entries matters.
@@ -128,13 +128,13 @@ func (s *settings) addPools(st *PersistedState) {
 
 			continue
 		}
-		pc, err := config.CheckPool(id, pc)
+		checked, err := config.CheckPool(id, pc)
 		if err != nil {
 			s.skip("pool", id, err.Error())
 
 			continue
 		}
-		s.cfg.Pools[id] = pc
+		s.cfg.Pools[id] = checked
 	}
 }
 
@@ -155,13 +155,13 @@ func (s *settings) addBudgetsAndModels(st *PersistedState) {
 
 			continue
 		}
-		mc, err := config.CheckModel(id, mc)
+		checked, err := config.CheckModel(id, mc)
 		if err != nil {
 			s.skip("model", id, err.Error())
 
 			continue
 		}
-		s.cfg.Models[id] = mc
+		s.cfg.Models[id] = checked
 	}
 }
 
@@ -633,7 +633,7 @@ func (e *Engine) SetModelDetails(id string, mc config.ModelConfig) error {
 		if mc.Memory < 0 {
 			return fmt.Errorf("%w: the memory must not be negative", ErrInvalidSetting)
 		}
-		mc, err := config.CheckModel(id, mc)
+		details, err := config.CheckModel(id, mc)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidSetting, err)
 		}
@@ -642,10 +642,10 @@ func (e *Engine) SetModelDetails(id string, mc config.ModelConfig) error {
 				return fmt.Errorf("%w: a link must not have a user name or a password", ErrInvalidSetting)
 			}
 		}
-		if reflect.ValueOf(mc).IsZero() {
+		if reflect.ValueOf(details).IsZero() {
 			delete(st.Models, id)
 		} else {
-			st.Models[id] = mc
+			st.Models[id] = details
 		}
 
 		return nil

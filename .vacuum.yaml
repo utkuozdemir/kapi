@@ -1,0 +1,15 @@
+# Checks that the specs are valid OpenAPI. Missing descriptions and examples are fine.
+extends: [[spectral:oas, "off"]]
+rules:
+  oas3-schema: error
+  no-$ref-siblings: error
+  duplicated-entry-in-enum: error
+  operation-operationId: error
+  operation-operationId-unique: error
+  operation-parameters: error
+  oas3-unused-component: error
+  path-params: error
+  path-keys-no-trailing-slash: error
+  typed-enum: error
+  no-ambiguous-paths: error
+  operation-tag-defined: error

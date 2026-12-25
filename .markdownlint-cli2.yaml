@@ -1,0 +1,10 @@
+config:
+  # one line per paragraph
+  MD013: false
+  # the width of table columns
+  MD060: false
+  # the same heading below different parents
+  MD024: { siblings_only: true }
+  # the logo of the README
+  MD033: { allowed_elements: [p, img] }
+  MD041: { allow_preamble: true }

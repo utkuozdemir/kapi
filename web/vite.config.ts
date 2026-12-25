@@ -1,4 +1,4 @@
-import preact from '@preact/preset-vite'
+import { preact } from '@preact/preset-vite'
 import { defineConfig } from 'vite'
 
 const devAPI = process.env.KAPI_DEV_API || 'http://127.0.0.1:19090'

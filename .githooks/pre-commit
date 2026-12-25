@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Runs the checks before every commit. `task hooks` turns it on.
+exec mise exec -- task check

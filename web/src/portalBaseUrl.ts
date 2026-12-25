@@ -51,6 +51,7 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   textarea.select()
   let copied = false
   try {
+    // oxlint-disable-next-line typescript/no-deprecated -- the only way without HTTPS
     copied = document.execCommand('copy')
   } catch {
     copied = false

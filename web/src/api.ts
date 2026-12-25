@@ -117,11 +117,11 @@ export function getConfig(signal?: AbortSignal): Promise<ConfigSummary> {
 }
 
 export function revokeClientKey(id: string): Promise<void> {
-  return apiRequest<void>('DELETE', `/clients/${encodeURIComponent(id)}`)
+  return apiRequest('DELETE', `/clients/${encodeURIComponent(id)}`)
 }
 
 export function deleteUser(id: string): Promise<void> {
-  return apiRequest<void>('DELETE', `/users/${encodeURIComponent(id)}`)
+  return apiRequest('DELETE', `/users/${encodeURIComponent(id)}`)
 }
 
 const path = (collection: string, id: string) => `/${collection}/${encodeURIComponent(id)}`
@@ -131,7 +131,7 @@ export function createUser(body: UserCreate): Promise<Created> {
 }
 
 export function updateUser(id: string, body: UserUpdate): Promise<void> {
-  return apiRequest<void>('PATCH', path('users', id), body)
+  return apiRequest('PATCH', path('users', id), body)
 }
 
 export function createClient(userId: string, name: string): Promise<ClientWithKey> {
@@ -147,38 +147,38 @@ export function createUpstream(body: UpstreamCreate): Promise<Created> {
 }
 
 export function updateUpstream(id: string, body: UpstreamUpdate): Promise<void> {
-  return apiRequest<void>('PATCH', path('upstreams', id), body)
+  return apiRequest('PATCH', path('upstreams', id), body)
 }
 
 export function deleteUpstream(id: string): Promise<void> {
-  return apiRequest<void>('DELETE', path('upstreams', id))
+  return apiRequest('DELETE', path('upstreams', id))
 }
 
 export function setPool(id: string, body: PoolRequest): Promise<void> {
-  return apiRequest<void>('PUT', path('pools', id), body)
+  return apiRequest('PUT', path('pools', id), body)
 }
 
 export function setPoolCapacity(id: string, maxConcurrentRequests: number, queueTimeout: string): Promise<void> {
-  return apiRequest<void>('PUT', `${path('pools', id)}/capacity`, {
+  return apiRequest('PUT', `${path('pools', id)}/capacity`, {
     max_concurrent_requests: maxConcurrentRequests,
     queue_timeout: queueTimeout,
   })
 }
 
 export function resetPoolCapacity(id: string): Promise<void> {
-  return apiRequest<void>('DELETE', `${path('pools', id)}/capacity`)
+  return apiRequest('DELETE', `${path('pools', id)}/capacity`)
 }
 
 export function setBudget(id: string, body: BudgetRequest): Promise<void> {
-  return apiRequest<void>('PUT', path('budgets', id), body)
+  return apiRequest('PUT', path('budgets', id), body)
 }
 
 export function deleteBudget(id: string): Promise<void> {
-  return apiRequest<void>('DELETE', path('budgets', id))
+  return apiRequest('DELETE', path('budgets', id))
 }
 
 export function setModelDetails(model: string, details: ModelDetails): Promise<void> {
-  return apiRequest<void>('PUT', '/models/details', { model, details })
+  return apiRequest('PUT', '/models/details', { model, details })
 }
 
 export interface ActivityQuery {

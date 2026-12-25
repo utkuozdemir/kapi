@@ -38,12 +38,12 @@ export function UpstreamChip({
 }: UpstreamChipProps) {
   const [open, setOpen] = useState(false)
 
-  if (upstreams.length === 0) {
+  const [single] = upstreams
+  if (!single) {
     return null
   }
 
   if (upstreams.length === 1) {
-    const single = upstreams[0]
     const typeLabel = upstreamTypeLabel(single.type)
     const label = typeLabel === single.name ? single.name : `${typeLabel} · ${single.name}`
     const modelCount = single.model_count

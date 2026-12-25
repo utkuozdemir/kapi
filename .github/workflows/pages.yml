@@ -20,14 +20,16 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-      pages: write
-      id-token: write
+      pages: write # publish the site
+      id-token: write # prove to Pages which workflow this is
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

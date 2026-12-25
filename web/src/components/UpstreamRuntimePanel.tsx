@@ -36,7 +36,10 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
       </div>
       <div class="upstream-runtime-list">
         {reporting.map((u) => {
-          const rt = u.runtime!
+          const rt = u.runtime
+          if (!rt) {
+            return null
+          }
           const { id, name: label } = u
           const modelsForUpstream = status.models.filter((m) => m.upstream === id)
           const knownModels = modelsForUpstream.filter((m) => Boolean(m.runtime))
@@ -57,8 +60,8 @@ export function UpstreamRuntimePanel({ status, onNavigate }: UpstreamRuntimePane
                 limit,
                 knownModels.map((m) => ({
                   id: m.id,
-                  state: m.runtime!.state,
-                  memoryBytes: m.runtime!.memory_bytes,
+                  state: m.runtime?.state ?? 'unloaded',
+                  memoryBytes: m.runtime?.memory_bytes,
                 })),
               )
             : null

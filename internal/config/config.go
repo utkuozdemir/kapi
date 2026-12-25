@@ -787,12 +787,12 @@ func (c Config) validateModels() error {
 			return fmt.Errorf("models.%s: the key must be <upstream>/<model>, with an upstream from upstreams", id)
 		}
 
-		mc, err := CheckModel(id, mc)
+		checked, err := CheckModel(id, mc)
 		if err != nil {
 			return err
 		}
 
-		c.Models[id] = mc
+		c.Models[id] = checked
 	}
 
 	return nil
@@ -1097,14 +1097,14 @@ func (c Config) validatePools() error {
 	}
 
 	for id, pc := range c.Pools {
-		pc, err := CheckPool(id, pc)
+		checked, err := CheckPool(id, pc)
 		if err != nil {
 			return err
 		}
 		if !used[id] {
 			return fmt.Errorf("pools.%s is not used by any upstream", id)
 		}
-		c.Pools[id] = pc
+		c.Pools[id] = checked
 	}
 
 	return nil

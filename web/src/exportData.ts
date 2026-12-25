@@ -3,7 +3,7 @@ import type { PortalActivityEvent } from './portalApi'
 
 type ExportEvent = ActivityEvent | PortalActivityEvent
 
-function sanitizeCSVCell(raw: unknown): string {
+function sanitizeCSVCell(raw: string | number | boolean | null | undefined): string {
   if (raw === undefined || raw === null) {
     return ''
   }

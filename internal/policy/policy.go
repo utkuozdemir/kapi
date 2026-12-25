@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -529,11 +530,7 @@ func normalizeUserModelAccess(rules []UserModelAccessRule) []UserModelAccessRule
 	}
 
 	slices.SortFunc(out, func(a, b UserModelAccessRule) int {
-		if cmp := strings.Compare(a.User, b.User); cmp != 0 {
-			return cmp
-		}
-
-		return strings.Compare(a.Model, b.Model)
+		return cmp.Or(strings.Compare(a.User, b.User), strings.Compare(a.Model, b.Model))
 	})
 
 	return out
@@ -580,7 +577,7 @@ func loadState(stateFile string) (PersistedState, error) {
 		return empty, fmt.Errorf("read state file: %w", err)
 	}
 
-	if len(strings.TrimSpace(string(raw))) == 0 {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return empty, nil
 	}
 
@@ -612,7 +609,7 @@ func (e *Engine) saveState(st *PersistedState) error {
 	}
 
 	dir := filepath.Dir(e.stateFile)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err = os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("mkdir state dir: %w", err)
 	}
 

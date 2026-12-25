@@ -126,7 +126,7 @@ export function BudgetsCard({ budgets, nowMs }: BudgetsCardProps) {
                   </span>
                 </div>
               </div>
-              {releases.length > 0 && maxRelSec > 0 && (
+              {nextRelease && maxRelSec > 0 && (
                 <div class="limit-releases">
                   <div class="limit-release-bars" aria-label={`Upcoming releases for ${b.label}`}>
                     {releases.map((rel) => {

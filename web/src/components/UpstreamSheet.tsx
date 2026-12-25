@@ -121,7 +121,7 @@ export function UpstreamSheet({ initialType, upstream, config, onBack, onSaved, 
           type,
           ...(url ? { url } : {}),
           ...(apiKey ? { api_key: apiKey.trim() } : {}),
-          ...(keepsKey && !apiKey ? { upstream: upstream!.id } : {}),
+          ...(keepsKey && !apiKey ? { upstream: upstream?.id } : {}),
         },
         controller.signal,
       )
@@ -149,6 +149,7 @@ export function UpstreamSheet({ initialType, upstream, config, onBack, onSaved, 
       void test()
     }
     return () => testRef.current?.abort()
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only when the sheet opens
   }, [])
 
   const takenIDs = useMemo(
@@ -257,7 +258,7 @@ export function UpstreamSheet({ initialType, upstream, config, onBack, onSaved, 
               placeholder={kind?.address}
               data-autofocus={upstream ? undefined : ''}
               value={address}
-              onInput={(e) => setAddress((e.currentTarget as HTMLInputElement).value)}
+              onInput={(e) => setAddress((e.currentTarget).value)}
             />
           </Field>
         )}
@@ -300,7 +301,7 @@ export function UpstreamSheet({ initialType, upstream, config, onBack, onSaved, 
               data-1p-ignore
               data-autofocus={provider && !upstream ? '' : undefined}
               value={apiKey}
-              onInput={(e) => setAPIKey((e.currentTarget as HTMLInputElement).value)}
+              onInput={(e) => setAPIKey((e.currentTarget).value)}
             />
           </Field>
         )}
@@ -320,7 +321,7 @@ export function UpstreamSheet({ initialType, upstream, config, onBack, onSaved, 
               Test the connection
             </button>
           ) : null}
-          {wrongType && (
+          {wrongType && current && (
             <span class="muted">
               This looks like {upstreamTypeLabel(wrongType)}.{' '}
               <button
@@ -330,7 +331,7 @@ export function UpstreamSheet({ initialType, upstream, config, onBack, onSaved, 
                   if (name === label) {
                     setName(upstreamTypeLabel(wrongType))
                   }
-                  setTested({ key: JSON.stringify([wrongType, url, apiKey, keepsKey]), result: current! })
+                  setTested({ key: JSON.stringify([wrongType, url, apiKey, keepsKey]), result: current })
                   setType(wrongType)
                 }}
               >
@@ -400,7 +401,7 @@ export function UpstreamSheet({ initialType, upstream, config, onBack, onSaved, 
                 maxLength={64}
                 placeholder="Mac Studio"
                 value={name}
-                onInput={(e) => setName((e.currentTarget as HTMLInputElement).value)}
+                onInput={(e) => setName((e.currentTarget).value)}
               />
             </Field>
             {customID !== null && (
@@ -416,7 +417,7 @@ export function UpstreamSheet({ initialType, upstream, config, onBack, onSaved, 
                   maxLength={64}
                   spellcheck={false}
                   value={customID}
-                  onInput={(e) => setCustomID((e.currentTarget as HTMLInputElement).value)}
+                  onInput={(e) => setCustomID((e.currentTarget).value)}
                 />
               </Field>
             )}
@@ -439,7 +440,7 @@ export function UpstreamSheet({ initialType, upstream, config, onBack, onSaved, 
                   id="upstream-pool"
                   class="select"
                   value={pool}
-                  onChange={(e) => setPool((e.currentTarget as HTMLSelectElement).value)}
+                  onChange={(e) => setPool((e.currentTarget).value)}
                 >
                   <option value="">Its own pool</option>
                   {otherPools.map((m) => (

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": { "includes": ["**/*.json", "web/src/**/*.css"] },
+  "formatter": { "enabled": false },
+  "linter": {
+    "rules": {
+      "preset": "none",
+      "correctness": "error",
+      "suspicious": { "preset": "all", "useBaseline": "off" }
+    }
+  }
+}

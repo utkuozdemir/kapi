@@ -292,7 +292,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, listener acti
 		return
 	}
 
-	if id, ok := strings.CutPrefix(canonicalPath, modelsPath+"/"); ok && r.Method == http.MethodGet {
+	if id, isModel := strings.CutPrefix(canonicalPath, modelsPath+"/"); isModel && r.Method == http.MethodGet {
 		s.handleModel(w, r, cl, id)
 
 		return
@@ -909,9 +909,10 @@ func (s *Server) handleInference(
 		return
 	}
 	if target.hasAccount() && spec.BodyFormat == bodyFormatJSON {
-		if other, err := s.lookupOtherModels(r.Context(), cl.userID, upstreamID, body); err != nil {
-			s.recordUnknownModel(cl, listener, spec, meta, err)
-			writeLookupError(w, r, other, err)
+		other, lookupErr := s.lookupOtherModels(r.Context(), cl.userID, upstreamID, body)
+		if lookupErr != nil {
+			s.recordUnknownModel(cl, listener, spec, meta, lookupErr)
+			writeLookupError(w, r, other, lookupErr)
 
 			return
 		}

@@ -36,4 +36,4 @@ jq '
     error("Shared dashboard leaked a template variable or admin-only cost field")
   else .
   end
-' "$IN" > "$OUT"
+' "$IN" >"$OUT"

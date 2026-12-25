@@ -421,7 +421,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
     if (filters.since) chips.push({ key: 'since', label: `since: ${formatTimestamp(filters.since)}`, clearValue: '' })
     if (filters.until) chips.push({ key: 'until', label: `until: ${formatTimestamp(filters.until)}`, clearValue: '' })
     return chips
-  }, [filters])
+  }, [filters, isPortal])
 
   const clearAllFilters = () => {
     updateFilters({
@@ -478,7 +478,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
             value={filters.range}
             onChange={(e) =>
               updateFilters({
-                range: (e.currentTarget as HTMLSelectElement).value as TimeRange,
+                range: (e.currentTarget).value as TimeRange,
                 since: '',
                 until: '',
               })
@@ -497,7 +497,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
               class="select sm"
               aria-label="Filter by user"
               value={filters.user}
-              onChange={(e) => updateFilters({ user: (e.currentTarget as HTMLSelectElement).value })}
+              onChange={(e) => updateFilters({ user: (e.currentTarget).value })}
             >
               <option value="">All users</option>
               {status.users.map((u) => (
@@ -514,7 +514,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
               class="select sm"
               aria-label="Filter by client"
               value={filters.client}
-              onChange={(e) => updateFilters({ client: (e.currentTarget as HTMLSelectElement).value })}
+              onChange={(e) => updateFilters({ client: (e.currentTarget).value })}
             >
               <option value="">All clients</option>
               {filters.client && !portalStatus.me.clients.some((c) => c.id === filters.client) && (
@@ -534,7 +534,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
               placeholder="Client..."
               style={{ width: '120px' }}
               value={filters.client}
-              onInput={(e) => updateFilters({ client: (e.currentTarget as HTMLInputElement).value })}
+              onInput={(e) => updateFilters({ client: (e.currentTarget).value })}
             />
           )}
 
@@ -544,7 +544,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
             aria-label="Filter by model"
             style={{ maxWidth: '210px' }}
             value={filters.model}
-            onChange={(e) => updateFilters({ model: (e.currentTarget as HTMLSelectElement).value })}
+            onChange={(e) => updateFilters({ model: (e.currentTarget).value })}
           >
             <option value="">All models</option>
             {filters.model && !availableModels.some((m) => m.id === filters.model) && (
@@ -562,7 +562,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
             class="select sm"
             aria-label="Filter by model kind"
             value={filters.kind}
-            onChange={(e) => updateFilters({ kind: (e.currentTarget as HTMLSelectElement).value })}
+            onChange={(e) => updateFilters({ kind: (e.currentTarget).value })}
           >
             <option value="">All kinds</option>
             {KIND_OPTIONS.map((k) => (
@@ -578,7 +578,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
             aria-label="Filter by endpoint"
             style={{ maxWidth: '170px' }}
             value={filters.endpoint}
-            onChange={(e) => updateFilters({ endpoint: (e.currentTarget as HTMLSelectElement).value })}
+            onChange={(e) => updateFilters({ endpoint: (e.currentTarget).value })}
           >
             <option value="">All endpoints</option>
             {ENDPOINT_OPTIONS.map((ep) => (
@@ -593,7 +593,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
             class="select sm"
             aria-label="Filter by reason"
             value={filters.reason}
-            onChange={(e) => updateFilters({ reason: (e.currentTarget as HTMLSelectElement).value })}
+            onChange={(e) => updateFilters({ reason: (e.currentTarget).value })}
           >
             <option value="">All reasons</option>
             {REASON_OPTIONS.map((r) => (
@@ -611,7 +611,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
             aria-label="Sort order"
             value={filters.sort}
             onChange={(e) =>
-              updateFilters({ sort: (e.currentTarget as HTMLSelectElement).value as SortOrder })
+              updateFilters({ sort: (e.currentTarget).value as SortOrder })
             }
           >
             <option value="newest">Newest</option>
@@ -625,7 +625,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
             aria-label="Rows per page"
             value={String(filters.limit)}
             onChange={(e) =>
-              updateFilters({ limit: Number((e.currentTarget as HTMLSelectElement).value) })
+              updateFilters({ limit: Number((e.currentTarget).value) })
             }
           >
             {PAGE_SIZES.map((sz) => (
@@ -734,7 +734,7 @@ export function ActivityView({ status, portalStatus, previewMode = false, search
               <button
                 type="button"
                 aria-label={`Remove ${chip.label}`}
-                onClick={() => updateFilters({ [chip.key]: chip.clearValue } as Partial<ParsedFilters>)}
+                onClick={() => updateFilters({ [chip.key]: chip.clearValue })}
               >
                 x
               </button>

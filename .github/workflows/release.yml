@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+# A second run of the same tag waits, so that it never publishes at the same time.
+concurrency:
+  group: release-${{ github.ref }}
+
 # The release environment admits only v* tags, which only the owner can create. Every job
 # names it, so a manual run on a branch cannot publish anything or read its secrets.
 jobs:
@@ -17,10 +21,12 @@ jobs:
     environment: release
     permissions:
       contents: read
-      packages: write
+      packages: write # push to ghcr.io
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to ghcr.io
@@ -47,22 +53,24 @@ jobs:
     runs-on: ubuntu-26.04
     environment: release
     permissions:
-      contents: write
+      contents: write # create the release
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # nothing which another workflow saved goes into a release
+          cache: false
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          package-manager-cache: false
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -79,12 +87,16 @@ jobs:
     environment: release
     permissions:
       contents: read
-      packages: write
+      packages: write # push to ghcr.io
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install helm
         uses: Azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
       - name: Package and push OCI chart
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,5 @@
+# Every optional rule is on, except ${name} instead of $name everywhere, which is only style.
+enable=all
+disable=SC2250
+# `set -e` is off in a function whose output or result is used. Its callers look at the result.
+disable=SC2310,SC2311

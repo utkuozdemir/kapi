@@ -842,14 +842,17 @@ func TestPortalModelMetadataAndPrivacy(t *testing.T) {
 	var capSt portalapi.MemberStatus
 	require.NoError(t, json.Unmarshal(capRec.Body.Bytes(), &capSt))
 	for _, m := range capSt.Models {
-		if m.Id == portalMemberModelID {
-			require.NotNil(t, m.Capabilities)
-			require.NotNil(t, m.Capabilities.Vision)
-			require.False(t, *m.Capabilities.Vision)
-			require.NotNil(t, m.Capabilities.Tools)
-			require.True(t, *m.Capabilities.Tools)
+		if m.Id != portalMemberModelID {
+			continue
 		}
+		require.NotNil(t, m.Capabilities)
+		require.NotNil(t, m.Capabilities.Vision)
+		require.False(t, *m.Capabilities.Vision)
+		require.NotNil(t, m.Capabilities.Tools)
+		require.True(t, *m.Capabilities.Tools)
+		return
 	}
+	t.Fatalf("model %s is not in the status", portalMemberModelID)
 }
 
 func TestPortalHidesUserWithExclusiveAccessFromMembers(t *testing.T) {

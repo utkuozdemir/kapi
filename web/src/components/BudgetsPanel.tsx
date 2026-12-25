@@ -172,13 +172,13 @@ function BudgetSheet({ id, budget, taken, isUsageSaved, onSaved, onClose }: Budg
               aria-label="Time of use"
               data-autofocus
               value={amountText}
-              onInput={(e) => setAmountText((e.currentTarget as HTMLInputElement).value)}
+              onInput={(e) => setAmountText((e.currentTarget).value)}
             />{' '}
             <select
               class="select"
               aria-label="Unit"
               value={unit}
-              onChange={(e) => setUnit(Number((e.currentTarget as HTMLSelectElement).value))}
+              onChange={(e) => setUnit(Number((e.currentTarget).value))}
             >
               <option value={HOUR}>hours</option>
               <option value={60}>minutes</option>
@@ -192,7 +192,7 @@ function BudgetSheet({ id, budget, taken, isUsageSaved, onSaved, onClose }: Budg
               class="select"
               aria-label="Window"
               value={window}
-              onChange={(e) => setWindow(Number((e.currentTarget as HTMLSelectElement).value))}
+              onChange={(e) => setWindow(Number((e.currentTarget).value))}
             >
               {free.map((w) => (
                 <option key={w} value={w}>
@@ -211,7 +211,7 @@ function BudgetSheet({ id, budget, taken, isUsageSaved, onSaved, onClose }: Budg
                 min={1}
                 aria-label="Window in hours"
                 value={customHours}
-                onInput={(e) => setCustomHours((e.currentTarget as HTMLInputElement).value)}
+                onInput={(e) => setCustomHours((e.currentTarget).value)}
               />{' '}
               hours
             </span>

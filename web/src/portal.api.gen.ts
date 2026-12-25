@@ -148,7 +148,6 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         ID: string;
-        Duration: string;
         Error: {
             error: {
                 code: string;
@@ -352,7 +351,6 @@ export interface components {
         };
         Client: {
             id: string;
-            /** @description Present on runtime-created API key clients. Omitted on static clients from config. */
             key?: components["schemas"]["APIKeyMetadata"];
         };
         /** @enum {string} */
