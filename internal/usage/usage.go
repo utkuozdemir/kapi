@@ -120,10 +120,22 @@ func ExtractRequestMeta(body []byte) (RequestMeta, error) {
 	}, nil
 }
 
+// toolModelFields are the tools of OpenRouter which can run any model when this parameter is missing. For an advisor,
+// the main model picks one, so the prompt can ask for any.
+var toolModelFields = map[string]string{
+	"openrouter:advisor":          "model",
+	"openrouter:fusion":           "analysis_models",
+	"openrouter:image_generation": "model",
+}
+
 // OtherModels returns the models which a provider can run for a request besides the one in "model": the ones for the
-// case that the first one fails, and the ones of the tools and plugins which run at the provider.
-func OtherModels(body []byte) []string {
-	var names []string
+// case that the first one fails, and the ones of the tools and plugins which run at the provider. It returns an error
+// when a tool does not name its model.
+func OtherModels(body []byte) ([]string, error) {
+	var (
+		names []string
+		err   error
+	)
 	add := func(raws ...json.RawMessage) {
 		for _, raw := range raws {
 			var name string
@@ -136,19 +148,36 @@ func OtherModels(body []byte) []string {
 	// Maps compare the keys exactly, as the providers do.
 	req := decodeAs[map[string]json.RawMessage](body)
 	add(decodeAs[[]json.RawMessage](req["models"])...)
-	for _, key := range []string{"fallbacks", "tools", "plugins"} {
-		for _, raw := range decodeAs[[]json.RawMessage](req[key]) {
+
+	// addItems returns the tools which the items can use themselves.
+	addItems := func(items []json.RawMessage) []json.RawMessage {
+		inner := make([]json.RawMessage, 0, len(items))
+		for _, raw := range items {
 			item := decodeAs[map[string]json.RawMessage](raw)
-			for _, fields := range []map[string]json.RawMessage{
-				item, decodeAs[map[string]json.RawMessage](item["parameters"]),
-			} {
+			params := decodeAs[map[string]json.RawMessage](item["parameters"])
+			for _, fields := range []map[string]json.RawMessage{item, params} {
 				add(fields["model"])
 				add(decodeAs[[]json.RawMessage](fields["analysis_models"])...)
 			}
+
+			tool := decodeAs[string](item["type"])
+			if field := toolModelFields[tool]; field != "" && !namesModel(params[field]) {
+				err = fmt.Errorf("the tool %s needs %q in its parameters", tool, field)
+			}
+			inner = append(inner, decodeAs[[]json.RawMessage](params["tools"])...)
 		}
+
+		return inner
+	}
+	for _, key := range []string{"fallbacks", "tools", "plugins"} {
+		addItems(addItems(decodeAs[[]json.RawMessage](req[key])))
 	}
 
-	return names
+	return names, err
+}
+
+func namesModel(raw json.RawMessage) bool {
+	return decodeAs[string](raw) != "" || strings.Join(decodeAs[[]string](raw), "") != ""
 }
 
 // decodeAs returns the zero value when the JSON has another type.

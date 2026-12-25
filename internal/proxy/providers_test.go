@@ -52,6 +52,9 @@ func TestEveryModelOfARequestIsChecked(t *testing.T) {
 		"/v1/chat/completions": {
 			`"models":["org/other","%s"]`,
 			`"tools":[{"type":"openrouter:advisor","parameters":{"model":"%s"}}]`,
+			`"tools":[{"type":"openrouter:fusion","parameters":{"analysis_models":["org/other","%s"]}}]`,
+			`"tools":[{"type":"openrouter:subagent","parameters":{"tools":[
+				{"type":"openrouter:image_generation","parameters":{"model":"%s"}}]}}]`,
 			`"plugins":[{"id":"fusion","analysis_models":["%s"]}]`,
 		},
 		"/v1/messages": {
@@ -82,6 +85,34 @@ func TestEveryModelOfARequestIsChecked(t *testing.T) {
 	rec := f.request(t, http.MethodPost, "/v1/chat/completions", `{"model":"cloud/org/cheap","fallbacks":"default",
 		"tools":[{"type":"function","function":{"name":"f","parameters":{"properties":{"model":{"type":"string"}}}}}]}`, nil)
 	require.Equal(t, http.StatusOK, rec.Code)
+}
+
+// OpenRouter would pick a model which kapi cannot check.
+func TestToolsHaveToNameTheirModel(t *testing.T) {
+	t.Parallel()
+
+	f, requests := newProvider(t, http.StatusOK, `{}`)
+	for tool, status := range map[string]int{
+		`{"type":"openrouter:fusion"}`:                                                                   http.StatusBadRequest,
+		`{"type":"openrouter:fusion","analysis_models":["org/other"]}`:                                   http.StatusBadRequest,
+		`{"type":"openrouter:fusion","parameters":{"analysis_models":[]}}`:                               http.StatusBadRequest,
+		`{"type":"openrouter:fusion","parameters":{"model":"org/other"}}`:                                http.StatusBadRequest,
+		`{"type":"openrouter:advisor","parameters":{"name":"a"}}`:                                        http.StatusBadRequest,
+		`{"type":"openrouter:image_generation","parameters":{"model":""}}`:                               http.StatusBadRequest,
+		`{"type":"openrouter:subagent","parameters":{"tools":[{"type":"openrouter:image_generation"}]}}`: http.StatusBadRequest,
+		// These run the main model or none.
+		`{"type":"openrouter:subagent"}`:   http.StatusOK,
+		`{"type":"openrouter:web_search"}`: http.StatusOK,
+	} {
+		before := requests.Load()
+		rec := f.request(t, http.MethodPost, "/v1/chat/completions",
+			`{"model":"cloud/org/cheap","tools":[`+tool+`]}`, nil)
+		require.Equal(t, status, rec.Code, tool)
+		require.Equal(t, status == http.StatusOK, requests.Load() > before, tool)
+		if status == http.StatusBadRequest {
+			require.Contains(t, rec.Body.String(), "in its parameters", tool)
+		}
+	}
 }
 
 func TestModelKindsOfOpenRouter(t *testing.T) {

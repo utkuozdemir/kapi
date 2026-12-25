@@ -21,7 +21,7 @@ clients:
 
 ## Model names
 
-A tool can use the names from `GET /v1/models`. A name such as `qwen3-30b` works when its upstream is in `default_upstreams`. The full name, such as `mac/qwen3-30b`, always works. The other models of a request to a provider, such as `models`, `fallbacks` or the model of a tool, need the name which the provider uses, without the upstream. See [Model names](CONFIGURE.md#model-names).
+A tool can use the names from `GET /v1/models`. A name such as `qwen3-30b` works when its upstream is in `default_upstreams`. The full name, such as `mac/qwen3-30b`, always works. The other models of a request to a provider, such as `models`, `fallbacks` or the model of a tool, need the name which the provider uses, without the upstream. The OpenRouter tools `openrouter:advisor` and `openrouter:image_generation` work only with a `model` in their parameters, and `openrouter:fusion` only with `analysis_models`. See [Model names](CONFIGURE.md#model-names).
 
 ## Supported endpoints
 

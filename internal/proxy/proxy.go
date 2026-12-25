@@ -909,7 +909,13 @@ func (s *Server) handleInference(
 		return
 	}
 	if target.hasAccount() && spec.BodyFormat == bodyFormatJSON {
-		other, lookupErr := s.lookupOtherModels(r.Context(), cl.userID, upstreamID, body)
+		others, otherErr := usage.OtherModels(body)
+		if otherErr != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", otherErr.Error(), false)
+
+			return
+		}
+		other, lookupErr := s.lookupOtherModels(r.Context(), cl.userID, upstreamID, others)
 		if lookupErr != nil {
 			s.recordUnknownModel(cl, listener, spec, meta, lookupErr)
 			writeLookupError(w, r, other, lookupErr)
@@ -949,8 +955,8 @@ func (s *Server) handleInference(
 
 // lookupOtherModels checks the models which a request names besides the main one, and returns the name of the first one
 // which the user may not use. A provider would run them without asking kapi.
-func (s *Server) lookupOtherModels(ctx context.Context, userID, upstreamID string, body []byte) (string, error) {
-	for _, name := range usage.OtherModels(body) {
+func (s *Server) lookupOtherModels(ctx context.Context, userID, upstreamID string, names []string) (string, error) {
+	for _, name := range names {
 		if _, err := s.lookupModel(ctx, userID, config.ModelID(upstreamID, name)); err != nil {
 			return name, err
 		}
