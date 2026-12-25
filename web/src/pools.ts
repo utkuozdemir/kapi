@@ -1,3 +1,8 @@
+// Keep this module free of runtime imports: `node --test` imports it directly
+// and cannot resolve extensionless imports. Mirror the small label/tone rules
+// of accessLevels.ts instead of importing them.
+import type { PoolStatus, UserAccessLevel } from './api'
+
 import type { components } from './api.gen'
 
 type Concurrency = components['schemas']['Concurrency']
@@ -16,6 +21,57 @@ export interface RunningRequests {
   in_flight: number
   streaming: number
   streamed_tokens: number
+}
+
+export function isMultiPool(pools: readonly unknown[]): boolean {
+  return pools.length > 1
+}
+
+// The badge of one pool in the status strip and on the Pools page. Maintenance
+// wins over access levels, and only the highest raised level is named.
+export function poolBadge(
+  pool: Pick<PoolStatus, 'access_levels'> | undefined,
+  maintenanceEnabled: boolean,
+): { tone: string; label: string } {
+  if (maintenanceEnabled) {
+    return { tone: 'fail', label: 'MAINTENANCE' }
+  }
+  const raised = raisedLevels(pool)
+  const [first] = raised
+  if (!first) {
+    return { tone: 'ok', label: 'OPEN' }
+  }
+  const more = first.level === 'exclusive' || raised.length === 1 ? '' : ` +${raised.length - 1}`
+  return { tone: levelTone(first.level), label: `${levelLabel(first.level)} · ${first.user_name}${more}` }
+}
+
+// Only for several raised users where the highest is not exclusive. A single
+// holder (or an exclusive one) is shown with its end time by the caller.
+export function poolAccessDetail(raised: UserAccessLevel[]): string {
+  const [first] = raised
+  if (!first || first.level === 'exclusive' || raised.length === 1) {
+    return ''
+  }
+  return `${raised.map((l) => `${l.user_name}: ${levelLabel(l.level)}`).join(', ')}.`
+}
+
+export function openPoolCount(pools: Pick<PoolStatus, 'access_levels'>[], maintenanceEnabled: boolean): number {
+  if (maintenanceEnabled) {
+    return 0
+  }
+  return pools.filter((g) => raisedLevels(g)[0]?.level !== 'exclusive').length
+}
+
+function raisedLevels(pool: Pick<PoolStatus, 'access_levels'> | undefined): UserAccessLevel[] {
+  return (pool?.access_levels ?? []).filter((l) => l.level === 'high' || l.level === 'top' || l.level === 'exclusive')
+}
+
+function levelLabel(level: UserAccessLevel['level']): string {
+  return level.charAt(0).toUpperCase() + level.slice(1)
+}
+
+function levelTone(level: UserAccessLevel['level']): string {
+  return level === 'high' ? 'info' : level === 'top' ? 'top' : level === 'exclusive' ? 'exclusive' : 'muted'
 }
 
 // The slots are not part of the sum, because a free slot in one pool is no help in another.

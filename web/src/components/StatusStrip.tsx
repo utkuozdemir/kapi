@@ -3,13 +3,13 @@ import { useState } from 'preact/hooks'
 import {
   cancelableRequests,
   accessLevelHint,
-  accessLevelLabel,
   accessLevelTone,
   raisedAccessLevels,
 } from '../accessLevels'
 import { apiRequest, type ConfigSummary, type Status, type UserAccessLevel } from '../api'
+import { appURL } from '../base'
 import { formatClockWithRemaining, formatTokens } from '../format'
-import { runningRequests } from '../pools'
+import { isMultiPool, openPoolCount, poolAccessDetail, poolBadge, runningRequests } from '../pools'
 import { CapacityPopover } from './CapacityPopover'
 import { InfoTip } from './InfoTip'
 import { LiveHoverCard } from './LiveHoverCard'
@@ -23,23 +23,6 @@ interface StatusStripProps {
   onNavigate?: (to: string) => void
 }
 
-function accessBadge(raised: UserAccessLevel[]): string {
-  const [first] = raised
-  if (!first) {
-    return ''
-  }
-  const more = first.level === 'exclusive' || raised.length === 1 ? '' : ` +${raised.length - 1}`
-  return `${accessLevelLabel(first.level).toUpperCase()} · ${first.user_name}${more}`
-}
-
-function accessDetail(raised: UserAccessLevel[], nowMs: number): string {
-  const [first] = raised
-  if (first && (first.level === 'exclusive' || raised.length === 1)) {
-    return first.until ? `Until ${formatClockWithRemaining(first.until, nowMs)} at the latest.` : ''
-  }
-  return `${raised.map((l) => `${l.user_name}: ${accessLevelLabel(l.level)}`).join(', ')}.`
-}
-
 export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavigate }: StatusStripProps) {
   const [busy, setBusy] = useState(false)
 
@@ -47,8 +30,8 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
   const isManaged = (poolId: string) => config?.pools.find((p) => p.id === poolId)?.managed ?? false
   const queue = status.queue ?? []
   const totalQueued = queue.length
-  const isMultiPool = pools.length > 1
-  const raised = isMultiPool ? [] : raisedAccessLevels(pools[0])
+  const multiPool = isMultiPool(pools)
+  const raised = multiPool ? [] : raisedAccessLevels(pools[0])
   const access = raised[0]
   const maint = status.maintenance
   const running = runningRequests(pools)
@@ -62,8 +45,8 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
   let detail = 'All allowed users can run inference.'
   let subReason = ''
 
-  if (isMultiPool && !maint.enabled) {
-    const openPools = pools.filter((g) => raisedAccessLevels(g)[0]?.level !== 'exclusive').length
+  if (multiPool && !maint.enabled) {
+    const openPools = openPoolCount(pools, false)
     stateClass = openPools > 0 ? 'state-open' : 'state-auto'
     badgeTone = openPools > 0 ? 'ok' : 'info'
     badgeText = `${openPools}/${pools.length} POOLS OPEN`
@@ -80,8 +63,10 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
   } else if (access) {
     stateClass = access.level === 'exclusive' ? 'state-exclusive' : 'state-auto'
     badgeTone = accessLevelTone(access.level)
-    badgeText = accessBadge(raised)
-    detail = accessDetail(raised, nowMs)
+    badgeText = poolBadge(pools[0], false).label
+    detail =
+      poolAccessDetail(raised) ||
+      (access.until ? `Until ${formatClockWithRemaining(access.until, nowMs)} at the latest.` : '')
   }
 
   const activeLabel =
@@ -144,74 +129,6 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
       : 'All allowed users can run inference. They take turns when their models do not fit into memory together.'
 
   return (
-    <>
-    {isMultiPool && (
-      <section class="panel" aria-label="Resource pools" style={{ marginBottom: '0.75rem' }}>
-        <div class="panel-head">
-          <h2 class="panel-title">Pools <span class="tab-count num">{pools.length}</span></h2>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.6rem', padding: '0.75rem' }}>
-          {pools.map((g) => {
-            const gRaised = raisedAccessLevels(g)
-            const gAccess = gRaised[0]
-            let gTone = 'ok'
-            let gBadge = 'OPEN'
-            if (maint.enabled) {
-              gTone = 'fail'
-              gBadge = 'MAINTENANCE'
-            } else if (gAccess) {
-              gTone = accessLevelTone(gAccess.level)
-              gBadge = accessBadge(gRaised)
-            }
-            const cancelable = cancelableRequests(status, g.id).length
-            return (
-              <div
-                key={g.id}
-                style={{
-                  border: '1px solid var(--line)',
-                  borderRadius: '6px',
-                  padding: '0.6rem 0.75rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.4rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
-                  <strong style={{ fontSize: '0.9rem' }}>{g.name}</strong>
-                  <span class={`badge ${gTone}`}>{gBadge}</span>
-                </div>
-                <div class="muted num" style={{ fontSize: '0.78rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                  <CapacityPopover
-                    pool={g}
-                    managed={isManaged(g.id)}
-                    isMultiPool={true}
-                    align="left"
-                    onRefresh={onRefresh}
-                    onNotify={onNotify}
-                  />
-                  {gAccess && <span>{accessDetail(gRaised, nowMs)}</span>}
-                </div>
-                {!maint.enabled && (
-                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.15rem' }}>
-                    {endButton(g.id, gRaised)}
-                    {cancelable > 0 && (
-                      <button
-                        type="button"
-                        class="btn sm danger"
-                        disabled={busy}
-                        onClick={() => void cancelRequests(g.id)}
-                      >
-                        {gAccess ? 'Cancel others' : 'Cancel requests'} ({cancelable})
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </section>
-    )}
     <section class={`status-strip ${stateClass}`} aria-label="Operational status">
       <div class="status-main">
         <span class={`badge ${badgeTone}`}>{badgeText}</span>
@@ -268,7 +185,7 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
             }
           />
         )}
-        {!isMultiPool && pools[0] ? (
+        {!multiPool && pools[0] ? (
           <CapacityPopover
             pool={pools[0]}
             managed={isManaged(pools[0].id)}
@@ -286,6 +203,18 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
               {activeLabel}
             </span>
             <InfoTip text="Requests which are running now, in all pools." label="About active requests" />
+            {onNavigate && (
+              <a
+                href={appURL('/pools')}
+                class="btn sm"
+                onClick={(e) => {
+                  e.preventDefault()
+                  onNavigate('/pools')
+                }}
+              >
+                Pools ({pools.length})
+              </a>
+            )}
           </>
         )}
 
@@ -307,6 +236,5 @@ export function StatusStrip({ status, config, nowMs, onRefresh, onNotify, onNavi
         )}
       </div>
     </section>
-    </>
   )
 }

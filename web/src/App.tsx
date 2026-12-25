@@ -17,6 +17,7 @@ import { ActivityView } from './views/ActivityView'
 import { ConnectView } from './views/ConnectView'
 import { ModelsView } from './views/ModelsView'
 import { OverviewView } from './views/OverviewView'
+import { PoolsView } from './views/PoolsView'
 import { PortalOverviewView } from './views/PortalOverviewView'
 import { UpstreamsView } from './views/UpstreamsView'
 import { SettingsView } from './views/SettingsView'
@@ -394,6 +395,7 @@ function AdminApp() {
       )}
       <Tabs
         active={route.path}
+        poolCount={status.pools.length}
         upstreamCount={status.upstreams.length}
         upstreamsDown={status.upstreams.some((u) => u.checked_at && !u.healthy)}
         userCount={status.users.length}
@@ -417,6 +419,17 @@ function AdminApp() {
           status={status}
           config={config}
           version={version}
+          hash={route.hash}
+          nowMs={nowMs}
+          onNavigate={navigate}
+          onRefresh={refresh}
+          onNotify={notify}
+        />
+      )}
+      {route.path === '/pools' && (
+        <PoolsView
+          status={status}
+          config={config}
           hash={route.hash}
           nowMs={nowMs}
           onNavigate={navigate}
