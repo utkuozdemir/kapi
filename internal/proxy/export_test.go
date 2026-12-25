@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/utkuozdemir/kapi/internal/config"
@@ -16,6 +17,13 @@ func SetUpstream(cfg *config.Config, up config.UpstreamConfig) {
 func (s *Server) SetQueueKeepaliveTimings(initial, interval time.Duration) {
 	s.queueKeepaliveInitial = initial
 	s.queueKeepaliveInterval = interval
+}
+
+// StartQueueKeepaliveForTest starts a queue keepalive directly and returns
+// a stop function reporting whether it committed.
+func StartQueueKeepaliveForTest(w http.ResponseWriter, initial, interval time.Duration) func() bool {
+	k := startQueueKeepalive(w, initial, interval, false)
+	return k.stop
 }
 
 // InferenceEndpoints returns every inference endpoint, and whether it takes a multipart body.

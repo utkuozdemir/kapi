@@ -239,6 +239,7 @@ type queueKeepalive struct {
 	w         http.ResponseWriter
 	mu        sync.Mutex
 	committed bool
+	stopped   bool
 	stopCh    chan struct{}
 	doneCh    chan struct{}
 	initial   time.Duration
@@ -296,6 +297,9 @@ func (k *queueKeepalive) run() {
 func (k *queueKeepalive) writeComment() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.stopped {
+		return
+	}
 	if !k.committed {
 		k.w.Header().Set("Content-Type", "text/event-stream")
 		k.w.Header().Set("Cache-Control", "no-cache")
@@ -307,8 +311,16 @@ func (k *queueKeepalive) writeComment() {
 }
 
 // stop ends the helper and waits for any in-flight write to finish.
+// The stopped flag is set before stopCh is closed, under the same lock
+// writeComment holds, so no new comment can start after stop is called
+// even when a timer or ticker fires at the same moment.
 func (k *queueKeepalive) stop() bool {
-	close(k.stopCh)
+	k.mu.Lock()
+	if !k.stopped {
+		k.stopped = true
+		close(k.stopCh)
+	}
+	k.mu.Unlock()
 	<-k.doneCh
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -1410,7 +1422,7 @@ func (s *Server) runInference(
 		denied := errors.New(reasonDetail)
 		s.recordUnknownModel(cl, listener, spec, *meta, denied)
 		if committed {
-			writeCommittedError(outWriter, r, dec.HTTPStatus, dec.Reason, dec.Message)
+			writeCommittedError(outWriter, r, dec.HTTPStatus, dec.Reason, policy.ModelNotFoundMessage(meta.Model))
 
 			return
 		}
@@ -1775,6 +1787,7 @@ func (s *Server) relayResponse(
 			Model:         model,
 			Endpoint:      string(endpoint),
 			Kind:          spec.Kind,
+			Stream:        committed,
 			Status:        status,
 			Reason:        reason,
 			RuntimeState:  runtimeState,
@@ -1812,6 +1825,7 @@ func (s *Server) relayResponse(
 			Model:         model,
 			Endpoint:      string(endpoint),
 			Kind:          spec.Kind,
+			Stream:        committed,
 			Status:        http.StatusBadGateway,
 			Reason:        "upstream_response_too_large",
 			RuntimeState:  runtimeState,
@@ -1871,6 +1885,7 @@ func (s *Server) relayResponse(
 		Model:           model,
 		Endpoint:        string(endpoint),
 		Kind:            spec.Kind,
+		Stream:          committed,
 		Status:          status,
 		Reason:          recReason,
 		RuntimeState:    runtimeState,
@@ -2102,6 +2117,7 @@ func (s *Server) relayPassthrough(
 		Model:         model,
 		Endpoint:      string(spec.Endpoint),
 		Kind:          spec.Kind,
+		Stream:        committed,
 		Status:        status,
 		Reason:        errReason,
 		RuntimeState:  runtimeState,
@@ -2281,6 +2297,7 @@ func (s *Server) recordCommittedFailedLate(
 		Model:           model,
 		Endpoint:        string(endpoint),
 		Kind:            spec.Kind,
+		Stream:          true,
 		Status:          http.StatusBadGateway,
 		Reason:          activity.ClassifyHTTPStatusReason(http.StatusBadGateway),
 		RuntimeState:    runtimeState,

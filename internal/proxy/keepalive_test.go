@@ -476,7 +476,8 @@ func TestQueueKeepaliveModelRevokedBecomesSSEError(t *testing.T) {
 	<-bobDone
 	require.Equal(t, http.StatusOK, bobRec.Code())
 	require.Contains(t, bobRec.BodyString(), `data: {"error":{"code":"model_not_found"`)
-	require.NotContains(t, bobRec.BodyString(), "\n{\"error\"")
+	require.Contains(t, bobRec.BodyString(), `model \"m1\" does not exist`)
+	require.NotContains(t, bobRec.BodyString(), `model \"mac/m1\" does not exist`)
 	store.Flush()
 	page := store.Query(activity.Query{User: "bob", Limit: 5})
 	require.Len(t, page.Events, 1)
@@ -563,6 +564,7 @@ func TestQueueKeepaliveLateJSONErrorBecomesSSEError(t *testing.T) {
 	require.Len(t, page.Events, 1)
 	require.Equal(t, http.StatusBadGateway, page.Events[0].Status)
 	require.Equal(t, "upstream_error", page.Events[0].Reason)
+	require.True(t, page.Events[0].Stream)
 }
 
 func TestQueueKeepaliveInterruptedStreamBecomesSSEError(t *testing.T) {
@@ -609,4 +611,64 @@ func TestQueueKeepaliveInterruptedStreamBecomesSSEError(t *testing.T) {
 	require.Len(t, page.Events, 1)
 	require.Equal(t, http.StatusBadGateway, page.Events[0].Status)
 	require.Equal(t, "stream_interrupted", page.Events[0].Reason)
+	require.True(t, page.Events[0].Stream)
+}
+
+func TestQueueKeepaliveStopPreventsLateComment(t *testing.T) {
+	rec := newSyncRecorder()
+	stop := proxy.StartQueueKeepaliveForTest(rec, 50*time.Millisecond, 10*time.Millisecond)
+	require.False(t, stop())
+	time.Sleep(90 * time.Millisecond)
+	require.Empty(t, rec.BodyString())
+	require.Zero(t, rec.FlushCount())
+}
+
+func TestQueueKeepaliveStopAfterInitialDelay(t *testing.T) {
+	rec := newSyncRecorder()
+	stop := proxy.StartQueueKeepaliveForTest(rec, time.Millisecond, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return strings.Contains(rec.BodyString(), ": keepalive\n\n")
+	}, time.Second, 5*time.Millisecond)
+	require.True(t, stop())
+	body := rec.BodyString()
+	flushes := rec.FlushCount()
+	time.Sleep(40 * time.Millisecond)
+	require.Equal(t, body, rec.BodyString())
+	require.Equal(t, flushes, rec.FlushCount())
+}
+
+func TestQueueKeepalivePassthroughPreservesStreamInActivity(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+	t.Cleanup(release)
+	var calls atomic.Int32
+	up := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			close(firstStarted)
+			<-releaseFirst
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("plain"))
+	})
+	srv, _, store := setupKeepaliveProxy(t, up, 10*time.Second)
+	srv.SetQueueKeepaliveTimings(30*time.Millisecond, 10*time.Millisecond)
+	h := srv.Handler()
+	go func() { <-doAsync(h, "sk-alice", `{"model":"m1","stream":true}`) }()
+	<-firstStarted
+	bobDone, bobRec := doSyncAsync(h)
+	require.Eventually(t, func() bool {
+		return strings.Contains(bobRec.BodyString(), ": keepalive\n\n") && bobRec.FlushedValue()
+	}, time.Second, 5*time.Millisecond)
+	release()
+	<-bobDone
+	require.Contains(t, bobRec.BodyString(), "plain")
+	store.Flush()
+	page := store.Query(activity.Query{User: "bob", Limit: 5})
+	require.Len(t, page.Events, 1)
+	require.True(t, page.Events[0].Stream)
 }
