@@ -91,6 +91,14 @@ type PersistedState struct {
 	BudgetEnforced        map[string]map[string]bool            `yaml:"budget_enforced,omitempty"` // by user and budget
 	RuntimeUsers          map[string]RuntimeUser                `yaml:"runtime_users,omitempty"`
 	RuntimeClients        map[string]RuntimeClient              `yaml:"runtime_clients,omitempty"`
+	RemovedUsers          []string                              `yaml:"removed_users,omitempty"` // their history remains
+
+	// The objects which admins add while kapi runs, with the same keys as in the config files.
+	Upstreams        map[string]config.UpstreamConfig `yaml:"upstreams,omitempty"`
+	DefaultUpstreams []string                         `yaml:"default_upstreams,omitempty"`
+	Pools            map[string]config.PoolConfig     `yaml:"pools,omitempty"`
+	Budgets          map[string]config.BudgetConfig   `yaml:"budgets,omitempty"`
+	Models           map[string]config.ModelConfig    `yaml:"models,omitempty"`
 }
 
 type activeReq struct {
@@ -255,7 +263,7 @@ type UserSnapshot struct {
 	PausePreset     string
 	PauseUntil      *time.Time
 	PauseReason     string
-	Provisioned     bool
+	Managed         bool // the user is in the state file
 	ActiveModels    []string
 	Clients         []ClientSummary
 	LastActive      time.Time
@@ -298,11 +306,12 @@ type UserStatus struct {
 
 // DiscoveredModel describes a model returned by an upstream /v1/models endpoint.
 type DiscoveredModel struct {
-	ID            string // the full name
-	Kind          string
-	ContextWindow int
-	Capabilities  config.ModelCapabilities
-	LoadState     ModelLoadState
+	ID              string // the full name
+	Kind            string
+	ContextWindow   int
+	MaxOutputTokens int
+	Capabilities    config.ModelCapabilities
+	LoadState       ModelLoadState
 }
 
 // QueuedRequestSnapshot captures one request waiting in the queue of a pool.
@@ -349,6 +358,7 @@ type Snapshot struct {
 	ModelMemberChangedAt map[string]time.Time
 	ModelKinds           map[string]string
 	ModelContextWindows  map[string]int
+	ModelMaxOutputTokens map[string]int
 	ModelCapabilities    map[string]config.ModelCapabilities
 	UserModelAccess      []UserModelAccessRule
 	ModelLastUsed        map[string]time.Time
@@ -363,32 +373,33 @@ type Snapshot struct {
 
 // Engine enforces all kapi access policies, persists runtime state, and tracks in-flight requests.
 type Engine struct {
+	settings
+
+	changeMu       sync.Mutex // locked before mu
+	onConfigChange func(before, after config.Config)
+
 	mu        sync.Mutex
-	cfg       config.Config
+	base      config.Config // only what the config files contain
 	stateFile string
 	now       func() time.Time
 
-	pools                []config.NamedPool
-	upstreams            []config.NamedUpstream
-	poolMap              map[string]config.NamedPool
-	upstreamPools        map[string]string
-	state                PersistedState
-	lastRequestAt        map[poolUserKey]time.Time // when a user last had a request
-	turns                map[string]*poolTurns
-	modelSizes           map[string]int64
-	memoryLimits         map[string]int64
-	discoveredModels     []string          // sorted
-	shortNames           map[string]string // by full name, only for models which a short name leads to
-	modelKinds           map[string]string
-	modelContextWindows  map[string]int
-	modelCapabilities    map[string]config.ModelCapabilities
-	upstreamDefaultKinds map[string]string
-	nextReqID            uint64
-	active               map[uint64]*activeReq
-	completedSeconds     map[ActiveKey]float64
-	waiters              map[string][]*queueWaiter
-	queuedBodyBytes      int64
-	poolEWMA             map[string]*ewmaDuration
+	state               PersistedState
+	lastRequestAt       map[poolUserKey]time.Time // when a user last had a request
+	turns               map[string]*poolTurns
+	modelSizes          map[string]int64
+	memoryLimits        map[string]int64
+	discoveredModels    []string          // sorted
+	shortNames          map[string]string // by full name, only for models which a short name leads to
+	modelKinds          map[string]string
+	modelContextWindows map[string]int
+	modelMaxOutput      map[string]int
+	modelCapabilities   map[string]config.ModelCapabilities
+	nextReqID           uint64
+	active              map[uint64]*activeReq
+	completedSeconds    map[ActiveKey]float64
+	waiters             map[string][]*queueWaiter
+	queuedBodyBytes     int64
+	poolEWMA            map[string]*ewmaDuration
 
 	userLastActive      map[string]time.Time
 	userSessionReqs     map[string]int64
@@ -397,103 +408,74 @@ type Engine struct {
 	upstreamHealth      map[string]UpstreamHealth
 	upstreamAnswered    map[string]bool // since the start
 	upstreamRuntime     map[string]UpstreamRuntime
-	budgetDefs          []budgetDef
 	budgetBuckets       map[string][]budgetBucket
+	suppressedClientIDs map[string]bool // the keys which skipped users had at the start
 	startupWarnings     []string
-	staticUsers         map[string]bool
-	provisionedUsers    map[string]bool
-	suppressedClientIDs map[string]bool
 	runtimeKeyIndex     atomic.Pointer[map[[32]byte]RuntimeKeyIdentity]
 }
 
 // New creates a policy Engine from cfg, loading existing stateFile if present.
 func New(cfg config.Config, stateFile string, now func() time.Time) (*Engine, error) {
+	state, err := loadState(stateFile)
+	if err != nil {
+		return nil, err
+	}
+
+	return newEngine(cfg, state, stateFile, now), nil
+}
+
+// NewInMemory creates an engine which starts with the given state and never saves it.
+func NewInMemory(cfg config.Config, state PersistedState, now func() time.Time) *Engine {
+	state.Version = stateVersion
+
+	return newEngine(cfg, state, "", now)
+}
+
+func newEngine(cfg config.Config, state PersistedState, stateFile string, now func() time.Time) *Engine {
 	if now == nil {
 		now = time.Now
 	}
 
-	if cfg.Users != nil {
-		cfg.Users = maps.Clone(cfg.Users)
-	} else {
-		cfg.Users = make(map[string]config.UserConfig)
-	}
-	if cfg.Clients != nil {
-		cfg.Clients = maps.Clone(cfg.Clients)
-	} else {
-		cfg.Clients = make(map[string]config.ClientConfig)
-	}
-
-	for uid, u := range cfg.Users {
-		if u.Identity != "" {
-			cfg.Clients[config.TrustedClientID(uid)] = config.ClientConfig{User: uid}
-		}
-	}
-
-	pools := cfg.ResolvedPools()
-	poolMap := make(map[string]config.NamedPool, len(pools))
-	for _, g := range pools {
-		poolMap[g.ID] = g
-	}
-	upstreamPools := make(map[string]string)
-	upstreamDefaultKinds := make(map[string]string)
-	upstreams := cfg.ResolvedUpstreams()
-	for _, nu := range upstreams {
-		upstreamPools[nu.ID] = nu.Config.Pool
-		if k := config.NormalizeModelKind(nu.Config.DefaultModelKind); k != "" {
-			upstreamDefaultKinds[nu.ID] = k
-		}
-	}
-
 	e := &Engine{
-		cfg:                  cfg,
-		stateFile:            stateFile,
-		now:                  now,
-		pools:                pools,
-		upstreams:            upstreams,
-		poolMap:              poolMap,
-		upstreamPools:        upstreamPools,
-		lastRequestAt:        make(map[poolUserKey]time.Time),
-		turns:                make(map[string]*poolTurns),
-		modelSizes:           make(map[string]int64),
-		memoryLimits:         make(map[string]int64),
-		active:               make(map[uint64]*activeReq),
-		completedSeconds:     make(map[ActiveKey]float64),
-		waiters:              make(map[string][]*queueWaiter),
-		poolEWMA:             make(map[string]*ewmaDuration),
-		userLastActive:       make(map[string]time.Time),
-		userSessionReqs:      make(map[string]int64),
-		userSessionToks:      make(map[string]int64),
-		modelLastUsed:        make(map[string]time.Time),
-		modelKinds:           make(map[string]string),
-		modelContextWindows:  make(map[string]int),
-		upstreamDefaultKinds: upstreamDefaultKinds,
-		upstreamHealth:       make(map[string]UpstreamHealth),
-		upstreamAnswered:     make(map[string]bool),
-		upstreamRuntime:      make(map[string]UpstreamRuntime),
-		budgetDefs:           buildBudgetDefs(cfg),
-		budgetBuckets:        make(map[string][]budgetBucket),
-		state: PersistedState{
-			Version:              stateVersion,
-			UserPauses:           make(map[string]*UserPause),
-			ModelMemberEnabled:   make(map[string]bool),
-			ModelMemberChangedAt: make(map[string]time.Time),
-			BudgetResetAt:        make(map[string]time.Time),
-		},
+		base:                cfg,
+		stateFile:           stateFile,
+		now:                 now,
+		lastRequestAt:       make(map[poolUserKey]time.Time),
+		turns:               make(map[string]*poolTurns),
+		modelSizes:          make(map[string]int64),
+		memoryLimits:        make(map[string]int64),
+		active:              make(map[uint64]*activeReq),
+		completedSeconds:    make(map[ActiveKey]float64),
+		waiters:             make(map[string][]*queueWaiter),
+		poolEWMA:            make(map[string]*ewmaDuration),
+		userLastActive:      make(map[string]time.Time),
+		userSessionReqs:     make(map[string]int64),
+		userSessionToks:     make(map[string]int64),
+		modelLastUsed:       make(map[string]time.Time),
+		modelKinds:          make(map[string]string),
+		modelContextWindows: make(map[string]int),
+		upstreamHealth:      make(map[string]UpstreamHealth),
+		upstreamAnswered:    make(map[string]bool),
+		upstreamRuntime:     make(map[string]UpstreamRuntime),
+		budgetBuckets:       make(map[string][]budgetBucket),
+		state:               state.clone(),
 	}
 
-	if stateFile != "" {
-		if err := e.loadState(); err != nil {
-			return nil, err
+	e.settings = newSettings(cfg, &e.state)
+	// The keys of a skipped user must not work for the user in the config file. New keys of that user do.
+	e.suppressedClientIDs = make(map[string]bool)
+	for cid, rc := range e.state.RuntimeClients {
+		if e.collidedUsers[rc.User] {
+			e.suppressedClientIDs[cid] = true
 		}
 	}
-
-	userWarnings := e.reconcileRuntimeUsers()
-	poolWarnings := e.ensureDefaults()
+	poolWarnings := e.validatePoolCapacityOverridesLocked()
+	e.state.UserModelAccess = normalizeUserModelAccess(e.state.UserModelAccess)
 	clientWarnings := e.reconcileRuntimeClients()
 	levelWarnings := e.reconcileAccessLevels()
-	e.startupWarnings = slices.Concat(userWarnings, poolWarnings, clientWarnings, levelWarnings)
+	e.startupWarnings = slices.Concat(e.warnings(), poolWarnings, clientWarnings, levelWarnings)
 
-	return e, nil
+	return e
 }
 
 func (e *Engine) poolNameLocked(gid string) string {
@@ -506,30 +488,10 @@ func (e *Engine) poolNameLocked(gid string) string {
 
 func (e *Engine) poolTargetLabelLocked(gid string) string {
 	if len(e.pools) == 1 {
-		return "Server"
+		return "The pool"
 	}
 
 	return "Pool " + e.poolNameLocked(gid)
-}
-
-func (e *Engine) ensureDefaults() []string {
-	if e.state.UserPauses == nil {
-		e.state.UserPauses = make(map[string]*UserPause)
-	}
-
-	if e.state.ModelMemberEnabled == nil {
-		e.state.ModelMemberEnabled = make(map[string]bool)
-	}
-
-	if e.state.ModelMemberChangedAt == nil {
-		e.state.ModelMemberChangedAt = make(map[string]time.Time)
-	}
-
-	warnings := e.validatePoolCapacityOverridesLocked()
-
-	e.state.UserModelAccess = normalizeUserModelAccess(e.state.UserModelAccess)
-
-	return warnings
 }
 
 type userModelKey struct {
@@ -604,43 +566,47 @@ func (e *Engine) StartupWarnings() []string {
 	return slices.Clone(e.startupWarnings)
 }
 
-func (e *Engine) loadState() error {
-	raw, err := os.ReadFile(e.stateFile)
+func loadState(stateFile string) (PersistedState, error) {
+	empty := PersistedState{Version: stateVersion}
+	if stateFile == "" {
+		return empty, nil
+	}
+	raw, err := os.ReadFile(stateFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return empty, nil
 		}
 
-		return fmt.Errorf("read state file: %w", err)
+		return empty, fmt.Errorf("read state file: %w", err)
 	}
 
 	if len(strings.TrimSpace(string(raw))) == 0 {
-		return nil
+		return empty, nil
 	}
 
 	var st PersistedState
 	if err := yaml.Unmarshal(raw, &st); err != nil {
-		return fmt.Errorf("parse state file: %w", err)
+		return empty, fmt.Errorf("parse state file: %w", err)
 	}
 	if st.Version != stateVersion {
-		return fmt.Errorf(
+		return empty, fmt.Errorf(
 			"state file %s has version %d instead of %d: remove the keys group_capacity_overrides, access_levels, "+
 				"model_member_enabled, model_member_changed_at and user_model_access, and add \"version: %d\"",
-			e.stateFile, st.Version, stateVersion, stateVersion,
+			stateFile, st.Version, stateVersion, stateVersion,
 		)
 	}
 
-	e.state = st
-
-	return nil
+	return st, nil
 }
 
-func (e *Engine) saveStateLocked() error {
+func (e *Engine) saveStateLocked() error { return e.saveState(&e.state) }
+
+func (e *Engine) saveState(st *PersistedState) error {
 	if e.stateFile == "" {
 		return nil
 	}
 
-	data, err := yaml.Marshal(&e.state)
+	data, err := yaml.Marshal(st)
 	if err != nil {
 		return fmt.Errorf("marshal state: %w", err)
 	}
@@ -696,7 +662,16 @@ func (e *Engine) isModelEnabledForMemberLocked(model string) bool {
 		return enabled
 	}
 
-	return e.cfg.Policy.DefaultMemberAccess == config.MemberAccessAllow
+	return e.memberDefault(model)
+}
+
+// memberDefault reports whether members can use a model about which no admin has decided. The models of an upstream
+// which does not exist anymore are turned off, because their names can still be in the history.
+func (s *settings) memberDefault(model string) bool {
+	upstreamID, _ := config.SplitModelID(model)
+	uc, ok := s.cfg.Upstreams[upstreamID]
+
+	return ok && cmp.Or(uc.DefaultMemberAccess, s.cfg.Policy.DefaultMemberAccess) == config.MemberAccessAllow
 }
 
 func (e *Engine) isUserBlockedLocked(userID string, now time.Time) (bool, *time.Time) {
@@ -739,12 +714,6 @@ func (e *Engine) countedActiveInPoolLocked(poolID string) int {
 }
 
 func (e *Engine) validatePoolCapacityOverridesLocked() []string {
-	if e.state.PoolCapacityOverrides == nil {
-		e.state.PoolCapacityOverrides = make(map[string]PoolCapacityOverride)
-
-		return nil
-	}
-
 	var warnings []string
 	for gid, ov := range e.state.PoolCapacityOverrides {
 		cfgPool, ok := e.poolMap[gid]
@@ -859,8 +828,9 @@ func (e *Engine) ModelMetadata(dm DiscoveredModel) ModelMetadata {
 			polled.Kind,
 			e.upstreamDefaultKinds[upstreamID],
 		),
-		ContextWindow: cmp.Or(dm.ContextWindow, polled.ContextWindow),
-		Capabilities:  mc.Capabilities.MergeDefaults(dm.Capabilities).MergeDefaults(polled.Capabilities),
+		ContextWindow:   cmp.Or(dm.ContextWindow, polled.ContextWindow),
+		MaxOutputTokens: dm.MaxOutputTokens,
+		Capabilities:    mc.Capabilities.MergeDefaults(dm.Capabilities).MergeDefaults(polled.Capabilities),
 	}
 	if mc.ContextWindow != nil {
 		meta.ContextWindow = *mc.ContextWindow
@@ -900,6 +870,23 @@ func (e *Engine) checkPolicyLocked(poolID string, w *queueWaiter, now time.Time)
 			Reason:     "unknown_client",
 			Message:    "unknown client",
 		}, true
+	}
+
+	// An admin can remove an upstream, its model or move it to another pool while the request waits.
+	currentPool := e.poolOf(w.model)
+	if !e.offersModel(w.model) {
+		currentPool = ""
+	}
+	switch currentPool {
+	case poolID:
+	case "":
+		return Decision{
+			HTTPStatus: http.StatusNotFound,
+			Reason:     ReasonModelNotFound,
+			Message:    ModelNotFoundMessage(w.model),
+		}, true
+	default:
+		return e.busyDecisionLocked(poolID, WaitForSlot, now), true
 	}
 
 	// Maintenance stops all new requests while the running ones finish.
@@ -1055,15 +1042,15 @@ func (e *Engine) ValidatePool(poolID string) error {
 	return nil
 }
 
-// AbortRequests cancels running requests in all pools and returns how many were canceled.
-func (e *Engine) AbortRequests() int {
-	return e.AbortRequestsInPool("")
+// CancelRunningRequests cancels running requests in all pools and returns how many were canceled.
+func (e *Engine) CancelRunningRequests() int {
+	return e.CancelRunningRequestsInPool("")
 }
 
-// AbortRequestsInPool cancels the running requests in poolID (or in all pools when poolID is empty) and
+// CancelRunningRequestsInPool cancels the running requests in poolID (or in all pools when poolID is empty) and
 // returns how many were canceled. Waiting requests stay in the queue. Except during maintenance, the requests of
 // users above normal access keep running, or only those of the User with exclusive access if there is one.
-func (e *Engine) AbortRequestsInPool(poolID string) int {
+func (e *Engine) CancelRunningRequestsInPool(poolID string) int {
 	e.mu.Lock()
 	e.expireLocked(e.now())
 	gid := strings.ToLower(strings.TrimSpace(poolID))
@@ -1127,7 +1114,7 @@ func (e *Engine) cancelRequest(reqID uint64, ownerUserID string) bool {
 				continue
 			}
 			e.removeWaiterLocked(gid, w)
-			w.ch <- admitResult{dec: requestAbortedDecision(ownerUserID)}
+			w.ch <- admitResult{dec: requestCanceledDecision(ownerUserID)}
 			e.dispatchLocked(gid, e.now())
 
 			return true
@@ -1182,6 +1169,11 @@ func (e *Engine) dispatchAllLocked() {
 	for _, g := range e.pools {
 		e.dispatchLocked(g.ID, now)
 	}
+	for poolID := range maps.Clone(e.waiters) {
+		if !hasKey(e.poolMap, poolID) {
+			e.dispatchLocked(poolID, now) // denies all, because the pool does not exist anymore
+		}
+	}
 }
 
 func (e *Engine) maintenanceDeniedDecisionLocked() Decision {
@@ -1225,85 +1217,66 @@ func (e *Engine) SetMaintenance(enabled bool, reason string) error {
 	return nil
 }
 
-// SetPoolCapacity persists runtime concurrency and queue overrides for poolID.
+// SetPoolCapacity persists runtime concurrency and queue overrides for poolID. When the pool is in the state file, it
+// changes the pool itself.
 // A zero queueTimeout turns the queue off, and nil keeps the current one.
 // When the requested values match the configured defaults, the override entry is removed.
 // After persistence succeeds, parked waiters in the pool are immediately dispatched.
 func (e *Engine) SetPoolCapacity(poolID string, maxConc int, newTimeout *time.Duration) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	gid := strings.ToLower(strings.TrimSpace(poolID))
-	cfgPool, ok := e.poolMap[gid]
-	if !ok {
-		return fmt.Errorf("%w %q", ErrPoolNotFound, gid)
-	}
 
-	current, _ := e.effectivePoolLocked(gid)
-	queueTimeout := current.QueueTimeout
-	if newTimeout != nil {
-		queueTimeout = *newTimeout
-	}
-	if err := validatePoolCapacity(maxConc, queueTimeout); err != nil {
-		return err
-	}
+	return e.change(func(st *PersistedState) error {
+		cfgPool, ok := e.poolMap[gid]
+		if !ok {
+			return fmt.Errorf("%w %q", ErrPoolNotFound, gid)
+		}
 
-	if e.state.PoolCapacityOverrides == nil {
-		e.state.PoolCapacityOverrides = make(map[string]PoolCapacityOverride)
-	}
+		current, _ := e.effectivePoolLocked(gid)
+		queueTimeout := current.QueueTimeout
+		if newTimeout != nil {
+			queueTimeout = *newTimeout
+		}
+		if err := validatePoolCapacity(maxConc, queueTimeout); err != nil {
+			return err
+		}
 
-	prevOv, hadPrev := e.state.PoolCapacityOverrides[gid]
-	if maxConc == cfgPool.MaxConcurrentRequests && queueTimeout == cfgPool.QueueTimeout {
-		delete(e.state.PoolCapacityOverrides, gid)
-	} else {
+		delete(st.PoolCapacityOverrides, gid)
+		if !hasKey(e.base.Pools, gid) {
+			pc := st.Pools[gid]
+			pc.MaxConcurrentRequests = maxConc
+			if newTimeout != nil {
+				pc.QueueTimeout = newTimeout
+			}
+			st.Pools[gid] = pc.WithoutDefaults()
+
+			return nil
+		}
+		if maxConc == cfgPool.MaxConcurrentRequests && queueTimeout == cfgPool.QueueTimeout {
+			return nil
+		}
 		ov := PoolCapacityOverride{MaxConcurrentRequests: maxConc}
 		if queueTimeout != cfgPool.QueueTimeout { // otherwise a later change in the config applies
 			ov.QueueTimeout = queueTimeout.String()
 		}
-		e.state.PoolCapacityOverrides[gid] = ov
-	}
+		st.PoolCapacityOverrides[gid] = ov
 
-	if err := e.saveStateLocked(); err != nil {
-		if hadPrev {
-			e.state.PoolCapacityOverrides[gid] = prevOv
-		} else {
-			delete(e.state.PoolCapacityOverrides, gid)
-		}
-
-		return err
-	}
-
-	e.dispatchLocked(gid, e.now())
-
-	return nil
+		return nil
+	})
 }
 
 // ResetPoolCapacity removes any runtime capacity override for poolID so configured limits apply again.
 // It is idempotent for known pools and returns ErrPoolNotFound for unknown pools.
 func (e *Engine) ResetPoolCapacity(poolID string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	gid := strings.ToLower(strings.TrimSpace(poolID))
-	if _, ok := e.poolMap[gid]; !ok {
-		return fmt.Errorf("%w %q", ErrPoolNotFound, gid)
-	}
 
-	prevOv, hadPrev := e.state.PoolCapacityOverrides[gid]
-	if !hadPrev {
+	return e.change(func(st *PersistedState) error {
+		if !hasKey(e.poolMap, gid) {
+			return fmt.Errorf("%w %q", ErrPoolNotFound, gid)
+		}
+		delete(st.PoolCapacityOverrides, gid)
+
 		return nil
-	}
-
-	delete(e.state.PoolCapacityOverrides, gid)
-	if err := e.saveStateLocked(); err != nil {
-		e.state.PoolCapacityOverrides[gid] = prevOv
-
-		return err
-	}
-
-	e.dispatchLocked(gid, e.now())
-
-	return nil
+	})
 }
 
 // Errors returned by Engine methods, so callers can tell the reasons apart.
@@ -1342,7 +1315,7 @@ func (e *Engine) poolsForUserLocked(uid string) []config.NamedPool {
 }
 
 // ModelAccessChecker returns a thread-safe snapshot predicate that evaluates whether userID
-// may access any model ID, including historical models no longer currently advertised.
+// may access any model ID, including historical models which an upstream still offers but no longer advertises.
 func (e *Engine) ModelAccessChecker(userID string) func(model string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1357,7 +1330,7 @@ func (e *Engine) ModelAccessChecker(userID string) func(model string) bool {
 	}
 
 	memberEnabled := maps.Clone(e.state.ModelMemberEnabled)
-	defaultAllow := e.cfg.Policy.DefaultMemberAccess == config.MemberAccessAllow
+	current := e.settings
 	overrides := make(map[string]ModelAccess)
 	for _, rule := range e.state.UserModelAccess {
 		if rule.User == userID {
@@ -1366,6 +1339,9 @@ func (e *Engine) ModelAccessChecker(userID string) func(model string) bool {
 	}
 
 	return func(model string) bool {
+		if !current.offersModel(model) {
+			return false
+		}
 		if access, hasOverride := overrides[model]; hasOverride {
 			return access == ModelAccessAllow
 		}
@@ -1373,7 +1349,7 @@ func (e *Engine) ModelAccessChecker(userID string) func(model string) bool {
 			return enabled
 		}
 
-		return defaultAllow
+		return current.memberDefault(model)
 	}
 }
 
@@ -1618,49 +1594,28 @@ func (e *Engine) SetUserModelAccessBatch(rules []UserModelAccessRule) error {
 
 // PruneModel removes a stale (no longer discovered) model from persisted state.
 func (e *Engine) PruneModel(model string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	if model == "" {
 		return errors.New("model must not be empty")
 	}
 
-	if e.isDiscoveredLocked(model) {
-		return fmt.Errorf("%w: %q", ErrModelInUse, model)
-	}
-
-	if !slices.Contains(e.savedModelsLocked(), model) {
-		return fmt.Errorf("%w %q", ErrUnknownModel, model)
-	}
-
-	prev, existed := e.state.ModelMemberEnabled[model]
-
-	prevChangedAt, hadChangedAt := e.state.ModelMemberChangedAt[model]
-	prevRules := slices.Clone(e.state.UserModelAccess)
-	delete(e.state.ModelMemberEnabled, model)
-	delete(e.state.ModelMemberChangedAt, model)
-	if len(e.state.UserModelAccess) > 0 {
-		e.state.UserModelAccess = slices.DeleteFunc(
-			slices.Clone(e.state.UserModelAccess),
-			func(r UserModelAccessRule) bool {
-				return r.Model == model
-			},
-		)
-	}
-
-	if err := e.saveStateLocked(); err != nil {
-		if existed {
-			e.state.ModelMemberEnabled[model] = prev
+	return e.change(func(st *PersistedState) error {
+		if e.isDiscoveredLocked(model) {
+			return fmt.Errorf("%w: %q", ErrModelInUse, model)
 		}
-		if hadChangedAt {
-			e.state.ModelMemberChangedAt[model] = prevChangedAt
+
+		if !slices.Contains(e.savedModelsLocked(), model) {
+			return fmt.Errorf("%w %q", ErrUnknownModel, model)
 		}
-		e.state.UserModelAccess = prevRules
 
-		return err
-	}
+		delete(st.ModelMemberEnabled, model)
+		delete(st.ModelMemberChangedAt, model)
+		delete(st.Models, model)
+		st.UserModelAccess = slices.DeleteFunc(st.UserModelAccess, func(r UserModelAccessRule) bool {
+			return r.Model == model
+		})
 
-	return nil
+		return nil
+	})
 }
 
 // UpdateDiscoveredModels replaces the models which the upstreams offer.
@@ -1682,6 +1637,7 @@ func (e *Engine) UpdateDiscoveredModelsWithMeta(models []DiscoveredModel) {
 	out := make([]string, 0, len(models))
 	kinds := make(map[string]string, len(models))
 	contextWindows := make(map[string]int, len(models))
+	maxOutput := make(map[string]int)
 	capabilities := make(map[string]config.ModelCapabilities)
 
 	for _, dm := range models {
@@ -1705,6 +1661,10 @@ func (e *Engine) UpdateDiscoveredModelsWithMeta(models []DiscoveredModel) {
 			contextWindows[id] = dm.ContextWindow
 		}
 
+		if dm.MaxOutputTokens > 0 {
+			maxOutput[id] = dm.MaxOutputTokens
+		}
+
 		if dm.Capabilities.HasAny() {
 			capabilities[id] = dm.Capabilities
 		}
@@ -1715,6 +1675,7 @@ func (e *Engine) UpdateDiscoveredModelsWithMeta(models []DiscoveredModel) {
 	e.updateShortNamesLocked()
 	e.modelKinds = kinds
 	e.modelContextWindows = contextWindows
+	e.modelMaxOutput = maxOutput
 	e.modelCapabilities = capabilities
 
 	if e.state.ModelMemberEnabled == nil {
@@ -1773,6 +1734,7 @@ func (e *Engine) Snapshot() Snapshot {
 		ModelMemberChangedAt: maps.Clone(e.state.ModelMemberChangedAt),
 		ModelKinds:           maps.Clone(e.modelKinds),
 		ModelContextWindows:  maps.Clone(e.modelContextWindows),
+		ModelMaxOutputTokens: maps.Clone(e.modelMaxOutput),
 		ModelCapabilities:    maps.Clone(e.modelCapabilities),
 		UserModelAccess:      slices.Clone(e.state.UserModelAccess),
 		ModelLastUsed:        maps.Clone(e.modelLastUsed),
@@ -1844,10 +1806,11 @@ func (e *Engine) staleModelsLocked() []string {
 	return stale
 }
 
-// savedModelsLocked returns the models for which an admin has decided who may use them. The others follow
-// default_member_access.
+// savedModelsLocked returns the models about which the state file has something.
 func (e *Engine) savedModelsLocked() []string {
-	models := slices.Collect(maps.Keys(e.state.ModelMemberEnabled))
+	models := slices.Concat(
+		slices.Collect(maps.Keys(e.state.ModelMemberEnabled)), slices.Collect(maps.Keys(e.state.Models)),
+	)
 	for _, r := range e.state.UserModelAccess {
 		models = append(models, r.Model)
 	}
@@ -2058,7 +2021,7 @@ func (e *Engine) populateUsersLocked(
 			PausePreset:     pausePreset,
 			PauseUntil:      pauseUntil,
 			PauseReason:     pauseReason,
-			Provisioned:     e.provisionedUsers[uid],
+			Managed:         e.managedUsers[uid],
 			ActiveModels:    models,
 			Clients:         clientsByUser[uid],
 			LastActive:      e.userLastActive[uid],
@@ -2109,6 +2072,7 @@ func buildModelInfo(mc config.ModelConfig) (ModelInfo, bool) {
 
 	if mc.Scores.HasAny() {
 		sc := mc.Scores
+		sc.URL = config.RedactURLKeepQuery(sc.URL)
 		mi.Scores = &sc
 	}
 
@@ -2284,10 +2248,10 @@ func sanitizeReason(raw string) string {
 
 func formatMaintenanceDenied(reason string) string {
 	if reason != "" {
-		return fmt.Sprintf("Server is in maintenance mode (%s)", reason)
+		return fmt.Sprintf("kapi is in maintenance mode (%s)", reason)
 	}
 
-	return "Server is in maintenance mode"
+	return "kapi is in maintenance mode"
 }
 
 func formatBlockedDenied(until *time.Time, reason string) string {

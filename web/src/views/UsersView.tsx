@@ -9,6 +9,7 @@ import {
   listActivity,
   revokeClientKey,
   type ActivityEvent,
+  type ConfigSummary,
   type ModelAccess,
   type Status,
   type User,
@@ -16,6 +17,13 @@ import {
 } from '../api'
 import { AccessLevelControl } from '../components/AccessLevelControl'
 import { Drawer } from '../components/Drawer'
+import { KindPill } from '../components/KindPill'
+import { OwnerChip } from '../components/OwnerChip'
+import { Confirm } from '../components/Sheet'
+import { BudgetsPanel } from '../components/BudgetsPanel'
+import { ClientSheet, UserSheet } from '../components/UserSheet'
+import { proxyBaseURL } from '../portalBaseUrl'
+import { useAction } from '../state'
 import { InfoTip } from '../components/InfoTip'
 import { Popover } from '../components/Popover'
 import { ReasonPill } from '../components/ReasonPill'
@@ -26,6 +34,7 @@ import { rowKeys } from '../components/rowKeys'
 
 interface UsersViewProps {
   status: Status
+  config: ConfigSummary | null
   search?: string
   hash?: string
   nowMs: number
@@ -56,7 +65,7 @@ function userBadgeInfo(user: User, maintenance: boolean): { tone: string; label:
       return { tone: user.pause?.until ? 'warn' : 'fail', label: 'PAUSED' }
     default:
       if (exhaustedBudgetSummary(user.budgets)) {
-        return { tone: 'warn', label: 'LIMIT REACHED' }
+        return { tone: 'warn', label: 'BUDGET EXCEEDED' }
       }
       return user.pools.some((p) => p.access === 'waiting')
         ? { tone: 'warn', label: 'PARTLY ON HOLD' }
@@ -64,7 +73,12 @@ function userBadgeInfo(user: User, maintenance: boolean): { tone: string; label:
   }
 }
 
-export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, onNavigate, onRefresh, onNotify, onPreviewUser }: UsersViewProps) {
+function clientCount(u: User): string {
+  const n = u.clients.filter((c) => c.id !== `${u.id}_trusted`).length
+  return `${n} ${n === 1 ? 'client' : 'clients'}`
+}
+
+export function UsersView({ status, config, search: routeSearch = '', hash = '', nowMs, onNavigate, onRefresh, onNotify, onPreviewUser }: UsersViewProps) {
   const urlParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch])
   const urlQuery = urlParams.get('q') ?? ''
   const rawFilter = urlParams.get('filter')
@@ -77,8 +91,9 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
   const [reason, setReason] = useState('')
   const [busyUser, setBusyUser] = useState<string | null>(null)
   const [userEvents, setUserEvents] = useState<ActivityEvent[]>([])
-  const [renamingUserId, setRenamingUserId] = useState<string | null>(null)
-  const [renameDraft, setRenameDraft] = useState('')
+  const [confirming, setConfirming] = useState<{ user: User; key?: { id: string; name: string } } | null>(null)
+  const [modelSearch, setModelSearch] = useState('')
+  const removal = useAction()
 
   useHashScroll(hash, true)
 
@@ -90,9 +105,10 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
     onNavigate(patchURL('/users', routeSearch, { filter: next === 'all' ? null : next }, hash), true)
   }
 
-  const setSelectedUserId = (id: string | null, replace = false) => {
-    onNavigate(patchURL('/users', routeSearch, { user: id }), replace)
+  const go = (patch: Record<string, string | null>, replace = false) => {
+    onNavigate(patchURL('/users', routeSearch, patch, hash), replace)
   }
+  const setSelectedUserId = (id: string | null, replace = false) => go({ user: id, edit: null, client: null }, replace)
 
   const poolNames = Object.fromEntries(status.pools.map((p) => [p.id, p.name]))
 
@@ -115,7 +131,14 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
 
   const selectedUser = selectedUserId ? status.users.find((u) => u.id === selectedUserId) ?? null : null
 
+  const configUser = config?.users.find((u) => u.id === selectedUserId)
+  const adding = urlParams.get('add') === '1'
+  const editing = Boolean(selectedUser?.managed && urlParams.get('edit'))
+  const addingClient = Boolean(selectedUser && urlParams.get('client'))
+  const sheetOpen = editing || addingClient || confirming !== null
+
   useEffect(() => {
+    setModelSearch('')
     if (!selectedUserId) {
       setUserEvents([])
       return
@@ -127,53 +150,22 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
     return () => controller.abort()
   }, [selectedUserId])
 
-  const revokeKey = async (clientId: string, label: string) => {
-    try {
+  const revokeKey = (clientId: string, label: string) =>
+    removal.run(async () => {
       await revokeClientKey(clientId)
-      onNotify('ok', `Revoked API key "${label}"`)
+      setConfirming(null)
+      onNotify('ok', `Revoked the API key "${label}"`)
       await onRefresh()
-    } catch (err: unknown) {
-      onNotify('err', err instanceof Error ? err.message : String(err))
-    }
-  }
+    })
 
-  const renameProvisionedUser = async (u: User, e: Event) => {
-    e.preventDefault()
-    const trimmed = renameDraft.trim()
-    if (!trimmed) {
-      onNotify('err', 'Display name must not be empty')
-      return
-    }
-    setBusyUser(u.id)
-    try {
-      await apiRequest('PATCH', `/users/${encodeURIComponent(u.id)}`, { name: trimmed })
-      setRenamingUserId(null)
-      setRenameDraft('')
-      onNotify('ok', `Renamed ${u.id} to ${trimmed}`)
-      await onRefresh()
-    } catch (err: unknown) {
-      onNotify('err', err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusyUser(null)
-    }
-  }
-
-  const removeProvisionedUser = async (u: User) => {
-    if (!window.confirm(`Remove auto-provisioned user "${u.name}" (${u.id}) and all of their runtime keys and settings?`)) {
-      return
-    }
-    setBusyUser(u.id)
-    try {
+  const removeUser = (u: User) =>
+    removal.run(async () => {
       await deleteUser(u.id)
-      setSelectedUserId(null)
-      onNotify('ok', `Removed user ${u.name}`)
+      setConfirming(null)
+      setSelectedUserId(null, true)
+      onNotify('ok', `Removed ${u.name}`)
       await onRefresh()
-    } catch (err: unknown) {
-      onNotify('err', err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusyUser(null)
-    }
-  }
+    })
 
   const setBudgetEnforced = async (u: User, budget: UserBudget, enforced: boolean) => {
     setBusyUser(u.id)
@@ -192,7 +184,7 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
     setBusyUser(u.id)
     try {
       await apiRequest('POST', `/users/${encodeURIComponent(u.id)}/budgets/reset`)
-      onNotify('ok', `Reset usage budgets for ${u.name}`)
+      onNotify('ok', `Reset the budgets of ${u.name}`)
       await onRefresh()
     } catch (err: unknown) {
       onNotify('err', err instanceof Error ? err.message : String(err))
@@ -297,7 +289,11 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
             </button>
           </div>
         </div>
-
+        {config && (
+          <button type="button" class="btn primary" onClick={() => go({ add: '1' })}>
+            Add user
+          </button>
+        )}
       </div>
 
       <section id="users" class="panel">
@@ -317,7 +313,7 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
                   <span class="th-label">
                     Status
                     <InfoTip
-                      text="Whether requests of the user can start: Allowed, On hold while another user has exclusive access, Paused, Limit reached when a usage limit blocks new requests, or Maintenance."
+                      text="Whether requests of the user can start: Allowed, On hold while another user has exclusive access, Paused, Budget exceeded when a budget blocks new requests, or Maintenance."
                       label="About user status"
                     />
                   </span>
@@ -347,7 +343,7 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
               {filteredUsers.length === 0 ? (
                 <tr>
                   <td colSpan={5} class="empty-state">
-                    No matching users.
+                    {status.users.length === 0 ? 'No users yet. Add yourself first, then your friends.' : 'No matching users.'}
                   </td>
                 </tr>
               ) : (
@@ -390,10 +386,9 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
                         <div class="cell-main">
                           {u.name}{' '}
                           {u.role === 'admin' && <span class="pill info">admin</span>}
-                          {u.provisioned && <span class="pill warn">auto</span>}
                         </div>
                         <div class="cell-sub mono">
-                          {u.id} · {u.clients.length} client{u.clients.length === 1 ? '' : 's'}
+                          {u.id} · {clientCount(u)}
                         </div>
                         {modelExceptions > 0 && (
                           <button
@@ -535,17 +530,53 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
         </div>
       </section>
 
+      {config && (
+        <BudgetsPanel
+          config={config}
+          open={urlParams.get('budget')}
+          onOpen={(budget) => go({ budget })}
+          onRefresh={onRefresh}
+          onNotify={onNotify}
+        />
+      )}
+
       <Drawer
         open={selectedUser !== null}
         title={selectedUser?.name ?? ''}
         subtitle={selectedUser ? `${selectedUser.id} · ${selectedUser.role}` : ''}
         onClose={() => {
-          setRenamingUserId(null)
-          setSelectedUserId(null)
+          if (!sheetOpen) {
+            setSelectedUserId(null)
+          }
         }}
       >
         {selectedUser && (
           <div>
+            <div class="drawer-actions">
+              {selectedUser.managed ? (
+                <button type="button" class="btn sm" onClick={() => go({ edit: '1' })}>
+                  Edit
+                </button>
+              ) : (
+                <OwnerChip what="user" />
+              )}
+              <button
+                type="button"
+                class="btn sm"
+                onClick={() => {
+                  const id = selectedUser.id
+                  setSelectedUserId(null)
+                  onPreviewUser(id)
+                }}
+              >
+                See what they see
+              </button>
+              {selectedUser.managed && (
+                <button type="button" class="btn sm danger" onClick={() => setConfirming({ user: selectedUser })}>
+                  Remove
+                </button>
+              )}
+            </div>
             <dl class="dl">
               <dt>Access</dt>
               <dd>
@@ -563,79 +594,13 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
                   onNotify={onNotify}
                 />
               </dd>
-              <dt>Portal view</dt>
-              <dd>
-                <div class="row-actions">
-                  <button
-                    type="button"
-                    class="btn sm"
-                    onClick={() => {
-                      const id = selectedUser.id
-                      setSelectedUserId(null)
-                      onPreviewUser(id)
-                    }}
-                  >
-                    View portal as {selectedUser.name}
-                  </button>
-                  {selectedUser.provisioned && (
-                    <>
-                      <button
-                        type="button"
-                        class="btn sm"
-                        disabled={busyUser === selectedUser.id}
-                        onClick={() => {
-                          setRenameDraft(selectedUser.name)
-                          setRenamingUserId((prev) => (prev === selectedUser.id ? null : selectedUser.id))
-                        }}
-                      >
-                        Rename
-                      </button>
-                      <button
-                        type="button"
-                        class="btn sm danger"
-                        disabled={busyUser === selectedUser.id}
-                        onClick={() => void removeProvisionedUser(selectedUser)}
-                      >
-                        Remove user
-                      </button>
-                    </>
-                  )}
-                </div>
-                {selectedUser.provisioned && renamingUserId === selectedUser.id && (
-                  <form
-                    class="row-actions"
-                    style={{ marginTop: '8px' }}
-                    onSubmit={(e) => void renameProvisionedUser(selectedUser, e)}
-                  >
-                    <input
-                      type="text"
-                      class="input sm"
-                      maxLength={64}
-                      aria-label="New display name"
-                      value={renameDraft}
-                      onInput={(e) => setRenameDraft((e.currentTarget as HTMLInputElement).value)}
-                    />
-                    <button type="submit" class="btn sm primary" disabled={busyUser === selectedUser.id}>
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      class="btn sm"
-                      disabled={busyUser === selectedUser.id}
-                      onClick={() => setRenamingUserId(null)}
-                    >
-                      Cancel
-                    </button>
-                  </form>
-                )}
-              </dd>
               <dt>Session usage</dt>
               <dd class="mono num">
                 {selectedUser.session_requests} requests · {formatTokens(selectedUser.session_tokens)} tokens
               </dd>
               {selectedUser.budgets && selectedUser.budgets.length > 0 && (
                 <>
-                  <dt>Usage limits</dt>
+                  <dt>Budgets</dt>
                   <dd>
                     <div class="drawer-budgets">
                       {selectedUser.budgets.map((b) => (
@@ -648,7 +613,7 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
                             role="switch"
                             aria-checked={b.enforced}
                             aria-label={`Enforce ${b.label} for ${selectedUser.name}`}
-                            title={b.enforced ? 'This limit blocks requests at 100%' : 'This limit does not block requests'}
+                            title={b.enforced ? 'This budget blocks requests at 100%' : 'This budget does not block requests'}
                             disabled={busyUser === selectedUser.id}
                             onClick={() => void setBudgetEnforced(selectedUser, b, !b.enforced)}
                           >
@@ -687,43 +652,59 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
               )}
             </dl>
 
-            <h3 id="user-clients" class="panel-title" style={{ marginBottom: '8px' }}>
-              Clients ({selectedUser.clients.length})
-              <InfoTip
-                text="Authenticated API keys or trusted-header identities belonging to this user."
-                label="About user clients"
-              />
-            </h3>
+            <div class="toolbar">
+              <h3 id="user-clients" class="panel-title">
+                Clients
+                <InfoTip
+                  text="A client is an app or a device of the user, with its own API key. You can remove one without the others. kapi saves only a fingerprint of the key."
+                  label="About clients"
+                />
+              </h3>
+              <button type="button" class="btn sm" onClick={() => go({ client: 'new' })}>
+                Add client
+              </button>
+            </div>
             <div class="table-wrap" style={{ marginBottom: '18px' }}>
               <table class="data">
-                <thead>
-                  <tr>
-                    <th>Client ID</th>
-                    <th>Details</th>
-                    <th class="right"></th>
-                  </tr>
-                </thead>
                 <tbody>
+                  {selectedUser.clients.length === 0 && (
+                    <tr>
+                      <td class="muted">No clients yet, so {selectedUser.name} cannot use the API.</td>
+                    </tr>
+                  )}
                   {selectedUser.clients.map((c) => (
                     <tr key={c.id}>
-                      <td class="mono">{c.id}</td>
                       <td>
-                        {c.key ? (
-                          <span class="muted">
-                            {c.key.name} · <span class="mono">{c.key.prefix}...</span>
-                          </span>
-                        ) : (
-                          <span class="muted">config</span>
-                        )}
+                        <div class="cell-main">
+                          {c.key?.name ?? (c.id === `${selectedUser.id}_trusted` ? 'Sign-in without a key' : c.id)}
+                        </div>
+                        <div class="cell-sub">
+                          {c.key ? (
+                            <>
+                              <span class="mono">{c.key.prefix}...</span> · created {formatAge(c.key.created_at, nowMs)}
+                            </>
+                          ) : c.id === `${selectedUser.id}_trusted` ? (
+                            <span class="mono">{configUser?.identity}</span>
+                          ) : (
+                            'In the config file'
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <span class="pill-list">
+                          {config?.clients
+                            .find((cc) => cc.id === c.id)
+                            ?.model_kinds?.map((k) => <KindPill key={k} kind={k} />)}
+                        </span>
                       </td>
                       <td class="right">
                         {c.key && (
                           <button
                             type="button"
                             class="btn sm danger"
-                            onClick={() => void revokeKey(c.id, c.key!.name)}
+                            onClick={() => setConfirming({ user: selectedUser, key: { id: c.id, name: c.key!.name } })}
                           >
-                            Revoke
+                            Remove
                           </button>
                         )}
                       </td>
@@ -734,82 +715,7 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
             </div>
 
             <div class="toolbar">
-              <h3 id="user-models" class="panel-title">
-                Model Access
-                <InfoTip
-                  text="Which models this user can use. Default follows the setting on the Models page, where each model is on or off for members. Allow and Deny override it for this user only."
-                  label="About user model access"
-                />
-              </h3>
-              {selectedUser.role === 'member' &&
-                status.user_model_access.some((r) => r.user === selectedUser.id) && (
-                  <button
-                    type="button"
-                    class="btn sm"
-                    disabled={busyUser === selectedUser.id}
-                    onClick={() => void resetUserModelAccess(selectedUser)}
-                  >
-                    Reset all
-                  </button>
-                )}
-            </div>
-            {selectedUser.role === 'admin' ? (
-              <div class="cell-sub" style={{ marginBottom: '18px' }}>
-                Admin users can access every model.
-              </div>
-            ) : (
-              <div class="table-wrap" style={{ marginBottom: '18px' }}>
-                <table class="data">
-                  <thead>
-                    <tr>
-                      <th>Model</th>
-                      <th class="right">Access</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {status.models.map((m) => {
-                      const override =
-                        status.user_model_access.find(
-                          (r) => r.user === selectedUser.id && r.model === m.id,
-                        )?.access ?? 'inherit'
-                      const defaultLabel = m.member_enabled
-                        ? 'Default (on)'
-                        : 'Default (off)'
-                      const fieldId = `user-model-access-${selectedUser.id}-${m.id}`
-                      return (
-                        <tr key={m.id}>
-                          <td class="mono">{m.id}</td>
-                          <td class="right">
-                            <select
-                              id={fieldId}
-                              name={fieldId}
-                              class="select sm"
-                              aria-label={`${selectedUser.name} access for ${m.id}`}
-                              disabled={busyUser === selectedUser.id}
-                              value={override}
-                              onChange={(e) =>
-                                void setUserModelAccess(
-                                  selectedUser,
-                                  m.id,
-                                  (e.currentTarget as HTMLSelectElement).value as ModelAccess,
-                                )
-                              }
-                            >
-                              <option value="inherit">{defaultLabel}</option>
-                              <option value="allow">Allow</option>
-                              <option value="deny">Deny</option>
-                            </select>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            <div class="toolbar">
-              <h3 class="panel-title">Recent Activity</h3>
+              <h3 class="panel-title">Recent activity</h3>
               <button
                 type="button"
                 class="btn sm"
@@ -866,9 +772,146 @@ export function UsersView({ status, search: routeSearch = '', hash = '', nowMs, 
                 </table>
               </div>
             )}
+
+            <div class="toolbar">
+              <h3 id="user-models" class="panel-title">
+                Model access
+                <InfoTip
+                  text="Which models this user can use. Default follows the setting on the Models page, where each model is on or off for members. Allow and Deny override it for this user only."
+                  label="About user model access"
+                />
+              </h3>
+              {selectedUser.role === 'member' &&
+                status.user_model_access.some((r) => r.user === selectedUser.id) && (
+                  <button
+                    type="button"
+                    class="btn sm"
+                    disabled={busyUser === selectedUser.id}
+                    onClick={() => void resetUserModelAccess(selectedUser)}
+                  >
+                    Reset all
+                  </button>
+                )}
+            </div>
+            {selectedUser.role === 'admin' ? (
+              <div class="cell-sub" style={{ marginBottom: '18px' }}>
+                Admin users can access every model.
+              </div>
+            ) : (
+              <div class="table-wrap" style={{ marginBottom: '18px' }}>
+                {status.models.length > 12 && (
+                  <input
+                    type="search"
+                    class="input sm"
+                    style={{ width: '100%', marginBottom: '8px' }}
+                    placeholder="Filter models..."
+                    aria-label="Filter models"
+                    value={modelSearch}
+                    onInput={(e) => setModelSearch((e.currentTarget as HTMLInputElement).value)}
+                  />
+                )}
+                <table class="data">
+                  <thead>
+                    <tr>
+                      <th>Model</th>
+                      <th class="right">Access</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {status.models.filter((m) => m.id.toLowerCase().includes(modelSearch.trim().toLowerCase())).map((m) => {
+                      const override =
+                        status.user_model_access.find(
+                          (r) => r.user === selectedUser.id && r.model === m.id,
+                        )?.access ?? 'inherit'
+                      const defaultLabel = m.member_enabled
+                        ? 'Default (on)'
+                        : 'Default (off)'
+                      const fieldId = `user-model-access-${selectedUser.id}-${m.id}`
+                      return (
+                        <tr key={m.id}>
+                          <td class="mono">{m.id}</td>
+                          <td class="right">
+                            <select
+                              id={fieldId}
+                              name={fieldId}
+                              class="select sm"
+                              aria-label={`${selectedUser.name} access for ${m.id}`}
+                              disabled={busyUser === selectedUser.id}
+                              value={override}
+                              onChange={(e) =>
+                                void setUserModelAccess(
+                                  selectedUser,
+                                  m.id,
+                                  (e.currentTarget as HTMLSelectElement).value as ModelAccess,
+                                )
+                              }
+                            >
+                              <option value="inherit">{defaultLabel}</option>
+                              <option value="allow">Allow</option>
+                              <option value="deny">Deny</option>
+                            </select>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </Drawer>
+
+      {config && adding && (
+        <UserSheet
+          config={config}
+          proxyURL={proxyBaseURL(status.ui?.proxy_url, config?.proxy_listen)}
+          membersHaveModels={status.models.some((m) => m.member_enabled)}
+          onSaved={onRefresh}
+          onClose={(id) => go({ add: null, user: id ?? null }, true)}
+        />
+      )}
+      {config && editing && configUser && (
+        <UserSheet
+          key={configUser.id}
+          user={configUser}
+          config={config}
+          proxyURL=""
+          onSaved={async () => {
+            await onRefresh()
+            onNotify('ok', 'Saved the user')
+          }}
+          onClose={() => go({ edit: null }, true)}
+        />
+      )}
+      {addingClient && selectedUser && (
+        <ClientSheet
+          userId={selectedUser.id}
+          userName={selectedUser.name}
+          proxyURL={proxyBaseURL(status.ui?.proxy_url, config?.proxy_listen)}
+          onSaved={onRefresh}
+          onClose={() => go({ client: null }, true)}
+        />
+      )}
+      {confirming && (
+        <Confirm
+          title={confirming.key ? `Remove the client "${confirming.key.name}"?` : `Remove ${confirming.user.name}?`}
+          action={'Remove'}
+          busy={removal.busy}
+          error={removal.error}
+          onConfirm={() =>
+            void (confirming.key ? revokeKey(confirming.key.id, confirming.key.name) : removeUser(confirming.user))
+          }
+          onClose={() => setConfirming(null)}
+        >
+          {confirming.key
+            ? `Its API key stops working at once. The other clients of ${confirming.user.name} stay.`
+            : 'Their clients stop working at once, their running requests stop, and their settings are deleted. The activity history stays.' +
+              (configUser?.identity && config?.trusted_auto_provision === 'allow'
+                ? ' kapi adds them again when they sign in the next time. To keep them out, pause them instead.'
+                : '')}
+        </Confirm>
+      )}
     </div>
   )
 }

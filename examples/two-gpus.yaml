@@ -1,6 +1,6 @@
-# One machine with two GPUs, and one server for each of them.
+# One machine with two GPUs, and one upstream for each of them.
 #
-# The GPUs do not share memory, so each server gets its own pool and its own queue.
+# The GPUs do not share memory, so each upstream gets its own pool and its own queue.
 
 admin_listen: 127.0.0.1:9090 # the admin UI has no login
 state_file: /var/lib/kapi/state.yaml

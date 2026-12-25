@@ -149,7 +149,6 @@ func newPortalFixture(t *testing.T) *portalFixture {
 		Version:      "test",
 		DashboardURL: cfg.UI.DashboardURL,
 		ProxyURL:     cfg.UI.ProxyURL,
-		Models:       cfg.Models,
 		Config:       &cfg,
 	})
 	adminSrv.SetUIFS(fstest.MapFS{
@@ -490,9 +489,9 @@ func TestPortalIsolationAndZeroLeaks(t *testing.T) {
 	require.NotNil(t, shared.Self)
 	require.Equal(t, "bob", shared.Self.User)
 	// Server aggregates must match visible models only (no subtraction leak of admin-only model).
-	require.Equal(t, int64(1), shared.Server.Requests)
-	require.Equal(t, int64(250), shared.Server.TotalTokens)
-	require.Equal(t, 1, shared.Server.ActiveModels)
+	require.Equal(t, int64(1), shared.Everyone.Requests)
+	require.Equal(t, int64(250), shared.Everyone.TotalTokens)
+	require.Equal(t, 1, shared.Everyone.ActiveModels)
 	require.Len(t, shared.Models, 1)
 	require.Equal(t, portalMemberModelID, shared.Models[0].Model)
 	require.Len(t, shared.Leaderboard, 1)
@@ -823,13 +822,9 @@ func TestPortalModelMetadataAndPrivacy(t *testing.T) {
 	require.Equal(t, beforeDisabled, afterDisabled)
 
 	// Discovered capabilities appear in portal status and preserve explicit config false overrides.
-	f.adminSrv.SetMeta(admin.Meta{
-		Models: map[string]config.ModelConfig{
-			portalMemberModelID: {
-				Capabilities: config.ModelCapabilities{Vision: new(false)},
-			},
-		},
-	})
+	require.NoError(t, f.eng.SetModelDetails(portalMemberModelID, config.ModelConfig{
+		Capabilities: config.ModelCapabilities{Vision: new(false)},
+	}))
 	f.eng.UpdateDiscoveredModelsWithMeta([]policy.DiscoveredModel{
 		{
 			ID:           portalMemberModelID,
@@ -1001,7 +996,7 @@ func TestPortalShowsOnlyOwnWaitingRequests(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/me/requests/%d", queue[0].Id)
 	require.Equal(t, http.StatusNotFound, doReq(f.trustedH, http.MethodDelete, path, portalCarolIdentity, "", nil).Code)
 	require.Equal(t, http.StatusNoContent, doReq(f.trustedH, http.MethodDelete, path, portalBobIdentity, "", nil).Code)
-	require.Equal(t, "request_aborted", (<-denied).Reason)
+	require.Equal(t, "request_canceled", (<-denied).Reason)
 }
 
 func TestPortalPreviewClientOfProvisionedUser(t *testing.T) {

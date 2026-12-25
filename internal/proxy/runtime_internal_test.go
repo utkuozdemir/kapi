@@ -207,7 +207,7 @@ func TestRuntimePolling(t *testing.T) {
 	ctx := t.Context()
 	poll := func() {
 		for _, target := range srv.upstreams {
-			if runtimeEndpointPath(target.upType) != "" {
+			if runtimeEndpointPath(target.cfg.Type) != "" {
 				srv.pollRuntimeOnce(ctx, target, "")
 			}
 		}

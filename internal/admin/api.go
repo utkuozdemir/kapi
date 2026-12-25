@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -185,11 +186,10 @@ func rejectUnknownQuery(doc *openapi3.T) api.StrictMiddlewareFunc {
 func (s *Server) logAPIWrite(f api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		resp, err := f(ctx, w, r, request)
-		if err == nil && r.Method != http.MethodGet {
-			req, _ := json.Marshal(request) //nolint:errchkjson // generated request types always marshal
+		if err == nil && r.Method != http.MethodGet && operationID != "TestUpstream" {
 			s.logger.Info("control API change",
 				"operation", operationID,
-				"request", string(req),
+				"request", requestLog(request),
 				"remote", r.RemoteAddr,
 			)
 		}
@@ -204,19 +204,23 @@ func (s *Server) writeAPIErrorFor(w http.ResponseWriter, r *http.Request, err er
 	switch {
 	case errors.As(err, &ae):
 		writeAPIError(w, ae.status, ae.code, ae.msg)
+	case errors.Is(err, policy.ErrConfigOwned), errors.Is(err, policy.ErrExists):
+		writeAPIError(w, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, policy.ErrInvalidDisplayName),
+		errors.Is(err, policy.ErrInvalidSetting),
+		errors.Is(err, policy.ErrInvalidAPIKeyName),
 		errors.Is(err, policy.ErrInvalidCapacity),
 		errors.Is(err, policy.ErrInvalidAccessLevel):
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, policy.ErrUnknownUser),
 		errors.Is(err, policy.ErrUnknownBudget),
+		errors.Is(err, policy.ErrUnknownUpstream),
 		errors.Is(err, policy.ErrPoolNotFound),
 		errors.Is(err, policy.ErrUnknownModel),
 		errors.Is(err, policy.ErrUnknownClient),
 		errors.Is(err, policy.ErrUnknownAPIKey):
 		writeAPIError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, policy.ErrModelInUse),
-		errors.Is(err, policy.ErrStaticUser),
 		errors.Is(err, policy.ErrDisplayNameTaken):
 		writeAPIError(w, http.StatusConflict, "conflict", err.Error())
 	default:
@@ -284,12 +288,12 @@ func parseDuration(field string, raw *string) (time.Duration, error) {
 	return d, nil
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
+func deref[T any](v *T) T {
+	if v == nil {
+		return *new(T)
 	}
 
-	return *s
+	return *v
 }
 
 func optional[T comparable](v T) *T {
@@ -560,39 +564,14 @@ func (c controlAPI) ResetUserBudgets(
 	return api.ResetUserBudgets204Response{}, nil
 }
 
-func (c controlAPI) RenameUser(
-	_ context.Context, req api.RenameUserRequestObject,
-) (api.RenameUserResponseObject, error) {
-	if req.Body == nil {
-		return nil, badRequest("request body is required")
-	}
-
-	name, err := c.s.engine.RenameProvisionedUser(req.User, req.Body.Name)
-	if err != nil {
-		return nil, err
-	}
-
-	return api.RenameUser200JSONResponse{Name: name}, nil
-}
-
-func (c controlAPI) DeleteUser(
-	_ context.Context, req api.DeleteUserRequestObject,
-) (api.DeleteUserResponseObject, error) {
-	if err := c.s.engine.DeleteProvisionedUser(req.User); err != nil {
-		return nil, err
-	}
-
-	return api.DeleteUser204Response{}, nil
-}
-
-func (c controlAPI) RevokeClientKey(
-	_ context.Context, req api.RevokeClientKeyRequestObject,
-) (api.RevokeClientKeyResponseObject, error) {
+func (c controlAPI) DeleteClient(
+	_ context.Context, req api.DeleteClientRequestObject,
+) (api.DeleteClientResponseObject, error) {
 	if err := c.s.engine.RevokeAPIKey(req.Id, ""); err != nil {
 		return nil, err
 	}
 
-	return api.RevokeClientKey204Response{}, nil
+	return api.DeleteClient204Response{}, nil
 }
 
 func (c controlAPI) GetUserPortalPreview(
@@ -728,15 +707,15 @@ func (c controlAPI) ResetPoolCapacity(
 	return api.ResetPoolCapacity204Response{}, nil
 }
 
-func (c controlAPI) AbortRequests(
-	_ context.Context, req api.AbortRequestsRequestObject,
-) (api.AbortRequestsResponseObject, error) {
+func (c controlAPI) CancelRunningRequests(
+	_ context.Context, req api.CancelRunningRequestsRequestObject,
+) (api.CancelRunningRequestsResponseObject, error) {
 	poolID := deref(req.Params.Pool)
 	if err := c.s.engine.ValidatePool(poolID); err != nil {
 		return nil, err
 	}
 
-	return api.AbortRequests200JSONResponse{Aborted: c.s.engine.AbortRequestsInPool(poolID)}, nil
+	return api.CancelRunningRequests200JSONResponse{Canceled: c.s.engine.CancelRunningRequestsInPool(poolID)}, nil
 }
 
 func (c controlAPI) CancelRequest(
@@ -810,9 +789,10 @@ func (s *Server) buildStatus() api.Status {
 		st.Pools = append(st.Pools, apiPoolStatus(p))
 	}
 
-	ranks, scoredTotal := computeOverallRanks(snap.DiscoveredModels, s.meta.Models)
+	models := s.engine.Config().Models
+	ranks, scoredTotal := computeOverallRanks(snap.DiscoveredModels, models)
 	for _, m := range snap.DiscoveredModels {
-		st.Models = append(st.Models, s.buildAdminModel(snap, m, ranks, scoredTotal))
+		st.Models = append(st.Models, s.buildAdminModel(snap, m, models[m], ranks, scoredTotal))
 	}
 
 	st.Requests = buildAdminActiveRequests(snap.ActiveRequestList)
@@ -824,8 +804,9 @@ func (s *Server) buildStatus() api.Status {
 	return st
 }
 
-func (s *Server) buildAdminModel(snap policy.Snapshot, m string, ranks map[string]int, scoredTotal int) api.Model {
-	mc := s.meta.Models[m]
+func (s *Server) buildAdminModel(
+	snap policy.Snapshot, m string, mc config.ModelConfig, ranks map[string]int, scoredTotal int,
+) api.Model {
 	kind := api.Chat
 	if mc.Kind != "" {
 		kind = api.ModelKind(mc.Kind)
@@ -841,8 +822,10 @@ func (s *Server) buildAdminModel(snap policy.Snapshot, m string, ranks map[strin
 		MemberEnabled:         snap.ModelMemberEnabled[m],
 		MemberAccessChangedAt: optional(snap.ModelMemberChangedAt[m]),
 		LastUsed:              optional(snap.ModelLastUsed[m]),
-		Url:                   optional(resolveModelURL(m, mc.URL, s.meta.ModelURLTemplate)),
-		Runtime:               apiModelRuntime(snap.ModelRuntime, m),
+		Url: optional(
+			resolveModelURL(m, mc.URL, s.meta.ModelURLTemplate, upstreamType(snap, upstreamID)),
+		),
+		Runtime: apiModelRuntime(snap.ModelRuntime, m),
 	}
 
 	tags := make([]string, 0, len(mc.Tags))
@@ -871,7 +854,7 @@ func (s *Server) buildAdminModel(snap policy.Snapshot, m string, ranks map[strin
 		am.Scores = sc
 	}
 
-	applyAdminModelMeta(&am, mc, snap.ModelContextWindows[m], snap.ModelCapabilities[m])
+	applyAdminModelMeta(&am, mc, snap.ModelContextWindows[m], snap.ModelMaxOutputTokens[m], snap.ModelCapabilities[m])
 
 	return am
 }
@@ -926,6 +909,7 @@ func applyAdminModelMeta(
 	am *api.Model,
 	mc config.ModelConfig,
 	discoveredCtx int,
+	discoveredMaxOutput int,
 	discoveredCaps config.ModelCapabilities,
 ) {
 	if mc.ContextWindow != nil {
@@ -935,6 +919,8 @@ func applyAdminModelMeta(
 	}
 	if mc.MaxOutputTokens != nil {
 		am.MaxOutputTokens = mc.MaxOutputTokens
+	} else if discoveredMaxOutput > 0 {
+		am.MaxOutputTokens = &discoveredMaxOutput
 	}
 	caps := mc.Capabilities.MergeDefaults(discoveredCaps)
 	if caps.HasAny() {
@@ -1037,9 +1023,8 @@ func apiUser(snap policy.Snapshot, u policy.UserSnapshot) api.User {
 		SessionTokens:   u.SessionTokens,
 	}
 
-	if u.Provisioned {
-		prov := true
-		out.Provisioned = &prov
+	if u.Managed {
+		out.Managed = new(true)
 	}
 
 	for _, p := range snap.Pools {
@@ -1213,21 +1198,9 @@ func apiActivityEvent(ev activity.Record) api.ActivityEvent {
 }
 
 func (s *Server) buildConfigSummary() api.ConfigSummary {
-	if s.meta.Config == nil {
-		return api.ConfigSummary{
-			Upstreams: []api.ConfigUpstream{},
-			Pools:     []api.ConfigPool{},
-			Ui: api.ConfigUI{
-				DashboardUrl:     optional(config.RedactURLKeepQuery(s.meta.DashboardURL)),
-				ProxyUrl:         optional(config.RedactURLKeepQuery(s.meta.ProxyURL)),
-				ModelUrlTemplate: optional(config.RedactURLKeepQuery(s.meta.ModelURLTemplate)),
-			},
-			Users:   []api.ConfigUser{},
-			Clients: []api.ConfigClient{},
-		}
-	}
+	cfg := s.engine.Config()
 
-	return BuildConfigSummary(s.meta.Config)
+	return BuildConfigSummary(&cfg, cmp.Or(s.meta.Config, &cfg))
 }
 
 func optionalList(list []string) *[]string {
@@ -1249,11 +1222,15 @@ func toAPIModelKinds(raw []string) *[]api.ModelKind {
 	return &mk
 }
 
-// BuildConfigSummary builds a redacted ConfigSummary from a loaded Config.
-func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
+// BuildConfigSummary returns the config without its secrets. An object which is not in files is managed by kapi.
+//
+//nolint:funlen // one field after the other
+func BuildConfigSummary(cfg, files *config.Config) api.ConfigSummary {
 	users := make([]api.ConfigUser, 0, len(cfg.Users))
 	for id, u := range cfg.Users {
+		_, inFiles := files.Users[id]
 		users = append(users, api.ConfigUser{
+			Managed:  !inFiles,
 			Id:       id,
 			Name:     u.Name,
 			Role:     api.ConfigUserRole(u.Role),
@@ -1278,7 +1255,9 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 
 	pools := make([]api.ConfigPool, 0, len(cfg.Pools))
 	for _, p := range cfg.ResolvedPools() {
+		_, inFiles := files.Pools[p.ID]
 		cp := api.ConfigPool{
+			Managed:               !inFiles,
 			Id:                    p.ID,
 			Name:                  p.Name,
 			TurnDuration:          formatCooldown(p.TurnDuration),
@@ -1294,7 +1273,14 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 
 	upstreams := make([]api.ConfigUpstream, 0, len(cfg.Upstreams))
 	for _, nu := range cfg.ResolvedUpstreams() {
+		_, inFiles := files.Upstreams[nu.ID]
 		upstreams = append(upstreams, api.ConfigUpstream{
+			Managed: !inFiles,
+			Models:  append([]string{}, nu.Config.Models...),
+			DefaultMemberAccess: api.MemberAccess(
+				cmp.Or(nu.Config.DefaultMemberAccess, cfg.Policy.DefaultMemberAccess),
+			),
+			ShortNames:         slices.Contains(cfg.DefaultUpstreams, nu.ID),
 			Id:                 nu.ID,
 			Name:               nu.Config.Name,
 			Type:               nu.Config.Type,
@@ -1324,7 +1310,9 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 	if len(cfg.Policy.Budgets) > 0 {
 		bm := make(map[string]api.ConfigBudget, len(cfg.Policy.Budgets))
 		for id, b := range cfg.Policy.Budgets {
+			_, inFiles := files.Policy.Budgets[id]
 			bm[id] = api.ConfigBudget{
+				Managed:       !inFiles,
 				Window:        b.Window.String(),
 				MaxActiveTime: b.MaxActiveTime.String(),
 				Enforce:       b.EnforcedFor(config.RoleMember),
@@ -1365,7 +1353,9 @@ func BuildConfigSummary(cfg *config.Config) api.ConfigSummary {
 			ProxyUrl:         optional(config.RedactURLKeepQuery(cfg.UI.ProxyURL)),
 			ModelUrlTemplate: optional(config.RedactURLKeepQuery(cfg.UI.ModelURLTemplate)),
 		},
-		Users:   users,
-		Clients: clients,
+		Users:                   users,
+		Clients:                 clients,
+		Models:                  configModels(cfg, files),
+		DefaultUpstreamsManaged: len(files.DefaultUpstreams) == 0,
 	}
 }

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -57,19 +59,6 @@ type ollamaCacheEntry struct {
 	expiresAt time.Time
 }
 
-type upstreamTarget struct {
-	id                 string
-	upType             string
-	url                *url.URL
-	apiKey             string
-	injectStreamUsage  bool
-	retryOnStatus      []int
-	streamWriteTimeout time.Duration
-	httpClient         *http.Client
-	ollamaMeta         map[string]ollamaCacheEntry
-	ollamaShowCursor   int
-}
-
 // TrustedIdentity identifies the caller resolved from --trusted-header on --trusted-proxy-listen.
 type TrustedIdentity struct {
 	UserID   string
@@ -81,7 +70,8 @@ type TrustedIdentity struct {
 // Server is the OpenAI-compatible inference reverse proxy served on --proxy-listen
 // and optionally on --trusted-proxy-listen.
 type Server struct {
-	cfg               config.Config
+	cfg               config.Config   // of the config files, see SetUpstreams for the part which changes
+	background        context.Context //nolint:containedctx // of the polling, also for upstreams which are added later
 	upstreams         []*upstreamTarget
 	modelsMu          sync.RWMutex
 	lastModels        map[string]upstreamModels // by upstream, only those which have answered
@@ -118,45 +108,6 @@ func New(
 	store *activity.Store,
 	logger *slog.Logger,
 ) (*Server, error) {
-	resolved := cfg.ResolvedUpstreams()
-	if len(resolved) == 0 {
-		return nil, errors.New("at least one upstream is required")
-	}
-
-	targets := make([]*upstreamTarget, 0, len(resolved))
-
-	for _, nu := range resolved {
-		u, err := url.Parse(strings.TrimRight(nu.Config.URL, "/"))
-		if err != nil {
-			return nil, fmt.Errorf("parse upstream %q url: %w", nu.ID, err)
-		}
-
-		var transport *http.Transport
-		if base, ok := http.DefaultTransport.(*http.Transport); ok {
-			transport = base.Clone()
-		} else {
-			transport = &http.Transport{}
-		}
-		transport.ResponseHeaderTimeout = nu.Config.HeaderTimeout
-
-		targets = append(targets, &upstreamTarget{
-			id:                 nu.ID,
-			upType:             nu.Config.Type,
-			url:                u,
-			apiKey:             nu.Config.APIKey,
-			injectStreamUsage:  *nu.Config.InjectStreamUsage,
-			retryOnStatus:      slices.Clone(nu.Config.RetryOnStatus),
-			streamWriteTimeout: nu.Config.StreamWriteTimeout,
-			httpClient: &http.Client{
-				Transport: transport,
-				Timeout:   0, // Never cap long streaming responses; per-chunk write deadlines apply.
-			},
-		})
-		if nu.Config.Type == "ollama" {
-			targets[len(targets)-1].ollamaMeta = make(map[string]ollamaCacheEntry)
-		}
-	}
-
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -183,11 +134,10 @@ func New(
 		trustedNameHeader = http.CanonicalHeaderKey(h)
 	}
 
-	return &Server{
+	s := &Server{
 		cfg:               cfg,
-		upstreams:         targets,
-		lastModels:        make(map[string]upstreamModels, len(targets)),
-		failing:           make(map[string]bool, len(targets)),
+		lastModels:        make(map[string]upstreamModels),
+		failing:           make(map[string]bool),
 		engine:            engine,
 		metrics:           col,
 		activity:          store,
@@ -196,7 +146,12 @@ func New(
 		trustedHeader:     trustedHeader,
 		trustedNameHeader: trustedNameHeader,
 		bodyReadTimeout:   defaultBodyReadTimeout,
-	}, nil
+	}
+	if err := s.SetUpstreams(engine.Config().ResolvedUpstreams()); err != nil {
+		return nil, err
+	}
+
+	return s, nil
 }
 
 type statusTrackWriter struct {
@@ -645,15 +600,6 @@ func extractKey(r *http.Request) []byte {
 	return nil
 }
 
-func (s *Server) upstream(id string) *upstreamTarget {
-	i := slices.IndexFunc(s.upstreams, func(t *upstreamTarget) bool { return t.id == id })
-	if i < 0 {
-		return nil
-	}
-
-	return s.upstreams[i]
-}
-
 func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredModel, error) {
 	var list struct {
 		Data []struct {
@@ -662,6 +608,11 @@ func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredM
 			Type          string          `json:"type"`
 			ContextWindow int             `json:"context_window"`
 			MaxModelLen   int             `json:"max_model_len"`
+			MaxInput      json.RawMessage `json:"max_input_tokens"`     // Anthropic
+			MaxOutput     json.RawMessage `json:"max_tokens"`           // Anthropic
+			TopProvider   json.RawMessage `json:"top_provider"`         // OpenRouter
+			Parameters    json.RawMessage `json:"supported_parameters"` // OpenRouter
+			Capabilities  json.RawMessage `json:"capabilities"`         // Anthropic
 			ContextLength json.RawMessage `json:"context_length"`
 			Meta          json.RawMessage `json:"meta"`
 			Architecture  json.RawMessage `json:"architecture"`
@@ -671,6 +622,10 @@ func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredM
 
 	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if _ = json.Unmarshal(body, &fields); fields["data"] == nil { // Ollama without models answers null
+		return nil, errNoModelList
 	}
 
 	out := make([]policy.DiscoveredModel, 0, len(list.Data))
@@ -686,12 +641,23 @@ func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredM
 			kind = config.NormalizeModelKind(item.Type)
 		}
 
+		if outputs, _ := jsonStrings(
+			jsonObject(item.Architecture)["output_modalities"],
+		); kind == "" &&
+			len(outputs) > 0 {
+			kind = config.NormalizeModelKind(outputs[0])
+			if slices.Contains(outputs, "text") {
+				kind = string(config.ModelKindChat)
+			}
+		}
+
 		var caps config.ModelCapabilities
 		if strings.EqualFold(strings.TrimSpace(item.ModelType), "vlm") ||
 			strings.EqualFold(strings.TrimSpace(item.Type), "vlm") ||
 			parseArchitectureVision(item.Architecture) {
 			caps.Vision = new(true)
 		}
+		caps = caps.MergeDefaults(parseReportedCapabilities(item.Parameters, item.Capabilities))
 
 		ctxWindow := item.ContextWindow
 		if ctxWindow <= 0 && item.MaxModelLen > 0 {
@@ -703,6 +669,9 @@ func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredM
 		if ctxWindow <= 0 {
 			ctxWindow = parseLlamaCPPMetaNCtx(item.Meta)
 		}
+		if ctxWindow <= 0 {
+			ctxWindow = parseOptionalPositiveInt(item.MaxInput)
+		}
 		if ctxWindow < 0 {
 			ctxWindow = 0
 		}
@@ -711,12 +680,41 @@ func parseDiscoveredModels(body []byte, upstreamID string) ([]policy.DiscoveredM
 			ID:            config.ModelID(upstreamID, item.ID),
 			Kind:          kind,
 			ContextWindow: ctxWindow,
-			Capabilities:  caps,
-			LoadState:     parseLlamaCPPStatus(item.Status),
+			MaxOutputTokens: cmp.Or(
+				parseOptionalPositiveInt(item.MaxOutput),
+				parseOptionalPositiveInt(jsonObject(item.TopProvider)["max_completion_tokens"]),
+			),
+			Capabilities: caps,
+			LoadState:    parseLlamaCPPStatus(item.Status),
 		})
 	}
 
 	return out, nil
+}
+
+// parseReportedCapabilities reads what OpenRouter and Anthropic report about a model.
+func parseReportedCapabilities(parameters, capabilities json.RawMessage) config.ModelCapabilities {
+	var caps config.ModelCapabilities
+	if params, ok := jsonStrings(parameters); ok {
+		if slices.Contains(params, "tools") {
+			caps.Tools = new(true)
+		}
+		if slices.Contains(params, "reasoning") {
+			caps.Reasoning = new(true)
+		}
+	}
+	supported := jsonObject(capabilities)
+	isSupported := func(name string) bool {
+		return string(jsonObject(supported[name])["supported"]) == "true"
+	}
+	if isSupported("image_input") {
+		caps.Vision = new(true)
+	}
+	if isSupported("thinking") {
+		caps.Reasoning = new(true)
+	}
+
+	return caps
 }
 
 func parseOptionalPositiveInt(raw json.RawMessage) int {
@@ -884,6 +882,10 @@ func (s *Server) handleInference(
 		return
 	}
 
+	if spec.BodyFormat == bodyFormatMultipart && isJSON(r.Header.Get("Content-Type")) {
+		spec.BodyFormat = bodyFormatJSON // some providers accept links or base64 instead of a file
+	}
+
 	meta, metaCode, metaMsg := extractInferenceMeta(spec, r.Header.Get("Content-Type"), body)
 	if metaMsg != "" {
 		writeError(w, r, http.StatusBadRequest, metaCode, metaMsg, false)
@@ -900,6 +902,20 @@ func (s *Server) handleInference(
 	}
 
 	upstreamID, name := config.SplitModelID(model)
+	target := s.upstream(upstreamID)
+	if target == nil { // removed a moment ago
+		writeLookupError(w, r, meta.Model, policy.ErrUnknownModel)
+
+		return
+	}
+	if target.hasAccount() && spec.BodyFormat == bodyFormatJSON {
+		if other, err := s.lookupOtherModels(r.Context(), cl.userID, upstreamID, body); err != nil {
+			s.recordUnknownModel(cl, listener, spec, meta, err)
+			writeLookupError(w, r, other, err)
+
+			return
+		}
+	}
 	forwardContentType := ""
 	if name != meta.Model {
 		if spec.BodyFormat == bodyFormatMultipart {
@@ -917,7 +933,7 @@ func (s *Server) handleInference(
 	s.runInference(
 		w,
 		r,
-		s.upstream(upstreamID),
+		target,
 		cl,
 		listener,
 		spec,
@@ -928,6 +944,24 @@ func (s *Server) handleInference(
 		forwardContentType,
 		startedAt,
 	)
+}
+
+// lookupOtherModels checks the models which a request names besides the main one, and returns the name of the first one
+// which the user may not use. A provider would run them without asking kapi.
+func (s *Server) lookupOtherModels(ctx context.Context, userID, upstreamID string, body []byte) (string, error) {
+	for _, name := range usage.OtherModels(body) {
+		if _, err := s.lookupModel(ctx, userID, config.ModelID(upstreamID, name)); err != nil {
+			return name, err
+		}
+	}
+
+	return "", nil
+}
+
+func isJSON(contentType string) bool {
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+
+	return mediaType == "application/json"
 }
 
 func writeLookupError(w http.ResponseWriter, r *http.Request, name string, err error) {
@@ -1006,7 +1040,7 @@ func rewriteInferenceBody(
 	body []byte,
 	meta *usage.RequestMeta,
 ) []byte {
-	if target.injectStreamUsage &&
+	if *target.cfg.InjectStreamUsage &&
 		meta.Stream &&
 		!meta.HasStreamOptions &&
 		spec.AllowStreamSplice {
@@ -1051,6 +1085,9 @@ func (s *Server) runInference(
 
 	var forwardBody []byte
 	if dec.Allowed {
+		if current := s.upstream(target.id); current != nil { // an admin can change it while the request waits
+			target = current
+		}
 		forwardBody = rewriteInferenceBody(target, spec, rawBody, meta)
 	}
 	for dec.Allowed {
@@ -1077,7 +1114,7 @@ func (s *Server) runInference(
 			return
 		}
 
-		if slices.Contains(target.retryOnStatus, resp.StatusCode) && lease.CanRequeue() {
+		if slices.Contains(target.cfg.RetryOnStatus, resp.StatusCode) && lease.CanRequeue() {
 			_ = resp.Body.Close()
 			s.logger.Info("request goes back into the queue",
 				"user", cl.userName,
@@ -1097,6 +1134,15 @@ func (s *Server) runInference(
 			}
 
 			continue
+		}
+
+		if problem := findUpstreamProblem(target, resp); problem != nil {
+			_ = resp.Body.Close()
+			s.handleUpstreamProblem(
+				w, r, resp, problem, target, cl, listener, spec, model, stream, runtimeState, startedAt, admittedAt,
+			)
+
+			return
 		}
 
 		s.relayResponse(
@@ -1121,6 +1167,13 @@ func (s *Server) runInference(
 	reasonDetail := dec.AdminMessage
 	if reasonDetail == "" {
 		reasonDetail = dec.Message
+	}
+	if dec.Reason == policy.ReasonModelNotFound { // an admin has changed the access while the request waited
+		denied := errors.New(reasonDetail)
+		s.recordUnknownModel(cl, listener, spec, *meta, denied)
+		writeLookupError(w, r, meta.Model, denied)
+
+		return
 	}
 	var waitDur time.Duration
 	if dec.Reason == "client_canceled" {
@@ -1194,8 +1247,8 @@ func (s *Server) handleUpstreamError(
 		writeResp = false
 	} else if errors.Is(upErr, context.Canceled) {
 		status = http.StatusServiceUnavailable
-		code = "request_aborted"
-		msg = "request aborted"
+		code = "request_canceled"
+		msg = "an admin canceled the request"
 	} else if netErr, ok := errors.AsType[net.Error](upErr); ok && netErr.Timeout() {
 		status = http.StatusGatewayTimeout
 		code = "upstream_timeout"
@@ -1225,8 +1278,61 @@ func (s *Server) handleUpstreamError(
 		LeaseDuration: leaseDur,
 	})
 	if writeResp {
-		writeError(w, r, status, code, msg, code == "request_aborted")
+		writeError(w, r, status, code, msg, code == "request_canceled")
 	}
+}
+
+// handleUpstreamProblem answers with an own text, because the client cannot solve the problem and the text of the
+// upstream can tell something about the account of kapi.
+func (s *Server) handleUpstreamProblem(
+	w http.ResponseWriter,
+	r *http.Request,
+	resp *http.Response,
+	problem *upstreamProblem,
+	target *upstreamTarget,
+	cl clientEntry,
+	listener activity.Listener,
+	spec routeSpec,
+	model string,
+	stream bool,
+	runtimeState string,
+	startedAt time.Time,
+	admittedAt time.Time,
+) {
+	s.logger.Warn("upstream refused a request",
+		"upstream", target.id,
+		"user", cl.userName,
+		"client", cl.id,
+		"model", model,
+		"upstream_status", resp.StatusCode,
+		"problem", problem.admin,
+	)
+	now := time.Now()
+	var leaseDur time.Duration
+	if !admittedAt.IsZero() {
+		leaseDur = now.Sub(admittedAt)
+	}
+	s.recordRequest(cl, activity.Record{
+		Upstream:      target.id,
+		Listener:      listener,
+		UserID:        cl.userID,
+		UserName:      cl.userName,
+		ClientID:      cl.id,
+		Model:         model,
+		Endpoint:      string(spec.Endpoint),
+		Kind:          spec.Kind,
+		Stream:        stream,
+		Status:        problem.status,
+		Reason:        problem.code,
+		ReasonDetail:  problem.admin,
+		RuntimeState:  runtimeState,
+		Duration:      now.Sub(startedAt),
+		LeaseDuration: leaseDur,
+	})
+	if problem.status == http.StatusTooManyRequests {
+		copySelectedHeaders(w.Header(), resp.Header, []string{"Retry-After", "Retry-After-Ms"})
+	}
+	writeError(w, r, problem.status, problem.code, problem.client, !problem.canRetry)
 }
 
 func (s *Server) doUpstream(
@@ -1237,7 +1343,7 @@ func (s *Server) doUpstream(
 	body []byte,
 	contentType string,
 ) (*http.Response, error) {
-	target := up.url.String() + string(endpoint)
+	target := up.apiBase + strings.TrimPrefix(string(endpoint), "/v1")
 	if in.URL.RawQuery != "" {
 		target += "?" + in.URL.RawQuery
 	}
@@ -1248,22 +1354,8 @@ func (s *Server) doUpstream(
 		return nil, err
 	}
 
-	copyHeaders(req.Header, in.Header)
-	req.Header.Del("Authorization")
-	req.Header.Del("X-Api-Key")
-	req.Header.Del("Cookie")
-	if s.trustedHeader != "" {
-		req.Header.Del(s.trustedHeader)
-	}
-	if s.trustedNameHeader != "" {
-		req.Header.Del(s.trustedNameHeader)
-	}
-	req.Header.Del("Content-Length")
-	req.Header.Del("Accept-Encoding")
-
-	if up.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+up.apiKey)
-	}
+	copySelectedHeaders(req.Header, in.Header, requestHeaders)
+	up.authorize(req)
 
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
@@ -1297,7 +1389,7 @@ func (s *Server) relayResponse(
 	isSSE := strings.Contains(ct, "text/event-stream")
 
 	if isSSE {
-		copyHeaders(w.Header(), resp.Header)
+		copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
 		writeRateLimitHeaders(w, concLimit, concAvail)
 		w.WriteHeader(resp.StatusCode)
 		s.relaySSE(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
@@ -1306,7 +1398,7 @@ func (s *Server) relayResponse(
 	}
 
 	if !strings.Contains(ct, "json") {
-		copyHeaders(w.Header(), resp.Header)
+		copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
 		writeRateLimitHeaders(w, concLimit, concAvail)
 		w.WriteHeader(resp.StatusCode)
 		s.relayPassthrough(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
@@ -1330,8 +1422,8 @@ func (s *Server) relayResponse(
 			writeResp = false
 		case errors.Is(readErr, context.Canceled):
 			status = http.StatusServiceUnavailable
-			reason = "request_aborted"
-			msg = "request aborted"
+			reason = "request_canceled"
+			msg = "an admin canceled the request"
 		default:
 			s.logger.Error("failed reading upstream response body",
 				"user", cl.userName,
@@ -1357,7 +1449,7 @@ func (s *Server) relayResponse(
 			LeaseDuration: leaseDur,
 		})
 		if writeResp {
-			writeError(w, r, status, reason, msg, reason == "request_aborted")
+			writeError(w, r, status, reason, msg, reason == "request_canceled")
 		}
 
 		return
@@ -1394,21 +1486,30 @@ func (s *Server) relayResponse(
 		return
 	}
 
-	copyHeaders(w.Header(), resp.Header)
+	// OpenRouter can fail after it has sent the status.
+	failedLate := resp.StatusCode == http.StatusOK && usage.HasError(respBody)
+	if target.hasAccount() && (failedLate || resp.StatusCode >= http.StatusBadRequest) {
+		respBody = withoutAccountID(respBody)
+	}
+	copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
 	w.Header().Del("Content-Length")
 	writeRateLimitHeaders(w, concLimit, concAvail)
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(target.streamWriteTimeout))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(respBody)
 
+	status := resp.StatusCode
 	sum := usage.ParseJSONUsage(endpoint, respBody)
 	now := time.Now()
 	dur := now.Sub(startedAt)
 	durSec := dur.Seconds()
 	leaseDur := leaseDurationSince(lease, now)
 	recReason := ""
-	if resp.StatusCode >= http.StatusBadRequest {
-		recReason = activity.ClassifyHTTPStatusReason(resp.StatusCode)
+	if failedLate {
+		status = http.StatusBadGateway
+	}
+	if status >= http.StatusBadRequest {
+		recReason = activity.ClassifyHTTPStatusReason(status)
 	}
 	s.recordRequest(cl, activity.Record{
 		Upstream:        target.id,
@@ -1419,7 +1520,7 @@ func (s *Server) relayResponse(
 		Model:           model,
 		Endpoint:        string(endpoint),
 		Kind:            spec.Kind,
-		Status:          resp.StatusCode,
+		Status:          status,
 		Reason:          recReason,
 		RuntimeState:    runtimeState,
 		Duration:        dur,
@@ -1467,28 +1568,6 @@ func logLevel(endpoint usage.Endpoint) slog.Level {
 	}
 
 	return slog.LevelInfo
-}
-
-func copyHeaders(dst, src http.Header) {
-	for k, vals := range src {
-		if isHopByHop(k) {
-			continue
-		}
-
-		for _, v := range vals {
-			dst.Add(k, v)
-		}
-	}
-}
-
-func isHopByHop(h string) bool {
-	switch strings.ToLower(h) {
-	case "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-		"te", "trailers", "transfer-encoding", "upgrade", "host":
-		return true
-	default:
-		return false
-	}
 }
 
 func writeRateLimitHeaders(w http.ResponseWriter, limit, avail int) {
@@ -1552,7 +1631,7 @@ func anthropicErrorType(status int, code string) string {
 		return "rate_limit_error"
 	case status == http.StatusGatewayTimeout:
 		return "timeout_error"
-	case code == "server_busy":
+	case code == "pool_busy":
 		return "overloaded_error"
 	case status >= http.StatusInternalServerError:
 		return "api_error"
@@ -1572,7 +1651,7 @@ func errorTypeForStatus(status int, code string) string {
 	case http.StatusTooManyRequests:
 		return "rate_limit_error"
 	case http.StatusServiceUnavailable:
-		if code == "server_busy" {
+		if code == "pool_busy" {
 			return "server_error"
 		}
 
@@ -1617,7 +1696,7 @@ func (s *Server) relayPassthrough(
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
-			_ = rc.SetWriteDeadline(time.Now().Add(target.streamWriteTimeout))
+			_ = rc.SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
 			if _, wErr := w.Write(buf[:n]); wErr != nil {
 				writeErr = wErr
 
@@ -1640,6 +1719,9 @@ func (s *Server) relayPassthrough(
 	}
 
 	status, errReason := classifySSEOutcome(resp.StatusCode, r.Context().Err(), writeErr, upstreamErr, false)
+	if errReason == "" && status >= http.StatusBadRequest {
+		errReason = activity.ClassifyHTTPStatusReason(status)
+	}
 	now := time.Now()
 	s.recordRequest(cl, activity.Record{
 		Upstream:      target.id,
@@ -1689,7 +1771,7 @@ func (s *Server) relaySSE(
 			chunk := buf[:n]
 			obs.Feed(chunk)
 			lease.UpdateStreamProgress(obs.Progress())
-			_ = rc.SetWriteDeadline(time.Now().Add(target.streamWriteTimeout))
+			_ = rc.SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
 
 			if _, wErr := w.Write(chunk); wErr != nil {
 				writeErr = wErr
@@ -1811,7 +1893,7 @@ func classifySSEOutcome(respStatus int, reqCtxErr, writeErr, upstreamErr error, 
 
 	if upstreamErr != nil {
 		if errors.Is(upstreamErr, context.Canceled) {
-			return http.StatusServiceUnavailable, "request_aborted"
+			return http.StatusServiceUnavailable, "request_canceled"
 		}
 
 		return http.StatusBadGateway, "stream_interrupted"

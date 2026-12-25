@@ -91,22 +91,22 @@ func buildBudgetDefs(cfg config.Config) []budgetDef {
 
 func formatBudgetLabel(window time.Duration) string {
 	if window == 7*24*time.Hour {
-		return "Weekly limit"
+		return "Weekly budget"
 	}
 	if window == 24*time.Hour {
-		return "Daily limit"
+		return "Daily budget"
 	}
 	if window%(24*time.Hour) == 0 {
-		return fmt.Sprintf("%d-day limit", int(window/(24*time.Hour)))
+		return fmt.Sprintf("%d-day budget", int(window/(24*time.Hour)))
 	}
 	if window%time.Hour == 0 {
-		return fmt.Sprintf("%d-hour limit", int(window/time.Hour))
+		return fmt.Sprintf("%d-hour budget", int(window/time.Hour))
 	}
 	if window%time.Minute == 0 {
-		return fmt.Sprintf("%d-minute limit", int(window/time.Minute))
+		return fmt.Sprintf("%d-minute budget", int(window/time.Minute))
 	}
 
-	return fmt.Sprintf("%s limit", window)
+	return fmt.Sprintf("%s budget", window)
 }
 
 func minuteOf(t time.Time) int64 {
@@ -142,6 +142,12 @@ func (e *Engine) BudgetResets() map[string]time.Time {
 // SeedBudgetUsage populates the in-memory rolling active-time ledger from retained history.
 // Call once after New (and after demo.Seed in demo mode) before serving requests.
 func (e *Engine) SeedBudgetUsage(buckets []ActiveTimeBucket) {
+	e.SeedBudgetUsageBefore(buckets, time.Time{})
+}
+
+// SeedBudgetUsageBefore replaces only the usage before the given time. It is for a budget with a longer window than the
+// ones before it, because the newer usage is already counted.
+func (e *Engine) SeedBudgetUsageBefore(buckets []ActiveTimeBucket, before time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -153,9 +159,16 @@ func (e *Engine) SeedBudgetUsage(buckets []ActiveTimeBucket) {
 	e.pruneBudgetResetsLocked(now)
 	maxWindow := e.maxBudgetWindowLocked()
 	cutoffMinute := minuteOf(now.Add(-maxWindow))
+	endMinute := int64(math.MaxInt64)
+	if !before.IsZero() {
+		endMinute = minuteOf(before)
+		for userID := range e.budgetBuckets {
+			e.pruneBucketsBeforeLocked(userID, endMinute)
+		}
+	}
 
 	for _, b := range buckets {
-		if b.DurationNs <= 0 || b.Minute < cutoffMinute {
+		if b.DurationNs <= 0 || b.Minute < cutoffMinute || b.Minute >= endMinute {
 			continue
 		}
 		if _, ok := e.cfg.Users[b.UserID]; !ok {

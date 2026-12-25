@@ -42,8 +42,8 @@ function actionHintForReason(reason: string): string {
     case 'exclusive':
       return 'Another user had exclusive access. The status banner shows when it ends.'
     case 'budget_exceeded':
-      return 'Wait until older usage expires. The time is shown on Overview under Usage Limits.'
-    case 'server_busy':
+      return 'Wait until older usage expires. The time is shown on Overview under Budgets.'
+    case 'pool_busy':
       return 'Send fewer parallel requests, or retry. A retry keeps your place in the order of turns.'
     case 'model_not_found':
     case 'model_disabled':
@@ -51,16 +51,21 @@ function actionHintForReason(reason: string): string {
     case 'paused':
       return 'Your account is paused. Check the status banner or ask your admin.'
     case 'maintenance':
-      return 'Server is in maintenance mode. Wait until maintenance ends.'
+      return 'kapi is in maintenance mode. Wait until maintenance ends.'
     case 'client_canceled':
-      return 'Your client disconnected before the reply finished (not a server fault).'
+      return 'Your client disconnected before the reply finished (kapi and the upstream had no error).'
     case 'upstream_error':
     case 'stream_interrupted':
       return 'The upstream backend returned an error or dropped the stream. Try again shortly.'
     case 'upstream_timeout':
       return 'The upstream backend took too long to answer. Try again shortly.'
+    case 'upstream_account_error':
+    case 'upstream_refused':
+      return 'The account which kapi uses for this model has a problem. Tell your admin.'
+    case 'upstream_rate_limit':
+      return 'The provider of this model limits how many requests it accepts. Try again shortly.'
     case 'upstream_capacity':
-      return 'The backend reported RAM or slot pressure. Retry once current runs finish.'
+      return 'The backend reported memory or slot pressure. Retry once current runs finish.'
     default:
       return 'Open Activity to inspect the matching request details.'
   }
@@ -86,17 +91,17 @@ export function UsageInsightsPanels({
 
   if (shared && sharedReport) {
     const self = sharedReport.self
-    const srv = sharedReport.server
+    const srv = sharedReport.everyone
     return (
       <>
         {self && (
-          <section class="panel" aria-label="Your usage compared to the server">
+          <section class="panel" aria-label="Your usage compared to all users">
             <div class="panel-head">
               <h2 class="panel-title">
-                Your usage compared to the server
+                Your usage compared to all users
                 <InfoTip
-                  text="Compares your own metrics against anonymous server-wide totals over the selected window."
-                  label="About the comparison to the server"
+                  text="Compares your own metrics against anonymous totals of all users over the selected window."
+                  label="About the comparison to all users"
                 />
               </h2>
               {self.rank && self.peer_count ? (
@@ -133,7 +138,7 @@ export function UsageInsightsPanels({
                   {' vs '}
                   {srv.avg_decode_tps > 0 ? `${srv.avg_decode_tps.toFixed(1)} tok/s` : '-'}
                 </strong>
-                <span class="muted">You and server, weighted average</span>
+                <span class="muted">You and all users, weighted average</span>
               </div>
               <div class="highlight-item">
                 <span class="highlight-label">TTFT p50</span>
@@ -141,7 +146,7 @@ export function UsageInsightsPanels({
                   {formatMs(self.ttft_p50_ms)} vs {formatMs(srv.ttft_p50_ms)}
                 </strong>
                 <span class="muted num">
-                  Your p95 {formatMs(self.ttft_p95_ms)} · Server p95 {formatMs(srv.ttft_p95_ms)}
+                  Your p95 {formatMs(self.ttft_p95_ms)} · All users p95 {formatMs(srv.ttft_p95_ms)}
                 </span>
               </div>
             </div>
@@ -156,17 +161,17 @@ export function UsageInsightsPanels({
           }
           const isWeekly = spanHours >= 167
           return (
-            <section class="panel" aria-label="Anonymous server busy hours">
+            <section class="panel" aria-label="Anonymous busy hours">
               <div class="panel-head">
                 <h2 class="panel-title">
-                  Server Busy Hours
+                  Busy Hours
                   <InfoTip
                     text={
                       isPortal
                         ? 'Anonymous weekday-by-hour active compute across the models available to you to find hours with low usage.'
                         : 'Anonymous weekday-by-hour active compute across all enabled models to find hours with low usage.'
                     }
-                    label="About server busy hours"
+                    label="About busy hours"
                   />
                 </h2>
                 <span class="muted">Anonymous aggregate</span>

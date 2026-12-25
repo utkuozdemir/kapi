@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"mime/multipart"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,6 +154,88 @@ func TestParseJSONUsage(t *testing.T) {
 	require.Equal(t, int64(40), sum.OutputTokens)
 }
 
+func TestCompactionIsCounted(t *testing.T) {
+	t.Parallel()
+
+	const u = `"usage":{"input_tokens":5,"output_tokens":7,"iterations":[
+		{"type":"compaction","input_tokens":86,"output_tokens":92},
+		{"type":"message","input_tokens":5,"cache_read_input_tokens":10,"output_tokens":7}]}`
+
+	stream := strings.ReplaceAll("data: {\"type\":\"message_delta\","+u+"}", "\n", "") + "\n\n"
+	obs := usage.NewStreamObserver(usage.EndpointMessages, nil)
+	obs.Feed([]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n" + stream))
+	for _, sum := range []usage.Summary{
+		usage.ParseJSONUsage(usage.EndpointMessages, []byte("{"+u+"}")), obs.Finish(),
+	} {
+		require.Equal(t, int64(101), sum.InputTokens)
+		require.Equal(t, int64(10), sum.CacheReadTokens)
+		require.Equal(t, int64(99), sum.OutputTokens)
+	}
+}
+
+func TestToolWithoutInputIsTheFirstToken(t *testing.T) {
+	t.Parallel()
+
+	obs := usage.NewStreamObserver(usage.EndpointMessages, nil)
+	obs.Feed([]byte(`data: {"type":"content_block_start","content_block":{"type":"text","text":""}}` + "\n\n"))
+	first, _ := obs.Progress()
+	require.True(t, first.IsZero())
+	obs.Feed([]byte(`data: {"type":"content_block_start","content_block":{"type":"tool_use","name":"ping"}}` + "\n\n"))
+	first, _ = obs.Progress()
+	require.False(t, first.IsZero())
+}
+
+func TestUsageOfImagesAndTranscriptions(t *testing.T) {
+	t.Parallel()
+
+	const u = `"usage":{"input_tokens":10,"output_tokens":2}}`
+	sums := make([]usage.Summary, 0, 3)
+	sums = append(sums, usage.ParseJSONUsage(usage.EndpointImagesGenerations, []byte(`{"data":[],`+u)))
+	for endpoint, event := range map[usage.Endpoint]string{
+		usage.EndpointAudioTranscriptions: "transcript.text.done",
+		usage.EndpointImagesEdits:         "image_edit.completed",
+	} {
+		obs := usage.NewStreamObserver(endpoint, nil)
+		obs.Feed([]byte(`data: {"type":"` + event + `",` + u + "\n\n"))
+		sums = append(sums, obs.Finish())
+	}
+	for _, sum := range sums {
+		require.Equal(t, int64(10), sum.InputTokens)
+		require.Equal(t, int64(2), sum.OutputTokens)
+	}
+
+	require.False(t, usage.ParseJSONUsage(usage.EndpointAudioTranscriptions,
+		[]byte(`{"text":"hi","usage":{"type":"duration","seconds":3}}`)).HasUsage)
+}
+
+func FuzzOtherModels(f *testing.F) {
+	f.Add([]byte(`{"models":["a"],"fallbacks":[{"model":"b"}],"tools":[{"parameters":{"model":"c"}}],"plugins":1}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		require.NotContains(t, usage.OtherModels(data), "")
+		_ = usage.HasError(data)
+	})
+}
+
+func TestThinkingTokensOnlyInTheTotal(t *testing.T) {
+	t.Parallel()
+
+	const google = `{"usage":{"completion_tokens":2,"prompt_tokens":21,"total_tokens":996}}`
+
+	require.Equal(t, int64(975), usage.ParseJSONUsage(usage.EndpointChatCompletions, []byte(google)).OutputTokens)
+
+	obs := usage.NewStreamObserver(usage.EndpointChatCompletions, nil)
+	obs.Feed([]byte("data: " + google + "\n\n"))
+	require.Equal(t, int64(975), obs.Finish().OutputTokens)
+
+	// An upstream which reports no total, or no output for embeddings.
+	require.Equal(t, int64(2), usage.ParseJSONUsage(usage.EndpointChatCompletions,
+		[]byte(`{"usage":{"completion_tokens":2,"prompt_tokens":21}}`)).OutputTokens)
+	require.Zero(t, usage.ParseJSONUsage(usage.EndpointEmbeddings,
+		[]byte(`{"usage":{"prompt_tokens":21,"total_tokens":21}}`)).OutputTokens)
+	require.Equal(t, usage.Summary{HasUsage: true, InputTokens: 42},
+		usage.ParseJSONUsage(usage.EndpointEmbeddings, []byte(`{"usage":{"total_tokens":42}}`)))
+}
+
 func TestStreamObserverDetectsStreamErrors(t *testing.T) {
 	t.Run("openai_omlx_queue_full", func(t *testing.T) {
 		obs := usage.NewStreamObserver(usage.EndpointChatCompletions, time.Now)
@@ -168,6 +251,17 @@ func TestStreamObserverDetectsStreamErrors(t *testing.T) {
 		obs := usage.NewStreamObserver(usage.EndpointChatCompletions, time.Now)
 		obs.Feed([]byte("data: {\"error\":\"queue full\"}\n\n"))
 		require.True(t, obs.Finish().StreamError)
+	})
+
+	t.Run("error in a choice or in the event of an image", func(t *testing.T) {
+		for endpoint, event := range map[usage.Endpoint]string{
+			usage.EndpointChatCompletions: `{"choices":[{"delta":{"content":""},"error":{"code":502}}]}`,
+			usage.EndpointImagesEdits:     `{"type":"error","error":{"message":"failed"}}`,
+		} {
+			obs := usage.NewStreamObserver(endpoint, time.Now)
+			obs.Feed([]byte("data: " + event + "\n\n"))
+			require.True(t, obs.Finish().StreamError)
+		}
 	})
 
 	t.Run("responses_failed", func(t *testing.T) {
@@ -259,6 +353,8 @@ func FuzzStreamObserver(f *testing.F) {
 			usage.EndpointChatCompletions,
 			usage.EndpointResponses,
 			usage.EndpointMessages,
+			usage.EndpointAudioTranscriptions,
+			usage.EndpointImagesEdits,
 		} {
 			obs := usage.NewStreamObserver(ep, time.Now)
 			obs.Feed(data)

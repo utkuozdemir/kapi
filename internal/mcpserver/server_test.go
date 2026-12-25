@@ -152,7 +152,7 @@ func TestMCPRoles(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, status)
 	rwTools := out["result"].(map[string]any)["tools"].([]any)
-	require.Len(t, rwTools, 23)
+	require.Len(t, rwTools, 20)
 
 	toolNames := make(map[string]bool, len(rwTools))
 	for _, item := range rwTools {
@@ -160,6 +160,7 @@ func TestMCPRoles(t *testing.T) {
 	}
 	require.True(t, toolNames["set_pool_capacity"])
 	require.True(t, toolNames["reset_pool_capacity"])
+	require.False(t, toolNames["delete_client"], "only for admins")
 
 	status, out = mcpPost(t, rwURL, "", map[string]any{
 		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -184,6 +185,63 @@ func TestMCPRoles(t *testing.T) {
 	require.False(t, rwEng.StatusForUser("alice", "").Budgets[0].Enforced)
 }
 
+func TestMCPAdminRole(t *testing.T) {
+	t.Parallel()
+
+	srv, eng := newMCPTestServer(t, config.MCPRoleAdmin)
+	send := func(method string, params any) map[string]any {
+		status, out := mcpPost(t, srv.URL+"/mcp", "", map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+		})
+		require.Equal(t, http.StatusOK, status)
+
+		result, ok := out["result"].(map[string]any)
+		require.True(t, ok, out)
+
+		return result
+	}
+	call := func(name string, args map[string]any) {
+		result := send("tools/call", map[string]any{"name": name, "arguments": args})
+		require.NotEqual(t, true, result["isError"], result)
+	}
+
+	tools, err := json.Marshal(send("tools/list", map[string]any{}))
+	require.NoError(t, err)
+	require.Equal(t, 32, strings.Count(string(tools), `"inputSchema"`))
+	require.NotContains(t, string(tools), `"api_key"`, "the API key of a server must not get into a chat")
+
+	call("create_user", map[string]any{"name": "Bob"})
+	call("update_user", map[string]any{"user": "bob", "role": "admin"})
+	call("create_client", map[string]any{"user": "bob", "name": "laptop"})
+	call("add_upstream", map[string]any{
+		"name": "GPU", "type": "vllm", "url": "http://127.0.0.1:1", "default_member_access": "deny",
+		"models": []string{"org/*"},
+	})
+	call("update_upstream", map[string]any{"upstream": "gpu", "name": "Big GPU"})
+	call("set_pool", map[string]any{
+		"pool": "gpu", "name": "GPU", "max_concurrent_requests": 2, "queue_timeout": "1m", "turn_duration": "30s",
+		"memory_bytes": 0,
+	})
+	call("set_budget", map[string]any{"budget": "day", "window": "24h", "max_active_time": "1h", "enforce": true})
+	call("set_model_details", map[string]any{"model": "mac/m1", "details": map[string]any{"tags": []string{"fast"}}})
+
+	cfg := eng.Config()
+	require.Equal(t, config.RoleAdmin, cfg.Users["bob"].Role)
+	require.Equal(t, "Big GPU", cfg.Upstreams["gpu"].Name)
+	require.Equal(t, []string{"org/*"}, cfg.Upstreams["gpu"].Models)
+	require.Equal(t, 2, cfg.Pools["gpu"].MaxConcurrentRequests)
+	require.Equal(t, []string{"fast"}, cfg.Models["mac/m1"].Tags)
+
+	call("update_upstream", map[string]any{"upstream": "gpu", "models": []string{}})
+	require.Empty(t, eng.Config().Upstreams["gpu"].Models)
+	call("delete_budget", map[string]any{"budget": "day"})
+	call("delete_upstream", map[string]any{"upstream": "gpu"})
+	call("delete_user", map[string]any{"user": "bob"})
+	cfg = eng.Config()
+	require.Len(t, cfg.Upstreams, 1)
+	require.Len(t, cfg.Users, 1)
+}
+
 func FuzzMCPHandler(f *testing.F) {
 	f.Add("POST", "", []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	f.Add("GET", "", []byte(``))
@@ -199,7 +257,7 @@ func FuzzMCPHandler(f *testing.F) {
 	require.NoError(f, err)
 	srv, err := admin.New(eng, nil, nil, nil)
 	require.NoError(f, err)
-	require.NoError(f, srv.SetMCPRole(config.MCPRoleOperator))
+	require.NoError(f, srv.SetMCPRole(config.MCPRoleAdmin))
 	handler := srv.Handler()
 
 	f.Fuzz(func(_ *testing.T, method, origin string, body []byte) {

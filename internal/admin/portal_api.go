@@ -319,6 +319,7 @@ func redactActivityReasonDetail(reason, detail string, isAdmin bool) *string {
 	}
 	switch reason {
 	case policy.ReasonModelNotFound, "exclusive",
+		"upstream_account_error", "upstream_refused", "upstream_rate_limit", // about the account of the admin
 		"model_disabled", "auto_reserve", "reservation": // only in records of older versions
 		return nil
 	default:
@@ -456,6 +457,16 @@ func upstreamPools(snap policy.Snapshot) map[string]string {
 	}
 
 	return m
+}
+
+func upstreamType(snap policy.Snapshot, id string) string {
+	for _, u := range snap.Upstreams {
+		if u.ID == id {
+			return u.Type
+		}
+	}
+
+	return ""
 }
 
 // visibleMemberPools returns the pools in which the caller can use a model. Admins get all pools.
@@ -821,10 +832,11 @@ func (s *Server) buildMemberModels(
 ) []portalapi.MemberModel {
 	poolOf := upstreamPools(snap)
 	allowed := slices.DeleteFunc(slices.Clone(snap.DiscoveredModels), func(m string) bool { return !allowedModels[m] })
-	ranks, scoredTotal := computeOverallRanks(allowed, s.meta.Models)
+	details := s.engine.Config().Models
+	ranks, scoredTotal := computeOverallRanks(allowed, details)
 	models := make([]portalapi.MemberModel, 0, len(allowed))
 	for _, m := range allowed {
-		models = append(models, s.buildMemberModel(snap, m, isAdmin, ranks[m], scoredTotal, poolOf))
+		models = append(models, s.buildMemberModel(snap, m, details[m], isAdmin, ranks[m], scoredTotal, poolOf))
 	}
 
 	return models
@@ -833,12 +845,12 @@ func (s *Server) buildMemberModels(
 func (s *Server) buildMemberModel(
 	snap policy.Snapshot,
 	modelID string,
+	mc config.ModelConfig,
 	isAdmin bool,
 	rank int,
 	scoredTotal int,
 	poolOf map[string]string,
 ) portalapi.MemberModel {
-	mc := s.meta.Models[modelID]
 	kind := portalapi.Chat
 	if mc.Kind != "" {
 		kind = portalapi.ModelKind(mc.Kind)
@@ -853,7 +865,7 @@ func (s *Server) buildMemberModel(
 		ShortName: optional(snap.ModelShortNames[modelID]),
 		Upstream:  upstreamID,
 		Pool:      poolOf[upstreamID],
-		Url:       optional(resolveModelURL(modelID, mc.URL, s.meta.ModelURLTemplate)),
+		Url:       optional(resolveModelURL(modelID, mc.URL, s.meta.ModelURLTemplate, upstreamType(snap, upstreamID))),
 	}
 	if isAdmin && !snap.ModelMemberEnabled[modelID] {
 		v := true
@@ -889,6 +901,8 @@ func (s *Server) buildMemberModel(
 	pm.ContextWindow = memberContextWindow(snap, modelID, mc)
 	if mc.MaxOutputTokens != nil {
 		pm.MaxOutputTokens = mc.MaxOutputTokens
+	} else if n := snap.ModelMaxOutputTokens[modelID]; n > 0 {
+		pm.MaxOutputTokens = &n
 	}
 	caps := mc.Capabilities.MergeDefaults(snap.ModelCapabilities[modelID])
 	if caps.HasAny() {

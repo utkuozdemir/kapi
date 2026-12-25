@@ -33,7 +33,7 @@ interface ModelDetailDrawerProps {
   status: MemberStatus
   scoreRanges?: ScoreRanges
   myStats?: ModelPerfSummary
-  serverStats?: ModelPerfSummary
+  totalStats?: ModelPerfSummary
   onClose: () => void
   onNavigate: (to: string) => void
 }
@@ -66,7 +66,7 @@ export function ModelDetailDrawer({
   status,
   scoreRanges,
   myStats,
-  serverStats,
+  totalStats,
   onClose,
   onNavigate,
 }: ModelDetailDrawerProps) {
@@ -226,16 +226,16 @@ export function ModelDetailDrawer({
             )}
           </dl>
 
-          {(myStats || serverStats) && (
+          {(myStats || totalStats) && (
             <div class="drawer-section">
-              <h3 class="drawer-section-title">7-day performance compared to the server</h3>
+              <h3 class="drawer-section-title">7-day performance compared to all users</h3>
               <div class="table-wrap">
                 <table class="data compact">
                   <thead>
                     <tr>
                       <th>Metric</th>
                       <th class="right">You</th>
-                      <th class="right">Server</th>
+                      <th class="right">All users</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -243,14 +243,14 @@ export function ModelDetailDrawer({
                       <td>Requests</td>
                       <td class="right mono num">{myStats ? myStats.requests.toLocaleString() : '0'}</td>
                       <td class="right mono num">
-                        {serverStats ? serverStats.requests.toLocaleString() : '-'}
+                        {totalStats ? totalStats.requests.toLocaleString() : '-'}
                       </td>
                     </tr>
                     <tr>
                       <td>Tokens</td>
                       <td class="right mono num">{myStats ? formatTokens(myStats.total_tokens) : '0'}</td>
                       <td class="right mono num">
-                        {serverStats ? formatTokens(serverStats.total_tokens) : '-'}
+                        {totalStats ? formatTokens(totalStats.total_tokens) : '-'}
                       </td>
                     </tr>
                     <tr>
@@ -259,8 +259,8 @@ export function ModelDetailDrawer({
                         {myStats && myStats.decode_tps > 0 ? `${myStats.decode_tps.toFixed(1)} tok/s` : '-'}
                       </td>
                       <td class="right mono num">
-                        {serverStats && serverStats.decode_tps > 0
-                          ? `${serverStats.decode_tps.toFixed(1)} tok/s`
+                        {totalStats && totalStats.decode_tps > 0
+                          ? `${totalStats.decode_tps.toFixed(1)} tok/s`
                           : '-'}
                       </td>
                     </tr>
@@ -272,8 +272,8 @@ export function ModelDetailDrawer({
                           : '-'}
                       </td>
                       <td class="right mono num">
-                        {serverStats && serverStats.ttft_p50_ms > 0
-                          ? `${formatMs(serverStats.ttft_p50_ms)} / ${formatMs(serverStats.ttft_p95_ms)}`
+                        {totalStats && totalStats.ttft_p50_ms > 0
+                          ? `${formatMs(totalStats.ttft_p50_ms)} / ${formatMs(totalStats.ttft_p95_ms)}`
                           : '-'}
                       </td>
                     </tr>
@@ -283,8 +283,8 @@ export function ModelDetailDrawer({
                         {myStats && myStats.requests > 0 ? formatPercent(myStats.cache_hit_rate) : '-'}
                       </td>
                       <td class="right mono num">
-                        {serverStats && serverStats.requests > 0
-                          ? formatPercent(serverStats.cache_hit_rate)
+                        {totalStats && totalStats.requests > 0
+                          ? formatPercent(totalStats.cache_hit_rate)
                           : '-'}
                       </td>
                     </tr>
@@ -310,10 +310,10 @@ export function ModelDetailDrawer({
                   </tbody>
                 </table>
               </div>
-              {serverStats && serverStats.stream_samples > 0 && (
+              {totalStats && totalStats.stream_samples > 0 && (
                 <div class="muted" style={{ fontSize: '11.5px', marginTop: '6px' }}>
-                  Server figures cover {serverStats.stream_samples} streaming sample(s) across{' '}
-                  {serverStats.requests.toLocaleString()} total server requests.
+                  The figures of all users cover {totalStats.stream_samples} streaming sample(s) across{' '}
+                  {totalStats.requests.toLocaleString()} total requests.
                 </div>
               )}
             </div>

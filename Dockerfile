@@ -33,6 +33,8 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 COPY --from=builder /out/kapi /usr/local/bin/kapi
 # a new volume on /data takes over this owner, so kapi can write to it without root
 COPY --from=builder --chown=65532:65532 /out/data /data
+# the default place of state.yaml is the current folder
+WORKDIR /data
 
 EXPOSE 8080 9090
 ENTRYPOINT ["/usr/local/bin/kapi"]

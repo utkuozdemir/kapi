@@ -3,6 +3,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/utkuozdemir/kapi/internal/config"
@@ -82,12 +83,38 @@ func (e *Engine) unansweredLocked(userID, upstreamID, name string) error {
 		return nil
 	}
 	for _, id := range e.modelIDsLocked(upstreamID, name) {
-		if e.isModelAllowedForUserLocked(userID, id) {
+		if e.offersModel(id) && e.isModelAllowedForUserLocked(userID, id) {
 			return fmt.Errorf("%w: %q", ErrUpstreamUnknown, upstreamID)
 		}
 	}
 
 	return fmt.Errorf("%w %q, and upstream %q has not answered yet", ErrUnknownModel, name, upstreamID)
+}
+
+// CanUseAnyUpstream reports whether the user could use a model of any upstream, also of one which has not answered yet.
+func (e *Engine) CanUseAnyUpstream(userID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	// An empty name stands for the models about which no admin has decided.
+	models := make([]string, 0, len(e.cfg.Upstreams)+len(e.state.ModelMemberEnabled)+len(e.state.UserModelAccess))
+	for id := range e.cfg.Upstreams {
+		models = append(models, config.ModelID(id, ""))
+	}
+	for model := range e.state.ModelMemberEnabled {
+		models = append(models, model)
+	}
+	for _, rule := range e.state.UserModelAccess {
+		models = append(models, rule.Model)
+	}
+
+	return slices.ContainsFunc(models, func(model string) bool {
+		if _, name := config.SplitModelID(model); name != "" && !e.offersModel(model) {
+			return false
+		}
+
+		return e.poolOf(model) != "" && e.isModelAllowedForUserLocked(userID, model)
+	})
 }
 
 func (e *Engine) modelOnLocked(upstreamID, name string) (string, bool) {

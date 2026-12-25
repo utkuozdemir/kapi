@@ -3,7 +3,7 @@ import { formatElapsedMs } from '../format'
 import type { PortalUserBudget } from '../portalApi'
 import { InfoTip } from './InfoTip'
 
-interface UsageLimitsCardProps {
+interface BudgetsCardProps {
   budgets?: PortalUserBudget[]
   nowMs: number
 }
@@ -62,7 +62,7 @@ function formatResetSub(b: PortalUserBudget, nowMs: number): string {
     const targetMs = Date.parse(b.estimated_exhaustion_at)
     const remainMs = targetMs - nowMs
     if (remainMs > 0) {
-      return `At the current rate, limit reached in ~${formatBudgetDuration(remainMs)} (${formatBudgetClock(targetMs, nowMs)})`
+      return `At the current rate, budget used up in ~${formatBudgetDuration(remainMs)} (${formatBudgetClock(targetMs, nowMs)})`
     }
   }
   if (b.oldest_expires) {
@@ -75,19 +75,19 @@ function formatResetSub(b: PortalUserBudget, nowMs: number): string {
   return `${formatElapsedMs(b.used_seconds * 1000)} of ${formatElapsedMs(b.limit_seconds * 1000)} used`
 }
 
-export function UsageLimitsCard({ budgets, nowMs }: UsageLimitsCardProps) {
+export function BudgetsCard({ budgets, nowMs }: BudgetsCardProps) {
   if (!budgets || budgets.length === 0) {
     return null
   }
 
   return (
-    <section class="panel" aria-label="Usage limits">
+    <section class="panel" aria-label="Budgets">
       <div class="panel-head">
         <h2 class="panel-title">
-          Usage Limits
+          Budgets
           <InfoTip
             text="Rolling active request-time allowances across all models. Usage expires in one-minute steps after its window ends."
-            label="About usage limits"
+            label="About budgets"
           />
         </h2>
         <span class="muted">Rolling windows</span>
@@ -107,7 +107,7 @@ export function UsageLimitsCard({ budgets, nowMs }: UsageLimitsCardProps) {
                 <div class="limit-meta">
                   <span class="limit-name">{b.label}</span>
                   <span class="limit-sub muted">{formatResetSub(b, nowMs)}</span>
-                  {!b.enforced && <span class="limit-sub muted">This limit does not block requests</span>}
+                  {!b.enforced && <span class="limit-sub muted">This budget does not block requests</span>}
                 </div>
                 <div
                   class="limit-track"

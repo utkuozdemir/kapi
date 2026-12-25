@@ -34,11 +34,11 @@ The label `model` contains the [full name](CONFIGURE.md#model-names), such as `m
 | Metric | Meaning |
 |---|---|
 | `kapi_user_budget_used_seconds`, `kapi_user_budget_limit_seconds` | Used and allowed active time, by `user` and `budget`. |
-| `kapi_user_budget_available_timestamp_seconds` | When a limit stops blocking the user. `0` means that it does not block. |
+| `kapi_user_budget_available_timestamp_seconds` | When the budget stops blocking the user. `0` means that it does not block. |
 | `kapi_model_member_enabled` | `1` when members can use the model. |
 | `kapi_auth_rejected_total` | Requests with a wrong or missing login, by `listener` and `reason`. |
 
-## Pools and servers
+## Pools and upstreams
 
 Metrics which begin with `kapi_pool_` have the label `pool`.
 
@@ -50,7 +50,7 @@ Metrics which begin with `kapi_pool_` have the label `pool`.
 | `kapi_pool_access_level_end_timestamp_seconds` | When this access level ends. `0` means normal, or no end. |
 | `kapi_pool_user_access_state` | Access of a `user`: `0` normal, `5` paused, `6` paused without an end, `7` low, `8` high, `9` top, `10` exclusive, `11` blocked by exclusive access of another user. |
 | `kapi_pool_user_available_at_timestamp_seconds` | When the user can send requests again. `0` is now, `-1` is unknown. |
-| `kapi_upstream_memory_used_bytes`, `kapi_upstream_memory_limit_bytes` | Memory which the AI server reports. |
+| `kapi_upstream_memory_used_bytes`, `kapi_upstream_memory_limit_bytes` | Memory which the upstream reports. |
 | `kapi_model_loaded` | `1` when the model is in memory. |
 | `kapi_storage_errors_total` | Errors of the request history. |
 
@@ -67,5 +67,5 @@ Import these files from [monitoring/](../monitoring/):
 
 Two rule files for VictoriaMetrics add costs and energy to the admin dashboard. Both are templates, so replace the example values:
 
-- `pricing.vmrule.yaml` has prices per token. With them, you see what the same usage would cost at a cloud provider.
+- `pricing.vmrule.yaml` has prices per token. With them, you see what the same usage would cost at a provider.
 - `power.vmrule.yaml` divides the measured energy of a smart plug between the users, by their active time.

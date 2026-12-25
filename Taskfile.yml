@@ -36,7 +36,7 @@ tasks:
       - npm run check --prefix web
 
   web:
-    desc: build the embedded control UI into web/dist
+    desc: build the embedded admin UI into web/dist
     cmds:
       - npm run build --prefix web
 
@@ -77,7 +77,7 @@ tasks:
         done
 
   build:
-    desc: build the binary with the embedded control UI
+    desc: build the binary with the embedded admin UI
     deps: [web]
     cmds:
       - go build -o kapi ./cmd/kapi

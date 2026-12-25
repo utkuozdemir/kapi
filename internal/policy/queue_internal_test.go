@@ -49,7 +49,7 @@ func TestQueueDisabledByDefault(t *testing.T) {
 
 	dec2, lease2 := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.False(t, dec2.Allowed)
-	require.Equal(t, "server_busy", dec2.Reason)
+	require.Equal(t, "pool_busy", dec2.Reason)
 	require.Nil(t, lease2)
 }
 
@@ -90,7 +90,7 @@ func TestQueueFewestActiveFirstAndNoBarging(t *testing.T) {
 	// Fresh Carol arrival cannot barge ahead of waiters even with a direct Admit call.
 	decBarged, lBarged := eng.AdmitWithOptions("carol", "carol_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.False(t, decBarged.Allowed)
-	require.Equal(t, "server_busy", decBarged.Reason)
+	require.Equal(t, "pool_busy", decBarged.Reason)
 	require.Nil(t, lBarged)
 
 	// Releasing one slot must dispatch Bob (0 active) ahead of Alice (1 active).
@@ -163,7 +163,7 @@ func TestQueueLengthIsBounded(t *testing.T) {
 
 	dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.False(t, dec.Allowed)
-	require.Equal(t, "server_busy", dec.Reason)
+	require.Equal(t, "pool_busy", dec.Reason)
 	require.Equal(t, http.StatusServiceUnavailable, dec.HTTPStatus)
 
 	cancel()
@@ -198,7 +198,7 @@ func TestQueuePolicyRecheckCancelAndTimeout(t *testing.T) {
 	require.Equal(t, int64(0), eng.queuedBodyBytes)
 	eng.mu.Unlock()
 
-	// Waiter that hits queue timeout returns 503 server_busy.
+	// Waiter that hits queue timeout returns 503 pool_busy.
 	timeoutDone := make(chan Decision, 1)
 	go func() {
 		dec, _ := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
@@ -207,7 +207,7 @@ func TestQueuePolicyRecheckCancelAndTimeout(t *testing.T) {
 	tDec := <-timeoutDone
 	require.False(t, tDec.Allowed)
 	require.Equal(t, http.StatusServiceUnavailable, tDec.HTTPStatus)
-	require.Equal(t, "server_busy", tDec.Reason)
+	require.Equal(t, "pool_busy", tDec.Reason)
 	require.GreaterOrEqual(t, tDec.RetryAfterSeconds, 1)
 	require.Less(t, tDec.RetryAfterSeconds, 60)
 
@@ -254,10 +254,10 @@ func TestQueueRAMGuard(t *testing.T) {
 		return eng.Snapshot().Pools[0].QueuedRequests == 1
 	}, time.Second, 2*time.Millisecond)
 
-	// A second waiter that pushes past 64 MiB is rejected immediately with server_busy.
+	// A second waiter that pushes past 64 MiB is rejected immediately with pool_busy.
 	decOver, lOver := eng.AdmitWait(t.Context(), "carol", "carol_cli", "mac/m1", func() {}, AdmitOptions{BodyBytes: 1})
 	require.False(t, decOver.Allowed)
-	require.Equal(t, "server_busy", decOver.Reason)
+	require.Equal(t, "pool_busy", decOver.Reason)
 	require.Nil(t, lOver)
 
 	l1.Release()
@@ -287,7 +287,7 @@ func TestAdaptiveRetryAfterEWMA(t *testing.T) {
 
 	denied, _ := eng.AdmitWithOptions("bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
 	require.False(t, denied.Allowed)
-	require.Equal(t, "server_busy", denied.Reason)
+	require.Equal(t, "pool_busy", denied.Reason)
 	require.GreaterOrEqual(t, denied.RetryAfterSeconds, 25)
 	require.LessOrEqual(t, denied.RetryAfterSeconds, 59)
 	l.Release()
@@ -390,7 +390,7 @@ func TestPoolCapacityOverridesAndDrain(t *testing.T) {
 	require.ErrorIs(t, eng.ResetPoolCapacity("missing"), ErrPoolNotFound)
 }
 
-func TestCancelAndAbortQueuedWaiters(t *testing.T) {
+func TestCancelQueuedWaiters(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	eng := newQueueTestEngine(t, 1, 5*time.Second, func() time.Time { return now })
 
@@ -411,7 +411,7 @@ func TestCancelAndAbortQueuedWaiters(t *testing.T) {
 	bDec := <-bobDone
 	require.False(t, bDec.Allowed)
 	require.Equal(t, http.StatusServiceUnavailable, bDec.HTTPStatus)
-	require.Equal(t, "request_aborted", bDec.Reason)
+	require.Equal(t, "request_canceled", bDec.Reason)
 	require.True(t, bDec.NoRetry)
 
 	bobDone2 := make(chan Decision, 1)
@@ -423,7 +423,7 @@ func TestCancelAndAbortQueuedWaiters(t *testing.T) {
 		return len(eng.Snapshot().QueuedRequests) == 1
 	}, time.Second, 2*time.Millisecond)
 
-	require.Equal(t, 1, eng.AbortRequestsInPool("mac"), "waiting requests are not canceled")
+	require.Equal(t, 1, eng.CancelRunningRequestsInPool("mac"), "waiting requests are not canceled")
 	l1.Release()
 	require.True(t, (<-bobDone2).Allowed)
 }
@@ -535,7 +535,7 @@ func runQueueFuzzCancelOp(eng *Engine) {
 
 		return
 	}
-	_ = eng.AbortRequestsInPool("mac")
+	_ = eng.CancelRunningRequestsInPool("mac")
 }
 
 func FuzzQueueTransitions(f *testing.F) {

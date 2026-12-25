@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'preact/hooks'
 import { basePath, currentPath } from './base'
 import { normalizeHash } from './urlState'
 
-export type RoutePath = '/' | '/users' | '/models' | '/activity' | '/usage' | '/settings' | '/connect'
+export type RoutePath = '/' | '/upstreams' | '/users' | '/models' | '/activity' | '/usage' | '/settings' | '/connect'
 
 export interface RouteState {
   path: RoutePath
@@ -25,6 +25,8 @@ export function normalizePath(raw: string, isPortal: boolean): RoutePath {
     }
   }
   switch (raw) {
+    case '/upstreams':
+      return '/upstreams'
     case '/users':
       return '/users'
     case '/models':

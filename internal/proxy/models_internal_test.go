@@ -51,6 +51,12 @@ func TestPublicModelItem(t *testing.T) {
 				"top_provider":{"is_moderated":false,"max_completion_tokens":1024}}`,
 		},
 		{
+			name: "limits of Anthropic, paths of OpenRouter",
+			raw:  `{"id":"m","max_tokens":9000,"endpoints":["/api/v1/messages"],"links":{"details":"/api/v1/models/m"}}`,
+			meta: policy.ModelMetadata{MaxOutputTokens: 1024},
+			want: `{"id":"m","max_tokens":1024,"top_provider":{"max_completion_tokens":1024}}`,
+		},
+		{
 			name: "a smaller input limit stays",
 			raw:  `{"id":"m","max_input_tokens":1000}`,
 			meta: policy.ModelMetadata{ContextWindow: 4096},
@@ -102,7 +108,10 @@ func TestPublicModelItem(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			require.JSONEq(t, tt.want, string(publicModelItem(json.RawMessage(tt.raw), "m", tt.meta, tt.kindIsSet)))
+			want := map[string]any{"object": "model", "created": 0, "owned_by": "kapi"} // when the upstream has none
+			require.NoError(t, json.Unmarshal([]byte(tt.want), &want))
+			require.JSONEq(t, string(jsonOf(want)),
+				string(publicModelItem(json.RawMessage(tt.raw), "m", tt.meta, tt.kindIsSet)))
 		})
 	}
 }
@@ -131,19 +140,23 @@ func FuzzPublicModelItem(f *testing.F) {
 		if json.Unmarshal(raw, &item) != nil || item == nil {
 			return
 		}
-		var typed struct {
-			ContextLength int `json:"context_length"`
-			MaxInput      int `json:"max_input_tokens"`
-			MaxOutput     int `json:"max_output_tokens"`
-			Provider      struct {
-				MaxCompletion int `json:"max_completion_tokens"`
-			} `json:"top_provider"`
-			Architecture struct {
-				Input []string `json:"input_modalities"`
-			} `json:"architecture"`
-			Parameters []string `json:"supported_parameters"`
+		// Clients compare the names exactly, but encoding/json also accepts "Context_Length" for a struct field.
+		var got map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(out, &got))
+		check := func(obj map[string]json.RawMessage, key string, want any) {
+			if value, ok := obj[key]; ok {
+				require.NoError(t, json.Unmarshal(value, want), key)
+			}
 		}
-		require.NoError(t, json.Unmarshal(out, &typed))
+		var provider, architecture map[string]json.RawMessage
+		check(got, "context_length", new(int))
+		check(got, "max_input_tokens", new(int))
+		check(got, "max_output_tokens", new(int))
+		check(got, "supported_parameters", new([]string))
+		check(got, "top_provider", &provider)
+		check(provider, "max_completion_tokens", new(int))
+		check(got, "architecture", &architecture)
+		check(architecture, "input_modalities", new([]string))
 		require.Equal(t, string(out), string(publicModelItem(out, "m", meta, flag)))
 	})
 }

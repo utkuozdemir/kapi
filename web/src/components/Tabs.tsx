@@ -3,6 +3,8 @@ import type { RoutePath } from '../router'
 
 interface TabsProps {
   active: RoutePath
+  upstreamCount: number
+  upstreamsDown: boolean
   userCount: number
   modelCount: number
   staleCount: number
@@ -17,9 +19,10 @@ interface TabDef {
   warn?: boolean
 }
 
-export function Tabs({ active, userCount, modelCount, staleCount, dashboardUrl, onNavigate }: TabsProps) {
+export function Tabs({ active, upstreamCount, upstreamsDown, userCount, modelCount, staleCount, dashboardUrl, onNavigate }: TabsProps) {
   const tabs: TabDef[] = [
     { path: '/', label: 'Overview' },
+    { path: '/upstreams', label: 'Upstreams', count: upstreamCount, warn: upstreamsDown },
     { path: '/users', label: 'Users', count: userCount },
     { path: '/models', label: 'Models', count: modelCount + staleCount, warn: staleCount > 0 },
     { path: '/activity', label: 'Activity' },

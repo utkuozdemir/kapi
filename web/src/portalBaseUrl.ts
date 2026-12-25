@@ -18,6 +18,17 @@ export function portalBaseURL(previewMode?: boolean): string | undefined {
   return origin ? `${origin}/v1` : undefined
 }
 
+// The address for clients with an API key. Without ui.proxy_url it is the proxy listener on the host of this page.
+export function proxyBaseURL(configured: string | undefined, proxyListen: string | undefined): string {
+  const url = configured?.trim().replace(/\/+$/, '')
+  if (url || !proxyListen) {
+    return url ?? ''
+  }
+  const [, host, port] = /^(.*):(\d+)$/.exec(proxyListen) ?? []
+  const anyHost = !host || host === '0.0.0.0' || host === '[::]'
+  return port ? `http://${anyHost ? window.location.hostname : host}:${port}/v1` : ''
+}
+
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {

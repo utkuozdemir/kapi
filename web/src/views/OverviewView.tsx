@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'preact/hooks'
 
-import { abortableRequests, raisedAccessLevels } from '../accessLevels'
-import { APIError, apiRequest, listActivity, type ActivityEvent, type Status } from '../api'
+import { cancelableRequests, raisedAccessLevels } from '../accessLevels'
+import { APIError, apiRequest, listActivity, type ActivityEvent, type ConfigSummary, type Status } from '../api'
 import { appURL } from '../base'
 import { InfoTip } from '../components/InfoTip'
 import { LiveHoverCard } from '../components/LiveHoverCard'
 import { OverviewPulse } from '../components/OverviewPulse'
 import { ReasonPill } from '../components/ReasonPill'
+import { SetupChecklist } from '../components/SetupChecklist'
 import { UpstreamRuntimePanel } from '../components/UpstreamRuntimePanel'
 import { formatAge, formatElapsedMs, formatElapsedSince, formatTokens, waitReasonDescription, waitReasonLabel } from '../format'
 import { useHashScroll } from '../router'
@@ -14,6 +15,7 @@ import { rowKeys } from '../components/rowKeys'
 
 interface OverviewViewProps {
   status: Status
+  config: ConfigSummary | null
   version: number
   hash?: string
   nowMs: number
@@ -22,7 +24,7 @@ interface OverviewViewProps {
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
 }
 
-export function OverviewView({ status, version, hash = '', nowMs, onNavigate, onRefresh, onNotify }: OverviewViewProps) {
+export function OverviewView({ status, config, version, hash = '', nowMs, onNavigate, onRefresh, onNotify }: OverviewViewProps) {
   useHashScroll(hash)
   const [recent, setRecent] = useState<ActivityEvent[]>([])
   const [totalRetained, setTotalRetained] = useState(0)
@@ -59,11 +61,11 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
     }
   }
 
-  const abortAll = async () => {
+  const cancelAll = async () => {
     setBusyId('all')
     try {
-      const result = await apiRequest<{ aborted: number }>('DELETE', '/requests')
-      onNotify('info', `Aborted ${result.aborted} request(s)`)
+      const result = await apiRequest<{ canceled: number }>('DELETE', '/requests')
+      onNotify('info', `Canceled ${result.canceled} request(s)`)
       await onRefresh()
     } catch (err: unknown) {
       onNotify('err', err instanceof Error ? err.message : String(err))
@@ -85,9 +87,9 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
   const pausedUsers = status.users.filter((u) => Boolean(u.pause))
   const showHolds = pausedUsers.length > 0 || status.stale_models.length > 0
   const queue = status.queue ?? []
-  const abortable = abortableRequests(status).length
+  const cancelable = cancelableRequests(status).length
   const levels = status.pools.flatMap(raisedAccessLevels)
-  const abortHint =
+  const cancelHint =
     status.maintenance.enabled || levels.length === 0
       ? 'Stops all running requests'
       : levels.some((l) => l.level === 'exclusive')
@@ -105,6 +107,11 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
       return ''
     }
     return formatElapsedMs(endMs - startMs)
+  }
+
+  // An empty installation has nothing else to show.
+  if (config?.upstreams.length === 0) {
+    return <SetupChecklist status={status} config={config} onNavigate={onNavigate} />
   }
 
   return (
@@ -139,6 +146,8 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
         </div>
       )}
 
+      {config && <SetupChecklist status={status} config={config} onNavigate={onNavigate} />}
+
       <UpstreamRuntimePanel status={status} onNavigate={onNavigate} />
 
       <section id="live-requests" class="panel" aria-label="Live requests">
@@ -154,15 +163,15 @@ export function OverviewView({ status, version, hash = '', nowMs, onNavigate, on
               label="About live requests"
             />
           </h2>
-          {abortable > 0 && (
+          {cancelable > 0 && (
             <button
               type="button"
               class="btn sm danger"
               disabled={busyId === 'all'}
-              title={abortHint}
-              onClick={() => void abortAll()}
+              title={cancelHint}
+              onClick={() => void cancelAll()}
             >
-              {abortable < status.requests.length ? 'Abort others' : 'Abort requests'} ({abortable})
+              {cancelable < status.requests.length ? 'Cancel others' : 'Cancel requests'} ({cancelable})
             </button>
           )}
         </div>

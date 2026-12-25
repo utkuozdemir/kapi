@@ -97,7 +97,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Return server-redacted usage analytics suitable for peer comparisons.
+         * Return redacted usage analytics suitable for peer comparisons.
          * @description Omits client names, per-request timestamps, pause states and reasons, other users' denials,
          *     and reference costs. When `user` is supplied and matches a configured user, `self` carries
          *     that user's own cache hit rate and denial breakdown, and aggregate totals, leaderboard,
@@ -150,6 +150,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a user. */
+        post: operations["createUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/{user}": {
         parameters: {
             query?: never;
@@ -163,17 +180,36 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Remove an auto-provisioned user and its owned runtime state.
-         * @description Static users declared in config cannot be removed and return 409.
+         * Remove a user with their API keys and everything which is saved about them.
+         * @description Running requests of the user are canceled.
          */
         delete: operations["deleteUser"];
         options?: never;
         head?: never;
         /**
-         * Rename an auto-provisioned user.
-         * @description Static users declared in config cannot be renamed and return 409.
+         * Change a user.
+         * @description Fields which are left out stay as they are.
          */
-        patch: operations["renameUser"];
+        patch: operations["updateUser"];
+        trace?: never;
+    };
+    "/users/{user}/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a client with a new API key to a user. */
+        post: operations["createClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/users/{user}/access-level": {
@@ -305,8 +341,8 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke a runtime-created API key client belonging to any user. */
-        delete: operations["revokeClientKey"];
+        /** Remove a client which was created in kapi, with its API key. */
+        delete: operations["deleteClient"];
         options?: never;
         head?: never;
         patch?: never;
@@ -334,6 +370,27 @@ export interface paths {
          * @description Exactly one of `model` or `all` must be set.
          */
         patch: operations["setModelAccess"];
+        trace?: never;
+    };
+    "/models/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the details of a model.
+         * @description They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+         *     empty object removes all.
+         */
+        put: operations["setModelDetails"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/models/access": {
@@ -368,7 +425,110 @@ export interface paths {
          * @description Requests which wait in the queue are not canceled. Except during maintenance, the requests of
          *     users with `high` or `top` access keep running, or only those of the user with `exclusive` access.
          */
-        delete: operations["abortRequests"];
+        delete: operations["cancelRunningRequests"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/upstreams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add an upstream. */
+        post: operations["createUpstream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/upstreams/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try to connect to an upstream without adding it. */
+        post: operations["testUpstream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/upstreams/{upstream}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upstream: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an upstream and everything which is saved about its models.
+         * @description Running requests to the upstream are canceled.
+         */
+        delete: operations["deleteUpstream"];
+        options?: never;
+        head?: never;
+        /**
+         * Change an upstream.
+         * @description Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+         *     without a new `api_key` removes it.
+         */
+        patch: operations["updateUpstream"];
+        trace?: never;
+    };
+    "/budgets/{budget}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                budget: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Add or replace a budget. */
+        put: operations["setBudget"];
+        post?: never;
+        /** Remove a budget. */
+        delete: operations["deleteBudget"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pools/{pool}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pool: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the name and the limits of a pool.
+         * @description A pool exists as long as an upstream is in it, so it is not added or removed here.
+         */
+        put: operations["setPool"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -477,11 +637,141 @@ export interface components {
          * @enum {string}
          */
         WaitReason: "memory" | "slot" | "exclusive";
-        RenameUserRequest: {
-            name: string;
+        DisplayName: string;
+        CreatedObject: {
+            id: components["schemas"]["ID"];
         };
-        RenameUserResponse: {
+        /** @enum {string} */
+        Role: "admin" | "member";
+        UserCreate: {
+            /** @description Made from the name when it is left out. It cannot be changed later. */
+            id?: components["schemas"]["ID"];
+            name: components["schemas"]["DisplayName"];
+            /** @description `member` when it is left out. */
+            role?: components["schemas"]["Role"];
+            /** @description The value of the sign-in header which belongs to this user. */
+            identity?: string;
+        };
+        UserUpdate: {
+            name?: components["schemas"]["DisplayName"];
+            role?: components["schemas"]["Role"];
+            /** @description The value of the sign-in header which belongs to this user. An empty one removes it. */
+            identity?: string;
+        };
+        ClientCreate: {
+            name: components["schemas"]["DisplayName"];
+        };
+        ClientWithKey: {
+            id: components["schemas"]["ID"];
             name: string;
+            prefix: string;
+            key: string;
+        };
+        /** @enum {string} */
+        UpstreamType: "omlx" | "ollama" | "vllm" | "llamacpp" | "lmstudio" | "sglang" | "generic" | "openrouter" | "openai" | "anthropic" | "google";
+        /**
+         * @description The address of the API. One without a path gets `/v1`, and one with a path is used as it is. The providers
+         *     have a fixed one, so it cannot be set for them.
+         */
+        UpstreamURL: string;
+        /**
+         * @description The models which kapi offers, by their name there. `*` matches any text, for example `openai/*`. An
+         *     empty list means all.
+         */
+        ModelPatterns: string[];
+        /** @enum {string} */
+        MemberAccess: "allow" | "deny";
+        UpstreamCreate: {
+            /** @description The first part of the model names. Made from the name when it is left out. It cannot be changed later. */
+            id?: components["schemas"]["ID"];
+            name: components["schemas"]["DisplayName"];
+            type: components["schemas"]["UpstreamType"];
+            url?: components["schemas"]["UpstreamURL"];
+            /** @description No answer of this API contains it. */
+            api_key?: string;
+            /** @description The pool of another upstream, which runs on the same machine. An own pool when it is left out. */
+            pool?: components["schemas"]["ID"];
+            default_model_kind?: components["schemas"]["ModelKind"];
+            models?: components["schemas"]["ModelPatterns"];
+            /** @description Whether members can use the models of this upstream for which nothing else is set. */
+            default_member_access: components["schemas"]["MemberAccess"];
+            /** @description Whether clients can leave out the ID of the upstream in the model names. */
+            short_names?: boolean;
+        };
+        UpstreamUpdate: {
+            name?: components["schemas"]["DisplayName"];
+            type?: components["schemas"]["UpstreamType"];
+            url?: components["schemas"]["UpstreamURL"];
+            /** @description An empty one removes the saved one. */
+            api_key?: string;
+            /** @description The ID of the upstream itself means an own pool. */
+            pool?: components["schemas"]["ID"];
+            default_model_kind?: components["schemas"]["ModelKind"];
+            models?: components["schemas"]["ModelPatterns"];
+            default_member_access?: components["schemas"]["MemberAccess"];
+            short_names?: boolean;
+        };
+        UpstreamTest: {
+            type: components["schemas"]["UpstreamType"];
+            url?: components["schemas"]["UpstreamURL"];
+            api_key?: string;
+            /** @description Without `api_key`, the saved API key of this upstream is used, but only when the address is the same. */
+            upstream?: components["schemas"]["ID"];
+        };
+        UpstreamTestResult: {
+            /** @description Why the upstream cannot be used. Left out when it works. */
+            problem?: string;
+            detected_type?: components["schemas"]["UpstreamType"];
+            /** @description All models of the upstream, by their name there. */
+            models: string[];
+        };
+        BudgetRequest: {
+            /** @description For example `5h` or `168h`. */
+            window: components["schemas"]["Duration"];
+            /** @description How long requests of one user can run in the window. */
+            max_active_time: components["schemas"]["Duration"];
+            /** @description Whether the budget blocks members who have used it up. Otherwise the usage is only counted. */
+            enforce: boolean;
+        };
+        /** @description All settings of the pool. A missing one gets its default value. */
+        PoolRequest: {
+            name?: components["schemas"]["DisplayName"];
+            /** @description 0 means no limit. */
+            max_concurrent_requests?: number;
+            /** @description `0s` turns the queue off. */
+            queue_timeout?: components["schemas"]["Duration"];
+            turn_duration?: components["schemas"]["Duration"];
+            /**
+             * Format: int64
+             * @description 0 means only the limits which the upstreams report.
+             */
+            memory_bytes?: number;
+        };
+        ModelDetails: {
+            kind?: components["schemas"]["ModelKind"];
+            /** @description A web page about the model. */
+            url?: string;
+            tags?: string[];
+            scores?: components["schemas"]["ModelScoreValues"];
+            context_window?: number;
+            max_output_tokens?: number;
+            /**
+             * Format: int64
+             * @description The memory which the model needs, for an upstream which does not report it.
+             */
+            memory_bytes?: number;
+            capabilities?: components["schemas"]["ModelCapabilities"];
+        };
+        ModelScoreValues: {
+            overall?: number;
+            coding?: number;
+            general?: number;
+            source?: string;
+            url?: string;
+        };
+        ModelDetailsRequest: {
+            model: components["schemas"]["ModelID"];
+            details: components["schemas"]["ModelDetails"];
         };
         /** @description The full name of a model, `<upstream>/<model>`. The model part can contain slashes, such as `mac/org/model`. */
         ModelID: string;
@@ -524,8 +814,8 @@ export interface components {
             timeout_at: string;
             reason: components["schemas"]["WaitReason"];
         };
-        AbortRequestsResponse: {
-            aborted: number;
+        CancelRunningRequestsResponse: {
+            canceled: number;
         };
         Status: {
             version: string;
@@ -639,8 +929,7 @@ export interface components {
             /** @description The access of the user to each pool. */
             pools: components["schemas"]["UserPoolAccess"][];
             pause?: components["schemas"]["Pause"];
-            /** @description True when this user was auto-provisioned from trusted_header and persisted in state.yaml. */
-            provisioned?: boolean;
+            managed?: components["schemas"]["Managed"];
             clients: components["schemas"]["Client"][];
             active_models?: string[];
             /** Format: date-time */
@@ -711,7 +1000,7 @@ export interface components {
         };
         Client: {
             id: string;
-            /** @description Present on runtime-created API key clients. Omitted on static clients from config. */
+            /** @description Present on API keys which were created in kapi. Omitted on clients from the config files. */
             key?: components["schemas"]["APIKeyMetadata"];
         };
         /** @enum {string} */
@@ -1125,7 +1414,7 @@ export interface components {
             /** Format: date-time */
             oldest_at?: string;
             bucket_seconds: number;
-            server: components["schemas"]["SharedUsageSummary"];
+            everyone: components["schemas"]["SharedUsageSummary"];
             self?: components["schemas"]["SharedSelfUsage"];
             timeseries: components["schemas"]["SharedUsageTimeseries"];
             leaderboard: components["schemas"]["SharedUserEntry"][];
@@ -1240,6 +1529,10 @@ export interface components {
             strip_model_prefixes?: string[];
             /** @description The upstreams which a model name without an upstream can lead to, in this order. */
             default_upstreams?: string[];
+            /** @description False when the list is in the config files, so that `short_names` of an upstream cannot be changed. */
+            default_upstreams_managed: boolean;
+            /** @description The models with details from the config files or from an admin. */
+            models: components["schemas"]["ConfigModel"][];
             upstreams: components["schemas"]["ConfigUpstream"][];
             pools: components["schemas"]["ConfigPool"][];
             policy: components["schemas"]["ConfigPolicy"];
@@ -1247,12 +1540,20 @@ export interface components {
             users: components["schemas"]["ConfigUser"][];
             clients: components["schemas"]["ConfigClient"][];
         };
+        /** @description True when the object was added in kapi and can be changed there. Otherwise it is in the config files. */
+        Managed: boolean;
+        ConfigModel: {
+            id: components["schemas"]["ModelID"];
+            details: components["schemas"]["ModelDetails"];
+            managed: components["schemas"]["Managed"];
+        };
         /** @description Omitted while MCP is off. */
         ConfigMCP: {
             /** @enum {string} */
-            role: "viewer" | "operator";
+            role: "viewer" | "operator" | "admin";
         };
         ConfigBudget: {
+            managed: components["schemas"]["Managed"];
             window: string;
             max_active_time: string;
             /** @description Whether the budget blocks members by default. */
@@ -1264,6 +1565,7 @@ export interface components {
             activity_buffer_size: number;
         };
         ConfigPool: {
+            managed: components["schemas"]["Managed"];
             id: string;
             name: string;
             max_concurrent_requests: number;
@@ -1277,6 +1579,11 @@ export interface components {
             upstreams: string[];
         };
         ConfigUpstream: {
+            managed: components["schemas"]["Managed"];
+            models: components["schemas"]["ModelPatterns"];
+            default_member_access: components["schemas"]["MemberAccess"];
+            /** @description Whether clients can leave out the ID of the upstream in the model names. */
+            short_names: boolean;
             id: string;
             name: string;
             type: string;
@@ -1302,6 +1609,7 @@ export interface components {
             model_url_template?: string;
         };
         ConfigUser: {
+            managed: components["schemas"]["Managed"];
             id: string;
             name: string;
             /** @enum {string} */
@@ -1575,6 +1883,32 @@ export interface operations {
             };
         };
     };
+    createUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserCreate"];
+            };
+        };
+        responses: {
+            /** @description The user is added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedObject"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     deleteUser: {
         parameters: {
             query?: never;
@@ -1586,7 +1920,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The auto-provisioned user is removed. */
+            /** @description Done. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -1598,7 +1932,7 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
-    renameUser: {
+    updateUser: {
         parameters: {
             query?: never;
             header?: never;
@@ -1609,22 +1943,48 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameUserRequest"];
+                "application/json": components["schemas"]["UserUpdate"];
             };
         };
         responses: {
-            /** @description The auto-provisioned user is renamed. */
-            200: {
+            /** @description Done. */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["RenameUserResponse"];
-                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    createClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientCreate"];
+            };
+        };
+        responses: {
+            /** @description The new client. Its API key is shown only here, because kapi saves only its hash. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientWithKey"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
         };
     };
     setAccessLevel: {
@@ -1774,7 +2134,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    revokeClientKey: {
+    deleteClient: {
         parameters: {
             query?: never;
             header?: never;
@@ -1785,7 +2145,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The API key client is revoked. */
+            /** @description The client is removed. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -1843,6 +2203,31 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    setModelDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelDetailsRequest"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     setUserModelAccess: {
         parameters: {
             query?: never;
@@ -1867,7 +2252,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    abortRequests: {
+    cancelRunningRequests: {
         parameters: {
             query?: {
                 /** @description Optional pool ID. When omitted, cancels targeted requests across all pools. */
@@ -1885,11 +2270,188 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AbortRequestsResponse"];
+                    "application/json": components["schemas"]["CancelRunningRequestsResponse"];
                 };
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    createUpstream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpstreamCreate"];
+            };
+        };
+        responses: {
+            /** @description The upstream is added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedObject"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    testUpstream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpstreamTest"];
+            };
+        };
+        responses: {
+            /** @description The result, also when the upstream cannot be used. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamTestResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    deleteUpstream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upstream: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateUpstream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upstream: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpstreamUpdate"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                budget: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetRequest"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                budget: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pool: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoolRequest"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     setPoolCapacity: {

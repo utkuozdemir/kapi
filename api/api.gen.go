@@ -68,16 +68,19 @@ func (e ActivityEventListener) Valid() bool {
 
 // Defines values for ConfigMCPRole.
 const (
-	Operator ConfigMCPRole = "operator"
-	Viewer   ConfigMCPRole = "viewer"
+	ConfigMCPRoleAdmin    ConfigMCPRole = "admin"
+	ConfigMCPRoleOperator ConfigMCPRole = "operator"
+	ConfigMCPRoleViewer   ConfigMCPRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ConfigMCPRole enum.
 func (e ConfigMCPRole) Valid() bool {
 	switch e {
-	case Operator:
+	case ConfigMCPRoleAdmin:
 		return true
-	case Viewer:
+	case ConfigMCPRoleOperator:
+		return true
+	case ConfigMCPRoleViewer:
 		return true
 	default:
 		return false
@@ -117,6 +120,24 @@ func (e ConfigUserRole) Valid() bool {
 	case ConfigUserRoleAdmin:
 		return true
 	case ConfigUserRoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemberAccess.
+const (
+	MemberAccessAllow MemberAccess = "allow"
+	MemberAccessDeny  MemberAccess = "deny"
+)
+
+// Valid indicates whether the value is a known member of the MemberAccess enum.
+func (e MemberAccess) Valid() bool {
+	switch e {
+	case MemberAccessAllow:
+		return true
+	case MemberAccessDeny:
 		return true
 	default:
 		return false
@@ -189,6 +210,69 @@ func (e ModelLoadState) Valid() bool {
 	case Loading:
 		return true
 	case Unloaded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for Role.
+const (
+	RoleAdmin  Role = "admin"
+	RoleMember Role = "member"
+)
+
+// Valid indicates whether the value is a known member of the Role enum.
+func (e Role) Valid() bool {
+	switch e {
+	case RoleAdmin:
+		return true
+	case RoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpstreamType.
+const (
+	Anthropic  UpstreamType = "anthropic"
+	Generic    UpstreamType = "generic"
+	Google     UpstreamType = "google"
+	Llamacpp   UpstreamType = "llamacpp"
+	Lmstudio   UpstreamType = "lmstudio"
+	Ollama     UpstreamType = "ollama"
+	Omlx       UpstreamType = "omlx"
+	Openai     UpstreamType = "openai"
+	Openrouter UpstreamType = "openrouter"
+	Sglang     UpstreamType = "sglang"
+	Vllm       UpstreamType = "vllm"
+)
+
+// Valid indicates whether the value is a known member of the UpstreamType enum.
+func (e UpstreamType) Valid() bool {
+	switch e {
+	case Anthropic:
+		return true
+	case Generic:
+		return true
+	case Google:
+		return true
+	case Llamacpp:
+		return true
+	case Lmstudio:
+		return true
+	case Ollama:
+		return true
+	case Omlx:
+		return true
+	case Openai:
+		return true
+	case Openrouter:
+		return true
+	case Sglang:
+		return true
+	case Vllm:
 		return true
 	default:
 		return false
@@ -370,11 +454,6 @@ type APIKeyMetadata struct {
 	Prefix    string    `json:"prefix"`
 }
 
-// AbortRequestsResponse defines model for AbortRequestsResponse.
-type AbortRequestsResponse struct {
-	Aborted int `json:"aborted"`
-}
-
 // AccessLevel Requests of a higher level go first, and models which a `high` or `top` user uses stay in memory. A user who
 // has waited for half of `queue_timeout` is next, whatever their level is. With `exclusive`, requests of other
 // users do not start.
@@ -480,10 +559,32 @@ type BudgetRelease struct {
 	Seconds float64 `json:"seconds"`
 }
 
+// BudgetRequest defines model for BudgetRequest.
+type BudgetRequest struct {
+	// Enforce Whether the budget blocks members who have used it up. Otherwise the usage is only counted.
+	Enforce bool `json:"enforce"`
+
+	// MaxActiveTime How long requests of one user can run in the window.
+	MaxActiveTime Duration `json:"max_active_time"`
+
+	// Window For example `5h` or `168h`.
+	Window Duration `json:"window"`
+}
+
+// CancelRunningRequestsResponse defines model for CancelRunningRequestsResponse.
+type CancelRunningRequestsResponse struct {
+	Canceled int `json:"canceled"`
+}
+
 // Client defines model for Client.
 type Client struct {
 	Id  string          `json:"id"`
 	Key *APIKeyMetadata `json:"key,omitempty"`
+}
+
+// ClientCreate defines model for ClientCreate.
+type ClientCreate struct {
+	Name DisplayName `json:"name"`
 }
 
 // ClientUsage defines model for ClientUsage.
@@ -502,6 +603,14 @@ type ClientUsage struct {
 	Requests        int64      `json:"requests"`
 	TotalTokens     int64      `json:"total_tokens"`
 	TtftP50Ms       float64    `json:"ttft_p50_ms"`
+}
+
+// ClientWithKey defines model for ClientWithKey.
+type ClientWithKey struct {
+	Id     ID     `json:"id"`
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Prefix string `json:"prefix"`
 }
 
 // Concurrency defines model for Concurrency.
@@ -525,9 +634,12 @@ type Concurrency struct {
 // ConfigBudget defines model for ConfigBudget.
 type ConfigBudget struct {
 	// Enforce Whether the budget blocks members by default.
-	Enforce       bool   `json:"enforce"`
-	MaxActiveTime string `json:"max_active_time"`
-	Window        string `json:"window"`
+	Enforce bool `json:"enforce"`
+
+	// Managed True when the object was added in kapi and can be changed there. Otherwise it is in the config files.
+	Managed       Managed `json:"managed"`
+	MaxActiveTime string  `json:"max_active_time"`
+	Window        string  `json:"window"`
 }
 
 // ConfigClient defines model for ConfigClient.
@@ -545,6 +657,17 @@ type ConfigMCP struct {
 // ConfigMCPRole defines model for ConfigMCP.Role.
 type ConfigMCPRole string
 
+// ConfigModel defines model for ConfigModel.
+type ConfigModel struct {
+	Details ModelDetails `json:"details"`
+
+	// Id The full name of a model, `<upstream>/<model>`. The model part can contain slashes, such as `mac/org/model`.
+	Id ModelID `json:"id"`
+
+	// Managed True when the object was added in kapi and can be changed there. Otherwise it is in the config files.
+	Managed Managed `json:"managed"`
+}
+
 // ConfigPolicy defines model for ConfigPolicy.
 type ConfigPolicy struct {
 	Budgets             *map[string]ConfigBudget `json:"budgets,omitempty"`
@@ -554,8 +677,11 @@ type ConfigPolicy struct {
 
 // ConfigPool defines model for ConfigPool.
 type ConfigPool struct {
-	Id                    string `json:"id"`
-	MaxConcurrentRequests int    `json:"max_concurrent_requests"`
+	Id string `json:"id"`
+
+	// Managed True when the object was added in kapi and can be changed there. Otherwise it is in the config files.
+	Managed               Managed `json:"managed"`
+	MaxConcurrentRequests int     `json:"max_concurrent_requests"`
 
 	// MemoryBytes The configured memory limit. Omitted when it is not set. The limits which the upstreams report apply as well.
 	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
@@ -585,10 +711,16 @@ type ConfigSummary struct {
 
 	// DefaultUpstreams The upstreams which a model name without an upstream can lead to, in this order.
 	DefaultUpstreams *[]string `json:"default_upstreams,omitempty"`
-	MaxBodyBytes     int64     `json:"max_body_bytes"`
+
+	// DefaultUpstreamsManaged False when the list is in the config files, so that `short_names` of an upstream cannot be changed.
+	DefaultUpstreamsManaged bool  `json:"default_upstreams_managed"`
+	MaxBodyBytes            int64 `json:"max_body_bytes"`
 
 	// Mcp Omitted while MCP is off.
-	Mcp                  *ConfigMCP                         `json:"mcp,omitempty"`
+	Mcp *ConfigMCP `json:"mcp,omitempty"`
+
+	// Models The models with details from the config files or from an admin.
+	Models               []ConfigModel                      `json:"models"`
 	Policy               ConfigPolicy                       `json:"policy"`
 	Pools                []ConfigPool                       `json:"pools"`
 	ProxyListen          string                             `json:"proxy_listen"`
@@ -616,17 +748,28 @@ type ConfigUI struct {
 
 // ConfigUpstream defines model for ConfigUpstream.
 type ConfigUpstream struct {
-	DefaultModelKind   *string `json:"default_model_kind,omitempty"`
-	HasApiKey          bool    `json:"has_api_key"`
-	HeaderTimeout      string  `json:"header_timeout"`
-	Id                 string  `json:"id"`
-	InjectStreamUsage  bool    `json:"inject_stream_usage"`
-	Name               string  `json:"name"`
-	Pool               string  `json:"pool"`
-	RetryOnStatus      []int   `json:"retry_on_status"`
-	StreamWriteTimeout string  `json:"stream_write_timeout"`
-	Type               string  `json:"type"`
-	Url                string  `json:"url"`
+	DefaultMemberAccess MemberAccess `json:"default_member_access"`
+	DefaultModelKind    *string      `json:"default_model_kind,omitempty"`
+	HasApiKey           bool         `json:"has_api_key"`
+	HeaderTimeout       string       `json:"header_timeout"`
+	Id                  string       `json:"id"`
+	InjectStreamUsage   bool         `json:"inject_stream_usage"`
+
+	// Managed True when the object was added in kapi and can be changed there. Otherwise it is in the config files.
+	Managed Managed `json:"managed"`
+
+	// Models The models which kapi offers, by their name there. `*` matches any text, for example `openai/*`. An
+	// empty list means all.
+	Models        ModelPatterns `json:"models"`
+	Name          string        `json:"name"`
+	Pool          string        `json:"pool"`
+	RetryOnStatus []int         `json:"retry_on_status"`
+
+	// ShortNames Whether clients can leave out the ID of the upstream in the model names.
+	ShortNames         bool   `json:"short_names"`
+	StreamWriteTimeout string `json:"stream_write_timeout"`
+	Type               string `json:"type"`
+	Url                string `json:"url"`
 }
 
 // ConfigUser defines model for ConfigUser.
@@ -634,13 +777,21 @@ type ConfigUser struct {
 	Id string `json:"id"`
 
 	// Identity The value of the trusted header which belongs to this user.
-	Identity *string        `json:"identity,omitempty"`
-	Name     string         `json:"name"`
-	Role     ConfigUserRole `json:"role"`
+	Identity *string `json:"identity,omitempty"`
+
+	// Managed True when the object was added in kapi and can be changed there. Otherwise it is in the config files.
+	Managed Managed        `json:"managed"`
+	Name    string         `json:"name"`
+	Role    ConfigUserRole `json:"role"`
 }
 
 // ConfigUserRole defines model for ConfigUser.Role.
 type ConfigUserRole string
+
+// CreatedObject defines model for CreatedObject.
+type CreatedObject struct {
+	Id ID `json:"id"`
+}
 
 // DenialUsage defines model for DenialUsage.
 type DenialUsage struct {
@@ -648,6 +799,9 @@ type DenialUsage struct {
 	Reason string  `json:"reason"`
 	Share  float64 `json:"share"`
 }
+
+// DisplayName defines model for DisplayName.
+type DisplayName = string
 
 // Duration A Go duration string such as `30m` or `2h`. It must be greater than zero where nothing else is stated.
 type Duration = string
@@ -700,6 +854,12 @@ type MaintenanceRequest struct {
 	Reason *Reason `json:"reason,omitempty"`
 }
 
+// Managed True when the object was added in kapi and can be changed there. Otherwise it is in the config files.
+type Managed = bool
+
+// MemberAccess defines model for MemberAccess.
+type MemberAccess string
+
 // Model defines model for Model.
 type Model struct {
 	Capabilities  *ModelCapabilities `json:"capabilities,omitempty"`
@@ -747,6 +907,30 @@ type ModelCapabilities struct {
 	Vision    *bool `json:"vision,omitempty"`
 }
 
+// ModelDetails defines model for ModelDetails.
+type ModelDetails struct {
+	Capabilities    *ModelCapabilities `json:"capabilities,omitempty"`
+	ContextWindow   *int               `json:"context_window,omitempty"`
+	Kind            *ModelKind         `json:"kind,omitempty"`
+	MaxOutputTokens *int               `json:"max_output_tokens,omitempty"`
+
+	// MemoryBytes The memory which the model needs, for an upstream which does not report it.
+	MemoryBytes *int64            `json:"memory_bytes,omitempty"`
+	Scores      *ModelScoreValues `json:"scores,omitempty"`
+	Tags        *[]string         `json:"tags,omitempty"`
+
+	// Url A web page about the model.
+	Url *string `json:"url,omitempty"`
+}
+
+// ModelDetailsRequest defines model for ModelDetailsRequest.
+type ModelDetailsRequest struct {
+	Details ModelDetails `json:"details"`
+
+	// Model The full name of a model, `<upstream>/<model>`. The model part can contain slashes, such as `mac/org/model`.
+	Model ModelID `json:"model"`
+}
+
 // ModelID The full name of a model, `<upstream>/<model>`. The model part can contain slashes, such as `mac/org/model`.
 type ModelID = string
 
@@ -756,10 +940,23 @@ type ModelKind string
 // ModelLoadState defines model for ModelLoadState.
 type ModelLoadState string
 
+// ModelPatterns The models which kapi offers, by their name there. `*` matches any text, for example `openai/*`. An
+// empty list means all.
+type ModelPatterns = []string
+
 // ModelRuntime defines model for ModelRuntime.
 type ModelRuntime struct {
 	MemoryBytes *int64         `json:"memory_bytes,omitempty"`
 	State       ModelLoadState `json:"state"`
+}
+
+// ModelScoreValues defines model for ModelScoreValues.
+type ModelScoreValues struct {
+	Coding  *int    `json:"coding,omitempty"`
+	General *int    `json:"general,omitempty"`
+	Overall *int    `json:"overall,omitempty"`
+	Source  *string `json:"source,omitempty"`
+	Url     *string `json:"url,omitempty"`
 }
 
 // ModelScores defines model for ModelScores.
@@ -823,6 +1020,22 @@ type PoolCapacityRequest struct {
 	QueueTimeout *Duration `json:"queue_timeout,omitempty"`
 }
 
+// PoolRequest All settings of the pool. A missing one gets its default value.
+type PoolRequest struct {
+	// MaxConcurrentRequests 0 means no limit.
+	MaxConcurrentRequests *int `json:"max_concurrent_requests,omitempty"`
+
+	// MemoryBytes 0 means only the limits which the upstreams report.
+	MemoryBytes *int64       `json:"memory_bytes,omitempty"`
+	Name        *DisplayName `json:"name,omitempty"`
+
+	// QueueTimeout `0s` turns the queue off.
+	QueueTimeout *Duration `json:"queue_timeout,omitempty"`
+
+	// TurnDuration A Go duration string such as `30m` or `2h`. It must be greater than zero where nothing else is stated.
+	TurnDuration *Duration `json:"turn_duration,omitempty"`
+}
+
 // PoolStatus defines model for PoolStatus.
 type PoolStatus struct {
 	// AccessLevels Users whose access is not normal, the highest level first. Omitted when there are none.
@@ -864,15 +1077,8 @@ type QueuedRequest struct {
 // Reason defines model for Reason.
 type Reason = string
 
-// RenameUserRequest defines model for RenameUserRequest.
-type RenameUserRequest struct {
-	Name string `json:"name"`
-}
-
-// RenameUserResponse defines model for RenameUserResponse.
-type RenameUserResponse struct {
-	Name string `json:"name"`
-}
+// Role defines model for Role.
+type Role string
 
 // SharedModelUsage defines model for SharedModelUsage.
 type SharedModelUsage struct {
@@ -928,6 +1134,7 @@ type SharedSelfUsage struct {
 // SharedUsageReport defines model for SharedUsageReport.
 type SharedUsageReport struct {
 	BucketSeconds int                   `json:"bucket_seconds"`
+	Everyone      SharedUsageSummary    `json:"everyone"`
 	Heatmap       *[]int64              `json:"heatmap,omitempty"`
 	Kinds         []KindUsage           `json:"kinds"`
 	Leaderboard   []SharedUserEntry     `json:"leaderboard"`
@@ -935,7 +1142,6 @@ type SharedUsageReport struct {
 	OldestAt      *time.Time            `json:"oldest_at,omitempty"`
 	Range         UsageRange            `json:"range"`
 	Self          *SharedSelfUsage      `json:"self,omitempty"`
-	Server        SharedUsageSummary    `json:"server"`
 	Since         time.Time             `json:"since"`
 	Timeseries    SharedUsageTimeseries `json:"timeseries"`
 	Until         time.Time             `json:"until"`
@@ -1032,11 +1238,93 @@ type Upstream struct {
 	Url     string           `json:"url"`
 }
 
+// UpstreamCreate defines model for UpstreamCreate.
+type UpstreamCreate struct {
+	// ApiKey No answer of this API contains it.
+	ApiKey *string `json:"api_key,omitempty"`
+
+	// DefaultMemberAccess Whether members can use the models of this upstream for which nothing else is set.
+	DefaultMemberAccess MemberAccess `json:"default_member_access"`
+	DefaultModelKind    *ModelKind   `json:"default_model_kind,omitempty"`
+
+	// Id The first part of the model names. Made from the name when it is left out. It cannot be changed later.
+	Id *ID `json:"id,omitempty"`
+
+	// Models The models which kapi offers, by their name there. `*` matches any text, for example `openai/*`. An
+	// empty list means all.
+	Models *ModelPatterns `json:"models,omitempty"`
+	Name   DisplayName    `json:"name"`
+
+	// Pool The pool of another upstream, which runs on the same machine. An own pool when it is left out.
+	Pool *ID `json:"pool,omitempty"`
+
+	// ShortNames Whether clients can leave out the ID of the upstream in the model names.
+	ShortNames *bool        `json:"short_names,omitempty"`
+	Type       UpstreamType `json:"type"`
+
+	// Url The address of the API. One without a path gets `/v1`, and one with a path is used as it is. The providers
+	// have a fixed one, so it cannot be set for them.
+	Url *UpstreamURL `json:"url,omitempty"`
+}
+
 // UpstreamRuntime Optional read-only runtime telemetry reported by a backend-specific adapter.
 type UpstreamRuntime struct {
 	Error            *string `json:"error,omitempty"`
 	MemoryLimitBytes *int64  `json:"memory_limit_bytes,omitempty"`
 	MemoryUsedBytes  *int64  `json:"memory_used_bytes,omitempty"`
+}
+
+// UpstreamTest defines model for UpstreamTest.
+type UpstreamTest struct {
+	ApiKey *string      `json:"api_key,omitempty"`
+	Type   UpstreamType `json:"type"`
+
+	// Upstream Without `api_key`, the saved API key of this upstream is used, but only when the address is the same.
+	Upstream *ID `json:"upstream,omitempty"`
+
+	// Url The address of the API. One without a path gets `/v1`, and one with a path is used as it is. The providers
+	// have a fixed one, so it cannot be set for them.
+	Url *UpstreamURL `json:"url,omitempty"`
+}
+
+// UpstreamTestResult defines model for UpstreamTestResult.
+type UpstreamTestResult struct {
+	DetectedType *UpstreamType `json:"detected_type,omitempty"`
+
+	// Models All models of the upstream, by their name there.
+	Models []string `json:"models"`
+
+	// Problem Why the upstream cannot be used. Left out when it works.
+	Problem *string `json:"problem,omitempty"`
+}
+
+// UpstreamType defines model for UpstreamType.
+type UpstreamType string
+
+// UpstreamURL The address of the API. One without a path gets `/v1`, and one with a path is used as it is. The providers
+// have a fixed one, so it cannot be set for them.
+type UpstreamURL = string
+
+// UpstreamUpdate defines model for UpstreamUpdate.
+type UpstreamUpdate struct {
+	// ApiKey An empty one removes the saved one.
+	ApiKey              *string       `json:"api_key,omitempty"`
+	DefaultMemberAccess *MemberAccess `json:"default_member_access,omitempty"`
+	DefaultModelKind    *ModelKind    `json:"default_model_kind,omitempty"`
+
+	// Models The models which kapi offers, by their name there. `*` matches any text, for example `openai/*`. An
+	// empty list means all.
+	Models *ModelPatterns `json:"models,omitempty"`
+	Name   *DisplayName   `json:"name,omitempty"`
+
+	// Pool The ID of the upstream itself means an own pool.
+	Pool       *ID           `json:"pool,omitempty"`
+	ShortNames *bool         `json:"short_names,omitempty"`
+	Type       *UpstreamType `json:"type,omitempty"`
+
+	// Url The address of the API. One without a path gets `/v1`, and one with a path is used as it is. The providers
+	// have a fixed one, so it cannot be set for them.
+	Url *UpstreamURL `json:"url,omitempty"`
 }
 
 // UpstreamUsage defines model for UpstreamUsage.
@@ -1152,17 +1440,17 @@ type User struct {
 	Clients      []Client      `json:"clients"`
 	Id           ID            `json:"id"`
 	LastActive   *time.Time    `json:"last_active,omitempty"`
-	Name         string        `json:"name"`
-	Pause        *Pause        `json:"pause,omitempty"`
+
+	// Managed True when the object was added in kapi and can be changed there. Otherwise it is in the config files.
+	Managed *Managed `json:"managed,omitempty"`
+	Name    string   `json:"name"`
+	Pause   *Pause   `json:"pause,omitempty"`
 
 	// Pools The access of the user to each pool.
-	Pools []UserPoolAccess `json:"pools"`
-
-	// Provisioned True when this user was auto-provisioned from trusted_header and persisted in state.yaml.
-	Provisioned     *bool    `json:"provisioned,omitempty"`
-	Role            UserRole `json:"role"`
-	SessionRequests int64    `json:"session_requests"`
-	SessionTokens   int64    `json:"session_tokens"`
+	Pools           []UserPoolAccess `json:"pools"`
+	Role            UserRole         `json:"role"`
+	SessionRequests int64            `json:"session_requests"`
+	SessionTokens   int64            `json:"session_tokens"`
 }
 
 // UserRole defines model for User.Role.
@@ -1207,6 +1495,19 @@ type UserBudget struct {
 	WindowSeconds int64            `json:"window_seconds"`
 }
 
+// UserCreate defines model for UserCreate.
+type UserCreate struct {
+	// Id Made from the name when it is left out. It cannot be changed later.
+	Id *ID `json:"id,omitempty"`
+
+	// Identity The value of the sign-in header which belongs to this user.
+	Identity *string     `json:"identity,omitempty"`
+	Name     DisplayName `json:"name"`
+
+	// Role `member` when it is left out.
+	Role *Role `json:"role,omitempty"`
+}
+
 // UserModelAccessRequest defines model for UserModelAccessRequest.
 type UserModelAccessRequest struct {
 	Rules []UserModelAccessRule `json:"rules"`
@@ -1238,6 +1539,14 @@ type UserPoolAccess struct {
 // UserPoolAccessAccess The user's access level and pause state. `allowed` is normal access. `waiting` means that another user has exclusive access.
 // Maintenance is reported separately in `maintenance` and rejects every request while enabled.
 type UserPoolAccessAccess string
+
+// UserUpdate defines model for UserUpdate.
+type UserUpdate struct {
+	// Identity The value of the sign-in header which belongs to this user. An empty one removes it.
+	Identity *string      `json:"identity,omitempty"`
+	Name     *DisplayName `json:"name,omitempty"`
+	Role     *Role        `json:"role,omitempty"`
+}
 
 // UserUsage defines model for UserUsage.
 type UserUsage struct {
@@ -1309,8 +1618,8 @@ type PruneModelParams struct {
 	Model ModelID `form:"model" json:"model"`
 }
 
-// AbortRequestsParams defines parameters for AbortRequests.
-type AbortRequestsParams struct {
+// CancelRunningRequestsParams defines parameters for CancelRunningRequests.
+type CancelRunningRequestsParams struct {
 	// Pool Optional pool ID. When omitted, cancels targeted requests across all pools.
 	Pool *ID `form:"pool,omitempty" json:"pool,omitempty"`
 }
@@ -1335,6 +1644,9 @@ type GetUsageParams struct {
 	TzOffsetMinutes *int          `form:"tz_offset_minutes,omitempty" json:"tz_offset_minutes,omitempty"`
 }
 
+// SetBudgetJSONRequestBody defines body for SetBudget for application/json ContentType.
+type SetBudgetJSONRequestBody = BudgetRequest
+
 // EnableMaintenanceJSONRequestBody defines body for EnableMaintenance for application/json ContentType.
 type EnableMaintenanceJSONRequestBody = MaintenanceRequest
 
@@ -1344,17 +1656,38 @@ type SetModelAccessJSONRequestBody = ModelAccessRequest
 // SetUserModelAccessJSONRequestBody defines body for SetUserModelAccess for application/json ContentType.
 type SetUserModelAccessJSONRequestBody = UserModelAccessRequest
 
+// SetModelDetailsJSONRequestBody defines body for SetModelDetails for application/json ContentType.
+type SetModelDetailsJSONRequestBody = ModelDetailsRequest
+
+// SetPoolJSONRequestBody defines body for SetPool for application/json ContentType.
+type SetPoolJSONRequestBody = PoolRequest
+
 // SetPoolCapacityJSONRequestBody defines body for SetPoolCapacity for application/json ContentType.
 type SetPoolCapacityJSONRequestBody = PoolCapacityRequest
 
-// RenameUserJSONRequestBody defines body for RenameUser for application/json ContentType.
-type RenameUserJSONRequestBody = RenameUserRequest
+// CreateUpstreamJSONRequestBody defines body for CreateUpstream for application/json ContentType.
+type CreateUpstreamJSONRequestBody = UpstreamCreate
+
+// TestUpstreamJSONRequestBody defines body for TestUpstream for application/json ContentType.
+type TestUpstreamJSONRequestBody = UpstreamTest
+
+// UpdateUpstreamJSONRequestBody defines body for UpdateUpstream for application/json ContentType.
+type UpdateUpstreamJSONRequestBody = UpstreamUpdate
+
+// CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
+type CreateUserJSONRequestBody = UserCreate
+
+// UpdateUserJSONRequestBody defines body for UpdateUser for application/json ContentType.
+type UpdateUserJSONRequestBody = UserUpdate
 
 // SetAccessLevelJSONRequestBody defines body for SetAccessLevel for application/json ContentType.
 type SetAccessLevelJSONRequestBody = AccessLevelRequest
 
 // SetBudgetEnforcedJSONRequestBody defines body for SetBudgetEnforced for application/json ContentType.
 type SetBudgetEnforcedJSONRequestBody = BudgetEnforcementRequest
+
+// CreateClientJSONRequestBody defines body for CreateClient for application/json ContentType.
+type CreateClientJSONRequestBody = ClientCreate
 
 // PauseUserJSONRequestBody defines body for PauseUser for application/json ContentType.
 type PauseUserJSONRequestBody = PauseRequest
@@ -1443,10 +1776,29 @@ type ClientInterface interface {
 	// Corresponds with GET /activity/{id} (the `GetActivity` operationId).
 	GetActivity(ctx context.Context, id int64, params *GetActivityParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeClientKey Revoke a runtime-created API key client belonging to any user.
+	// DeleteBudget Remove a budget.
 	//
-	// Corresponds with DELETE /clients/{id} (the `RevokeClientKey` operationId).
-	RevokeClientKey(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with DELETE /budgets/{budget} (the `DeleteBudget` operationId).
+	DeleteBudget(ctx context.Context, budget ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetBudgetWithBody Add or replace a budget.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /budgets/{budget} (the `SetBudget` operationId).
+	SetBudgetWithBody(ctx context.Context, budget ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetBudget Add or replace a budget.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /budgets/{budget} (the `SetBudget` operationId).
+	SetBudget(ctx context.Context, budget ID, body SetBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteClient Remove a client which was created in kapi, with its API key.
+	//
+	// Corresponds with DELETE /clients/{id} (the `DeleteClient` operationId).
+	DeleteClient(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetConfig Return the effective configuration with secrets redacted.
 	//
@@ -1515,10 +1867,48 @@ type ClientInterface interface {
 	// Corresponds with PATCH /models/access (the `SetUserModelAccess` operationId).
 	SetUserModelAccess(ctx context.Context, body SetUserModelAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SetModelDetailsWithBody Set the details of a model.
+	//
+	// They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+	// empty object removes all.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /models/details (the `SetModelDetails` operationId).
+	SetModelDetailsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetModelDetails Set the details of a model.
+	//
+	// They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+	// empty object removes all.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /models/details (the `SetModelDetails` operationId).
+	SetModelDetails(ctx context.Context, body SetModelDetailsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetOpenAPISpec This OpenAPI document.
 	//
 	// Corresponds with GET /openapi.yaml (the `GetOpenAPISpec` operationId).
 	GetOpenAPISpec(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetPoolWithBody Set the name and the limits of a pool.
+	//
+	// A pool exists as long as an upstream is in it, so it is not added or removed here.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /pools/{pool} (the `SetPool` operationId).
+	SetPoolWithBody(ctx context.Context, pool ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetPool Set the name and the limits of a pool.
+	//
+	// A pool exists as long as an upstream is in it, so it is not added or removed here.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /pools/{pool} (the `SetPool` operationId).
+	SetPool(ctx context.Context, pool ID, body SetPoolJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ResetPoolCapacity Reset a pool back to its configured capacity and queue limits.
 	//
@@ -1549,20 +1939,20 @@ type ClientInterface interface {
 	// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
 	SetPoolCapacity(ctx context.Context, pool ID, body SetPoolCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AbortRequests Cancel running requests.
+	// CancelRunningRequests Cancel running requests.
 	//
 	// Requests which wait in the queue are not canceled. Except during maintenance, the requests of
 	// users with `high` or `top` access keep running, or only those of the user with `exclusive` access.
 	//
-	// Corresponds with DELETE /requests (the `AbortRequests` operationId).
-	AbortRequests(ctx context.Context, params *AbortRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with DELETE /requests (the `CancelRunningRequests` operationId).
+	CancelRunningRequests(ctx context.Context, params *CancelRunningRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CancelRequest Cancel one in-flight or queued request.
 	//
 	// Corresponds with DELETE /requests/{id} (the `CancelRequest` operationId).
 	CancelRequest(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetSharedUsage Return server-redacted usage analytics suitable for peer comparisons.
+	// GetSharedUsage Return redacted usage analytics suitable for peer comparisons.
 	//
 	// Omits client names, per-request timestamps, pause states and reasons, other users' denials,
 	// and reference costs. When `user` is supplied and matches a configured user, `self` carries
@@ -1577,35 +1967,104 @@ type ClientInterface interface {
 	// Corresponds with GET /status (the `GetStatus` operationId).
 	GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateUpstreamWithBody Add an upstream.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /upstreams (the `CreateUpstream` operationId).
+	CreateUpstreamWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateUpstream Add an upstream.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /upstreams (the `CreateUpstream` operationId).
+	CreateUpstream(ctx context.Context, body CreateUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TestUpstreamWithBody Try to connect to an upstream without adding it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /upstreams/test (the `TestUpstream` operationId).
+	TestUpstreamWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TestUpstream Try to connect to an upstream without adding it.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /upstreams/test (the `TestUpstream` operationId).
+	TestUpstream(ctx context.Context, body TestUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteUpstream Remove an upstream and everything which is saved about its models.
+	//
+	// Running requests to the upstream are canceled.
+	//
+	// Corresponds with DELETE /upstreams/{upstream} (the `DeleteUpstream` operationId).
+	DeleteUpstream(ctx context.Context, upstream ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateUpstreamWithBody Change an upstream.
+	//
+	// Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+	// without a new `api_key` removes it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /upstreams/{upstream} (the `UpdateUpstream` operationId).
+	UpdateUpstreamWithBody(ctx context.Context, upstream ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateUpstream Change an upstream.
+	//
+	// Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+	// without a new `api_key` removes it.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /upstreams/{upstream} (the `UpdateUpstream` operationId).
+	UpdateUpstream(ctx context.Context, upstream ID, body UpdateUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetUsage Return aggregated usage, speed, latency, and denial analytics for a time window.
 	//
 	// Corresponds with GET /usage (the `GetUsage` operationId).
 	GetUsage(ctx context.Context, params *GetUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DeleteUser Remove an auto-provisioned user and its owned runtime state.
+	// CreateUserWithBody Add a user.
 	//
-	// Static users declared in config cannot be removed and return 409.
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /users (the `CreateUser` operationId).
+	CreateUserWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateUser Add a user.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /users (the `CreateUser` operationId).
+	CreateUser(ctx context.Context, body CreateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteUser Remove a user with their API keys and everything which is saved about them.
+	//
+	// Running requests of the user are canceled.
 	//
 	// Corresponds with DELETE /users/{user} (the `DeleteUser` operationId).
 	DeleteUser(ctx context.Context, user UserID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameUserWithBody Rename an auto-provisioned user.
+	// UpdateUserWithBody Change a user.
 	//
-	// Static users declared in config cannot be renamed and return 409.
+	// Fields which are left out stay as they are.
 	//
 	// Takes any type of body and a specified content type.
 	//
-	// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
-	RenameUserWithBody(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PATCH /users/{user} (the `UpdateUser` operationId).
+	UpdateUserWithBody(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameUser Rename an auto-provisioned user.
+	// UpdateUser Change a user.
 	//
-	// Static users declared in config cannot be renamed and return 409.
+	// Fields which are left out stay as they are.
 	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
-	RenameUser(ctx context.Context, user UserID, body RenameUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PATCH /users/{user} (the `UpdateUser` operationId).
+	UpdateUser(ctx context.Context, user UserID, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetAccessLevelWithBody Set the access level of a user in a pool.
 	//
@@ -1660,6 +2119,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /users/{user}/budgets/{budget} (the `SetBudgetEnforced` operationId).
 	SetBudgetEnforced(ctx context.Context, user UserID, budget ID, body SetBudgetEnforcedJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateClientWithBody Add a client with a new API key to a user.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /users/{user}/clients (the `CreateClient` operationId).
+	CreateClientWithBody(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateClient Add a client with a new API key to a user.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /users/{user}/clients (the `CreateClient` operationId).
+	CreateClient(ctx context.Context, user UserID, body CreateClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ResumeUser End a user's pause.
 	//
@@ -1723,11 +2196,60 @@ func (c *ControlClient) GetActivity(ctx context.Context, id int64, params *GetAc
 	return c.Client.Do(req)
 }
 
-// RevokeClientKey Revoke a runtime-created API key client belonging to any user.
+// DeleteBudget Remove a budget.
 //
-// Corresponds with DELETE /clients/{id} (the `RevokeClientKey` operationId).
-func (c *ControlClient) RevokeClientKey(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRevokeClientKeyRequest(c.Server, id)
+// Corresponds with DELETE /budgets/{budget} (the `DeleteBudget` operationId).
+func (c *ControlClient) DeleteBudget(ctx context.Context, budget ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteBudgetRequest(c.Server, budget)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetBudgetWithBody Add or replace a budget.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /budgets/{budget} (the `SetBudget` operationId).
+func (c *ControlClient) SetBudgetWithBody(ctx context.Context, budget ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetBudgetRequestWithBody(c.Server, budget, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetBudget Add or replace a budget.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /budgets/{budget} (the `SetBudget` operationId).
+func (c *ControlClient) SetBudget(ctx context.Context, budget ID, body SetBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetBudgetRequest(c.Server, budget, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteClient Remove a client which was created in kapi, with its API key.
+//
+// Corresponds with DELETE /clients/{id} (the `DeleteClient` operationId).
+func (c *ControlClient) DeleteClient(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteClientRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1895,11 +2417,89 @@ func (c *ControlClient) SetUserModelAccess(ctx context.Context, body SetUserMode
 	return c.Client.Do(req)
 }
 
+// SetModelDetailsWithBody Set the details of a model.
+//
+// They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+// empty object removes all.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /models/details (the `SetModelDetails` operationId).
+func (c *ControlClient) SetModelDetailsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetModelDetailsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetModelDetails Set the details of a model.
+//
+// They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+// empty object removes all.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /models/details (the `SetModelDetails` operationId).
+func (c *ControlClient) SetModelDetails(ctx context.Context, body SetModelDetailsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetModelDetailsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetOpenAPISpec This OpenAPI document.
 //
 // Corresponds with GET /openapi.yaml (the `GetOpenAPISpec` operationId).
 func (c *ControlClient) GetOpenAPISpec(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetOpenAPISpecRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetPoolWithBody Set the name and the limits of a pool.
+//
+// A pool exists as long as an upstream is in it, so it is not added or removed here.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /pools/{pool} (the `SetPool` operationId).
+func (c *ControlClient) SetPoolWithBody(ctx context.Context, pool ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetPoolRequestWithBody(c.Server, pool, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetPool Set the name and the limits of a pool.
+//
+// A pool exists as long as an upstream is in it, so it is not added or removed here.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /pools/{pool} (the `SetPool` operationId).
+func (c *ControlClient) SetPool(ctx context.Context, pool ID, body SetPoolJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetPoolRequest(c.Server, pool, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1969,14 +2569,14 @@ func (c *ControlClient) SetPoolCapacity(ctx context.Context, pool ID, body SetPo
 	return c.Client.Do(req)
 }
 
-// AbortRequests Cancel running requests.
+// CancelRunningRequests Cancel running requests.
 //
 // Requests which wait in the queue are not canceled. Except during maintenance, the requests of
 // users with `high` or `top` access keep running, or only those of the user with `exclusive` access.
 //
-// Corresponds with DELETE /requests (the `AbortRequests` operationId).
-func (c *ControlClient) AbortRequests(ctx context.Context, params *AbortRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAbortRequestsRequest(c.Server, params)
+// Corresponds with DELETE /requests (the `CancelRunningRequests` operationId).
+func (c *ControlClient) CancelRunningRequests(ctx context.Context, params *CancelRunningRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelRunningRequestsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -2002,7 +2602,7 @@ func (c *ControlClient) CancelRequest(ctx context.Context, id int64, reqEditors 
 	return c.Client.Do(req)
 }
 
-// GetSharedUsage Return server-redacted usage analytics suitable for peer comparisons.
+// GetSharedUsage Return redacted usage analytics suitable for peer comparisons.
 //
 // Omits client names, per-request timestamps, pause states and reasons, other users' denials,
 // and reference costs. When `user` is supplied and matches a configured user, `self` carries
@@ -2037,6 +2637,131 @@ func (c *ControlClient) GetStatus(ctx context.Context, reqEditors ...RequestEdit
 	return c.Client.Do(req)
 }
 
+// CreateUpstreamWithBody Add an upstream.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /upstreams (the `CreateUpstream` operationId).
+func (c *ControlClient) CreateUpstreamWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateUpstreamRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateUpstream Add an upstream.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /upstreams (the `CreateUpstream` operationId).
+func (c *ControlClient) CreateUpstream(ctx context.Context, body CreateUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateUpstreamRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestUpstreamWithBody Try to connect to an upstream without adding it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /upstreams/test (the `TestUpstream` operationId).
+func (c *ControlClient) TestUpstreamWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestUpstreamRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestUpstream Try to connect to an upstream without adding it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /upstreams/test (the `TestUpstream` operationId).
+func (c *ControlClient) TestUpstream(ctx context.Context, body TestUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestUpstreamRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteUpstream Remove an upstream and everything which is saved about its models.
+//
+// Running requests to the upstream are canceled.
+//
+// Corresponds with DELETE /upstreams/{upstream} (the `DeleteUpstream` operationId).
+func (c *ControlClient) DeleteUpstream(ctx context.Context, upstream ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteUpstreamRequest(c.Server, upstream)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateUpstreamWithBody Change an upstream.
+//
+// Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+// without a new `api_key` removes it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /upstreams/{upstream} (the `UpdateUpstream` operationId).
+func (c *ControlClient) UpdateUpstreamWithBody(ctx context.Context, upstream ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateUpstreamRequestWithBody(c.Server, upstream, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateUpstream Change an upstream.
+//
+// Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+// without a new `api_key` removes it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /upstreams/{upstream} (the `UpdateUpstream` operationId).
+func (c *ControlClient) UpdateUpstream(ctx context.Context, upstream ID, body UpdateUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateUpstreamRequest(c.Server, upstream, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetUsage Return aggregated usage, speed, latency, and denial analytics for a time window.
 //
 // Corresponds with GET /usage (the `GetUsage` operationId).
@@ -2052,9 +2777,43 @@ func (c *ControlClient) GetUsage(ctx context.Context, params *GetUsageParams, re
 	return c.Client.Do(req)
 }
 
-// DeleteUser Remove an auto-provisioned user and its owned runtime state.
+// CreateUserWithBody Add a user.
 //
-// Static users declared in config cannot be removed and return 409.
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /users (the `CreateUser` operationId).
+func (c *ControlClient) CreateUserWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateUserRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateUser Add a user.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /users (the `CreateUser` operationId).
+func (c *ControlClient) CreateUser(ctx context.Context, body CreateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateUserRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteUser Remove a user with their API keys and everything which is saved about them.
+//
+// Running requests of the user are canceled.
 //
 // Corresponds with DELETE /users/{user} (the `DeleteUser` operationId).
 func (c *ControlClient) DeleteUser(ctx context.Context, user UserID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2069,15 +2828,15 @@ func (c *ControlClient) DeleteUser(ctx context.Context, user UserID, reqEditors 
 	return c.Client.Do(req)
 }
 
-// RenameUserWithBody Rename an auto-provisioned user.
+// UpdateUserWithBody Change a user.
 //
-// Static users declared in config cannot be renamed and return 409.
+// Fields which are left out stay as they are.
 //
 // Takes any type of body and a specified content type.
 //
-// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
-func (c *ControlClient) RenameUserWithBody(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRenameUserRequestWithBody(c.Server, user, contentType, body)
+// Corresponds with PATCH /users/{user} (the `UpdateUser` operationId).
+func (c *ControlClient) UpdateUserWithBody(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateUserRequestWithBody(c.Server, user, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2088,15 +2847,15 @@ func (c *ControlClient) RenameUserWithBody(ctx context.Context, user UserID, con
 	return c.Client.Do(req)
 }
 
-// RenameUser Rename an auto-provisioned user.
+// UpdateUser Change a user.
 //
-// Static users declared in config cannot be renamed and return 409.
+// Fields which are left out stay as they are.
 //
 // Takes a body of the `application/json` content type.
 //
-// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
-func (c *ControlClient) RenameUser(ctx context.Context, user UserID, body RenameUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRenameUserRequest(c.Server, user, body)
+// Corresponds with PATCH /users/{user} (the `UpdateUser` operationId).
+func (c *ControlClient) UpdateUser(ctx context.Context, user UserID, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateUserRequest(c.Server, user, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2201,6 +2960,40 @@ func (c *ControlClient) SetBudgetEnforcedWithBody(ctx context.Context, user User
 // Corresponds with PUT /users/{user}/budgets/{budget} (the `SetBudgetEnforced` operationId).
 func (c *ControlClient) SetBudgetEnforced(ctx context.Context, user UserID, budget ID, body SetBudgetEnforcedJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetBudgetEnforcedRequest(c.Server, user, budget, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateClientWithBody Add a client with a new API key to a user.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /users/{user}/clients (the `CreateClient` operationId).
+func (c *ControlClient) CreateClientWithBody(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateClientRequestWithBody(c.Server, user, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateClient Add a client with a new API key to a user.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /users/{user}/clients (the `CreateClient` operationId).
+func (c *ControlClient) CreateClient(ctx context.Context, user UserID, body CreateClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateClientRequest(c.Server, user, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2553,8 +3346,89 @@ func NewGetActivityRequest(server string, id int64, params *GetActivityParams) (
 	return req, nil
 }
 
-// NewRevokeClientKeyRequest constructs an http.Request for the RevokeClientKey method
-func NewRevokeClientKeyRequest(server string, id ID) (*http.Request, error) {
+// NewDeleteBudgetRequest constructs an http.Request for the DeleteBudget method
+func NewDeleteBudgetRequest(server string, budget ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "budget", budget, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/budgets/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetBudgetRequest calls the generic SetBudget builder with application/json body
+func NewSetBudgetRequest(server string, budget ID, body SetBudgetJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetBudgetRequestWithBody(server, budget, "application/json", bodyReader)
+}
+
+// NewSetBudgetRequestWithBody constructs an http.Request for the SetBudget method, with any body, and a specified content type
+func NewSetBudgetRequestWithBody(server string, budget ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "budget", budget, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/budgets/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteClientRequest constructs an http.Request for the DeleteClient method
+func NewDeleteClientRequest(server string, id ID) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2811,6 +3685,46 @@ func NewSetUserModelAccessRequestWithBody(server string, contentType string, bod
 	return req, nil
 }
 
+// NewSetModelDetailsRequest calls the generic SetModelDetails builder with application/json body
+func NewSetModelDetailsRequest(server string, body SetModelDetailsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetModelDetailsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetModelDetailsRequestWithBody constructs an http.Request for the SetModelDetails method, with any body, and a specified content type
+func NewSetModelDetailsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/models/details"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetOpenAPISpecRequest constructs an http.Request for the GetOpenAPISpec method
 func NewGetOpenAPISpecRequest(server string) (*http.Request, error) {
 	var err error
@@ -2834,6 +3748,53 @@ func NewGetOpenAPISpecRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewSetPoolRequest calls the generic SetPool builder with application/json body
+func NewSetPoolRequest(server string, pool ID, body SetPoolJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetPoolRequestWithBody(server, pool, "application/json", bodyReader)
+}
+
+// NewSetPoolRequestWithBody constructs an http.Request for the SetPool method, with any body, and a specified content type
+func NewSetPoolRequestWithBody(server string, pool ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "pool", pool, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/pools/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -2919,8 +3880,8 @@ func NewSetPoolCapacityRequestWithBody(server string, pool ID, contentType strin
 	return req, nil
 }
 
-// NewAbortRequestsRequest constructs an http.Request for the AbortRequests method
-func NewAbortRequestsRequest(server string, params *AbortRequestsParams) (*http.Request, error) {
+// NewCancelRunningRequestsRequest constructs an http.Request for the CancelRunningRequests method
+func NewCancelRunningRequestsRequest(server string, params *CancelRunningRequestsParams) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -3112,6 +4073,167 @@ func NewGetStatusRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewCreateUpstreamRequest calls the generic CreateUpstream builder with application/json body
+func NewCreateUpstreamRequest(server string, body CreateUpstreamJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateUpstreamRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateUpstreamRequestWithBody constructs an http.Request for the CreateUpstream method, with any body, and a specified content type
+func NewCreateUpstreamRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/upstreams"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewTestUpstreamRequest calls the generic TestUpstream builder with application/json body
+func NewTestUpstreamRequest(server string, body TestUpstreamJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewTestUpstreamRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewTestUpstreamRequestWithBody constructs an http.Request for the TestUpstream method, with any body, and a specified content type
+func NewTestUpstreamRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/upstreams/test"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteUpstreamRequest constructs an http.Request for the DeleteUpstream method
+func NewDeleteUpstreamRequest(server string, upstream ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "upstream", upstream, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/upstreams/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateUpstreamRequest calls the generic UpdateUpstream builder with application/json body
+func NewUpdateUpstreamRequest(server string, upstream ID, body UpdateUpstreamJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateUpstreamRequestWithBody(server, upstream, "application/json", bodyReader)
+}
+
+// NewUpdateUpstreamRequestWithBody constructs an http.Request for the UpdateUpstream method, with any body, and a specified content type
+func NewUpdateUpstreamRequestWithBody(server string, upstream ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "upstream", upstream, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/upstreams/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetUsageRequest constructs an http.Request for the GetUsage method
 func NewGetUsageRequest(server string, params *GetUsageParams) (*http.Request, error) {
 	var err error
@@ -3262,6 +4384,46 @@ func NewGetUsageRequest(server string, params *GetUsageParams) (*http.Request, e
 	return req, nil
 }
 
+// NewCreateUserRequest calls the generic CreateUser builder with application/json body
+func NewCreateUserRequest(server string, body CreateUserJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateUserRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateUserRequestWithBody constructs an http.Request for the CreateUser method, with any body, and a specified content type
+func NewCreateUserRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/users"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteUserRequest constructs an http.Request for the DeleteUser method
 func NewDeleteUserRequest(server string, user UserID) (*http.Request, error) {
 	var err error
@@ -3296,19 +4458,19 @@ func NewDeleteUserRequest(server string, user UserID) (*http.Request, error) {
 	return req, nil
 }
 
-// NewRenameUserRequest calls the generic RenameUser builder with application/json body
-func NewRenameUserRequest(server string, user UserID, body RenameUserJSONRequestBody) (*http.Request, error) {
+// NewUpdateUserRequest calls the generic UpdateUser builder with application/json body
+func NewUpdateUserRequest(server string, user UserID, body UpdateUserJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewRenameUserRequestWithBody(server, user, "application/json", bodyReader)
+	return NewUpdateUserRequestWithBody(server, user, "application/json", bodyReader)
 }
 
-// NewRenameUserRequestWithBody constructs an http.Request for the RenameUser method, with any body, and a specified content type
-func NewRenameUserRequestWithBody(server string, user UserID, contentType string, body io.Reader) (*http.Request, error) {
+// NewUpdateUserRequestWithBody constructs an http.Request for the UpdateUser method, with any body, and a specified content type
+func NewUpdateUserRequestWithBody(server string, user UserID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -3469,6 +4631,53 @@ func NewSetBudgetEnforcedRequestWithBody(server string, user UserID, budget ID, 
 	}
 
 	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCreateClientRequest calls the generic CreateClient builder with application/json body
+func NewCreateClientRequest(server string, user UserID, body CreateClientJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateClientRequestWithBody(server, user, "application/json", bodyReader)
+}
+
+// NewCreateClientRequestWithBody constructs an http.Request for the CreateClient method, with any body, and a specified content type
+func NewCreateClientRequestWithBody(server string, user UserID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "user", user, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/users/" + pathParam0 + "/clients"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -3651,12 +4860,33 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /activity/{id} (the `GetActivity` operationId).
 	GetActivityWithResponse(ctx context.Context, id int64, params *GetActivityParams, reqEditors ...RequestEditorFn) (*GetActivityHTTPResponse, error)
 
-	// RevokeClientKeyWithResponse Revoke a runtime-created API key client belonging to any user.
+	// DeleteBudgetWithResponse Remove a budget.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with DELETE /clients/{id} (the `RevokeClientKey` operationId).
-	RevokeClientKeyWithResponse(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*RevokeClientKeyHTTPResponse, error)
+	// Corresponds with DELETE /budgets/{budget} (the `DeleteBudget` operationId).
+	DeleteBudgetWithResponse(ctx context.Context, budget ID, reqEditors ...RequestEditorFn) (*DeleteBudgetHTTPResponse, error)
+
+	// SetBudgetWithBodyWithResponse Add or replace a budget.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /budgets/{budget} (the `SetBudget` operationId).
+	SetBudgetWithBodyWithResponse(ctx context.Context, budget ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetBudgetHTTPResponse, error)
+
+	// SetBudgetWithResponse Add or replace a budget.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /budgets/{budget} (the `SetBudget` operationId).
+	SetBudgetWithResponse(ctx context.Context, budget ID, body SetBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*SetBudgetHTTPResponse, error)
+
+	// DeleteClientWithResponse Remove a client which was created in kapi, with its API key.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /clients/{id} (the `DeleteClient` operationId).
+	DeleteClientWithResponse(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*DeleteClientHTTPResponse, error)
 
 	// GetConfigWithResponse Return the effective configuration with secrets redacted.
 	//
@@ -3731,12 +4961,50 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /models/access (the `SetUserModelAccess` operationId).
 	SetUserModelAccessWithResponse(ctx context.Context, body SetUserModelAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetUserModelAccessHTTPResponse, error)
 
+	// SetModelDetailsWithBodyWithResponse Set the details of a model.
+	//
+	// They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+	// empty object removes all.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /models/details (the `SetModelDetails` operationId).
+	SetModelDetailsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetModelDetailsHTTPResponse, error)
+
+	// SetModelDetailsWithResponse Set the details of a model.
+	//
+	// They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+	// empty object removes all.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /models/details (the `SetModelDetails` operationId).
+	SetModelDetailsWithResponse(ctx context.Context, body SetModelDetailsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetModelDetailsHTTPResponse, error)
+
 	// GetOpenAPISpecWithResponse This OpenAPI document.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /openapi.yaml (the `GetOpenAPISpec` operationId).
 	GetOpenAPISpecWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOpenAPISpecHTTPResponse, error)
+
+	// SetPoolWithBodyWithResponse Set the name and the limits of a pool.
+	//
+	// A pool exists as long as an upstream is in it, so it is not added or removed here.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /pools/{pool} (the `SetPool` operationId).
+	SetPoolWithBodyWithResponse(ctx context.Context, pool ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetPoolHTTPResponse, error)
+
+	// SetPoolWithResponse Set the name and the limits of a pool.
+	//
+	// A pool exists as long as an upstream is in it, so it is not added or removed here.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /pools/{pool} (the `SetPool` operationId).
+	SetPoolWithResponse(ctx context.Context, pool ID, body SetPoolJSONRequestBody, reqEditors ...RequestEditorFn) (*SetPoolHTTPResponse, error)
 
 	// ResetPoolCapacityWithResponse Reset a pool back to its configured capacity and queue limits.
 	//
@@ -3769,15 +5037,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /pools/{pool}/capacity (the `SetPoolCapacity` operationId).
 	SetPoolCapacityWithResponse(ctx context.Context, pool ID, body SetPoolCapacityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetPoolCapacityHTTPResponse, error)
 
-	// AbortRequestsWithResponse Cancel running requests.
+	// CancelRunningRequestsWithResponse Cancel running requests.
 	//
 	// Requests which wait in the queue are not canceled. Except during maintenance, the requests of
 	// users with `high` or `top` access keep running, or only those of the user with `exclusive` access.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with DELETE /requests (the `AbortRequests` operationId).
-	AbortRequestsWithResponse(ctx context.Context, params *AbortRequestsParams, reqEditors ...RequestEditorFn) (*AbortRequestsHTTPResponse, error)
+	// Corresponds with DELETE /requests (the `CancelRunningRequests` operationId).
+	CancelRunningRequestsWithResponse(ctx context.Context, params *CancelRunningRequestsParams, reqEditors ...RequestEditorFn) (*CancelRunningRequestsHTTPResponse, error)
 
 	// CancelRequestWithResponse Cancel one in-flight or queued request.
 	//
@@ -3786,7 +5054,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /requests/{id} (the `CancelRequest` operationId).
 	CancelRequestWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*CancelRequestHTTPResponse, error)
 
-	// GetSharedUsageWithResponse Return server-redacted usage analytics suitable for peer comparisons.
+	// GetSharedUsageWithResponse Return redacted usage analytics suitable for peer comparisons.
 	//
 	// Omits client names, per-request timestamps, pause states and reasons, other users' denials,
 	// and reference costs. When `user` is supplied and matches a configured user, `self` carries
@@ -3805,6 +5073,63 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /status (the `GetStatus` operationId).
 	GetStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStatusHTTPResponse, error)
 
+	// CreateUpstreamWithBodyWithResponse Add an upstream.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /upstreams (the `CreateUpstream` operationId).
+	CreateUpstreamWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateUpstreamHTTPResponse, error)
+
+	// CreateUpstreamWithResponse Add an upstream.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /upstreams (the `CreateUpstream` operationId).
+	CreateUpstreamWithResponse(ctx context.Context, body CreateUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateUpstreamHTTPResponse, error)
+
+	// TestUpstreamWithBodyWithResponse Try to connect to an upstream without adding it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /upstreams/test (the `TestUpstream` operationId).
+	TestUpstreamWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TestUpstreamHTTPResponse, error)
+
+	// TestUpstreamWithResponse Try to connect to an upstream without adding it.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /upstreams/test (the `TestUpstream` operationId).
+	TestUpstreamWithResponse(ctx context.Context, body TestUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*TestUpstreamHTTPResponse, error)
+
+	// DeleteUpstreamWithResponse Remove an upstream and everything which is saved about its models.
+	//
+	// Running requests to the upstream are canceled.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /upstreams/{upstream} (the `DeleteUpstream` operationId).
+	DeleteUpstreamWithResponse(ctx context.Context, upstream ID, reqEditors ...RequestEditorFn) (*DeleteUpstreamHTTPResponse, error)
+
+	// UpdateUpstreamWithBodyWithResponse Change an upstream.
+	//
+	// Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+	// without a new `api_key` removes it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /upstreams/{upstream} (the `UpdateUpstream` operationId).
+	UpdateUpstreamWithBodyWithResponse(ctx context.Context, upstream ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateUpstreamHTTPResponse, error)
+
+	// UpdateUpstreamWithResponse Change an upstream.
+	//
+	// Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+	// without a new `api_key` removes it.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /upstreams/{upstream} (the `UpdateUpstream` operationId).
+	UpdateUpstreamWithResponse(ctx context.Context, upstream ID, body UpdateUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateUpstreamHTTPResponse, error)
+
 	// GetUsageWithResponse Return aggregated usage, speed, latency, and denial analytics for a time window.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -3812,32 +5137,46 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /usage (the `GetUsage` operationId).
 	GetUsageWithResponse(ctx context.Context, params *GetUsageParams, reqEditors ...RequestEditorFn) (*GetUsageHTTPResponse, error)
 
-	// DeleteUserWithResponse Remove an auto-provisioned user and its owned runtime state.
+	// CreateUserWithBodyWithResponse Add a user.
 	//
-	// Static users declared in config cannot be removed and return 409.
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /users (the `CreateUser` operationId).
+	CreateUserWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateUserHTTPResponse, error)
+
+	// CreateUserWithResponse Add a user.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /users (the `CreateUser` operationId).
+	CreateUserWithResponse(ctx context.Context, body CreateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateUserHTTPResponse, error)
+
+	// DeleteUserWithResponse Remove a user with their API keys and everything which is saved about them.
+	//
+	// Running requests of the user are canceled.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /users/{user} (the `DeleteUser` operationId).
 	DeleteUserWithResponse(ctx context.Context, user UserID, reqEditors ...RequestEditorFn) (*DeleteUserHTTPResponse, error)
 
-	// RenameUserWithBodyWithResponse Rename an auto-provisioned user.
+	// UpdateUserWithBodyWithResponse Change a user.
 	//
-	// Static users declared in config cannot be renamed and return 409.
+	// Fields which are left out stay as they are.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
-	RenameUserWithBodyWithResponse(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameUserHTTPResponse, error)
+	// Corresponds with PATCH /users/{user} (the `UpdateUser` operationId).
+	UpdateUserWithBodyWithResponse(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateUserHTTPResponse, error)
 
-	// RenameUserWithResponse Rename an auto-provisioned user.
+	// UpdateUserWithResponse Change a user.
 	//
-	// Static users declared in config cannot be renamed and return 409.
+	// Fields which are left out stay as they are.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
-	RenameUserWithResponse(ctx context.Context, user UserID, body RenameUserJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameUserHTTPResponse, error)
+	// Corresponds with PATCH /users/{user} (the `UpdateUser` operationId).
+	UpdateUserWithResponse(ctx context.Context, user UserID, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateUserHTTPResponse, error)
 
 	// SetAccessLevelWithBodyWithResponse Set the access level of a user in a pool.
 	//
@@ -3894,6 +5233,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /users/{user}/budgets/{budget} (the `SetBudgetEnforced` operationId).
 	SetBudgetEnforcedWithResponse(ctx context.Context, user UserID, budget ID, body SetBudgetEnforcedJSONRequestBody, reqEditors ...RequestEditorFn) (*SetBudgetEnforcedHTTPResponse, error)
+
+	// CreateClientWithBodyWithResponse Add a client with a new API key to a user.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /users/{user}/clients (the `CreateClient` operationId).
+	CreateClientWithBodyWithResponse(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateClientHTTPResponse, error)
+
+	// CreateClientWithResponse Add a client with a new API key to a user.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /users/{user}/clients (the `CreateClient` operationId).
+	CreateClientWithResponse(ctx context.Context, user UserID, body CreateClientJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateClientHTTPResponse, error)
 
 	// ResumeUserWithResponse End a user's pause.
 	//
@@ -4034,7 +5387,110 @@ func (r GetActivityHTTPResponse) ContentType() string {
 	return ""
 }
 
-type RevokeClientKeyHTTPResponse struct {
+type DeleteBudgetHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DeleteBudgetHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteBudgetHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteBudgetHTTPResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteBudgetHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteBudgetHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteBudgetHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteBudgetHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetBudgetHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetBudgetHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetBudgetHTTPResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r SetBudgetHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetBudgetHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetBudgetHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetBudgetHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteClientHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON400 the response for an HTTP 400 `application/json` response
@@ -4044,22 +5500,22 @@ type RevokeClientKeyHTTPResponse struct {
 }
 
 // GetJSON400 returns the response for an HTTP 400 `application/json` response
-func (r RevokeClientKeyHTTPResponse) GetJSON400() *BadRequest {
+func (r DeleteClientHTTPResponse) GetJSON400() *BadRequest {
 	return r.JSON400
 }
 
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r RevokeClientKeyHTTPResponse) GetJSON404() *NotFound {
+func (r DeleteClientHTTPResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
 // GetBody returns the raw response body bytes
-func (r RevokeClientKeyHTTPResponse) GetBody() []byte {
+func (r DeleteClientHTTPResponse) GetBody() []byte {
 	return r.Body
 }
 
 // Status returns HTTPResponse.Status
-func (r RevokeClientKeyHTTPResponse) Status() string {
+func (r DeleteClientHTTPResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -4067,7 +5523,7 @@ func (r RevokeClientKeyHTTPResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r RevokeClientKeyHTTPResponse) StatusCode() int {
+func (r DeleteClientHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -4075,7 +5531,7 @@ func (r RevokeClientKeyHTTPResponse) StatusCode() int {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RevokeClientKeyHTTPResponse) ContentType() string {
+func (r DeleteClientHTTPResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4349,6 +5805,61 @@ func (r SetUserModelAccessHTTPResponse) ContentType() string {
 	return ""
 }
 
+type SetModelDetailsHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetModelDetailsHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetModelDetailsHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetModelDetailsHTTPResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r SetModelDetailsHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetModelDetailsHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetModelDetailsHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetModelDetailsHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetOpenAPISpecHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4384,6 +5895,61 @@ func (r GetOpenAPISpecHTTPResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetOpenAPISpecHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetPoolHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetPoolHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetPoolHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetPoolHTTPResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r SetPoolHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetPoolHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetPoolHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetPoolHTTPResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4486,11 +6052,11 @@ func (r SetPoolCapacityHTTPResponse) ContentType() string {
 	return ""
 }
 
-type AbortRequestsHTTPResponse struct {
+type CancelRunningRequestsHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *AbortRequestsResponse
+	JSON200 *CancelRunningRequestsResponse
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *BadRequest
 	// JSON404 the response for an HTTP 404 `application/json` response
@@ -4498,27 +6064,27 @@ type AbortRequestsHTTPResponse struct {
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r AbortRequestsHTTPResponse) GetJSON200() *AbortRequestsResponse {
+func (r CancelRunningRequestsHTTPResponse) GetJSON200() *CancelRunningRequestsResponse {
 	return r.JSON200
 }
 
 // GetJSON400 returns the response for an HTTP 400 `application/json` response
-func (r AbortRequestsHTTPResponse) GetJSON400() *BadRequest {
+func (r CancelRunningRequestsHTTPResponse) GetJSON400() *BadRequest {
 	return r.JSON400
 }
 
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r AbortRequestsHTTPResponse) GetJSON404() *NotFound {
+func (r CancelRunningRequestsHTTPResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
 // GetBody returns the raw response body bytes
-func (r AbortRequestsHTTPResponse) GetBody() []byte {
+func (r CancelRunningRequestsHTTPResponse) GetBody() []byte {
 	return r.Body
 }
 
 // Status returns HTTPResponse.Status
-func (r AbortRequestsHTTPResponse) Status() string {
+func (r CancelRunningRequestsHTTPResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -4526,7 +6092,7 @@ func (r AbortRequestsHTTPResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r AbortRequestsHTTPResponse) StatusCode() int {
+func (r CancelRunningRequestsHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -4534,7 +6100,7 @@ func (r AbortRequestsHTTPResponse) StatusCode() int {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r AbortRequestsHTTPResponse) ContentType() string {
+func (r CancelRunningRequestsHTTPResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4685,6 +6251,219 @@ func (r GetStatusHTTPResponse) ContentType() string {
 	return ""
 }
 
+type CreateUpstreamHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CreatedObject
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateUpstreamHTTPResponse) GetJSON201() *CreatedObject {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateUpstreamHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateUpstreamHTTPResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateUpstreamHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateUpstreamHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateUpstreamHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateUpstreamHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type TestUpstreamHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UpstreamTestResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TestUpstreamHTTPResponse) GetJSON200() *UpstreamTestResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r TestUpstreamHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetBody returns the raw response body bytes
+func (r TestUpstreamHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TestUpstreamHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TestUpstreamHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestUpstreamHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteUpstreamHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DeleteUpstreamHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteUpstreamHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteUpstreamHTTPResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteUpstreamHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteUpstreamHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteUpstreamHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteUpstreamHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateUpstreamHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateUpstreamHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateUpstreamHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateUpstreamHTTPResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateUpstreamHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateUpstreamHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateUpstreamHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateUpstreamHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetUsageHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4727,6 +6506,61 @@ func (r GetUsageHTTPResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetUsageHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateUserHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CreatedObject
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateUserHTTPResponse) GetJSON201() *CreatedObject {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateUserHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateUserHTTPResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateUserHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateUserHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateUserHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateUserHTTPResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4788,11 +6622,9 @@ func (r DeleteUserHTTPResponse) ContentType() string {
 	return ""
 }
 
-type RenameUserHTTPResponse struct {
+type UpdateUserHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *RenameUserResponse
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *BadRequest
 	// JSON404 the response for an HTTP 404 `application/json` response
@@ -4801,33 +6633,28 @@ type RenameUserHTTPResponse struct {
 	JSON409 *Conflict
 }
 
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r RenameUserHTTPResponse) GetJSON200() *RenameUserResponse {
-	return r.JSON200
-}
-
 // GetJSON400 returns the response for an HTTP 400 `application/json` response
-func (r RenameUserHTTPResponse) GetJSON400() *BadRequest {
+func (r UpdateUserHTTPResponse) GetJSON400() *BadRequest {
 	return r.JSON400
 }
 
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r RenameUserHTTPResponse) GetJSON404() *NotFound {
+func (r UpdateUserHTTPResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
-func (r RenameUserHTTPResponse) GetJSON409() *Conflict {
+func (r UpdateUserHTTPResponse) GetJSON409() *Conflict {
 	return r.JSON409
 }
 
 // GetBody returns the raw response body bytes
-func (r RenameUserHTTPResponse) GetBody() []byte {
+func (r UpdateUserHTTPResponse) GetBody() []byte {
 	return r.Body
 }
 
 // Status returns HTTPResponse.Status
-func (r RenameUserHTTPResponse) Status() string {
+func (r UpdateUserHTTPResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -4835,7 +6662,7 @@ func (r RenameUserHTTPResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r RenameUserHTTPResponse) StatusCode() int {
+func (r UpdateUserHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -4843,7 +6670,7 @@ func (r RenameUserHTTPResponse) StatusCode() int {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RenameUserHTTPResponse) ContentType() string {
+func (r UpdateUserHTTPResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4981,6 +6808,61 @@ func (r SetBudgetEnforcedHTTPResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetBudgetEnforcedHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateClientHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ClientWithKey
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateClientHTTPResponse) GetJSON201() *ClientWithKey {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateClientHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateClientHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateClientHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateClientHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateClientHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateClientHTTPResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -5157,17 +7039,56 @@ func (c *ClientWithResponses) GetActivityWithResponse(ctx context.Context, id in
 	return ParseGetActivityHTTPResponse(rsp)
 }
 
-// RevokeClientKeyWithResponse Revoke a runtime-created API key client belonging to any user.
+// DeleteBudgetWithResponse Remove a budget.
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with DELETE /clients/{id} (the `RevokeClientKey` operationId).
-func (c *ClientWithResponses) RevokeClientKeyWithResponse(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*RevokeClientKeyHTTPResponse, error) {
-	rsp, err := c.RevokeClientKey(ctx, id, reqEditors...)
+// Corresponds with DELETE /budgets/{budget} (the `DeleteBudget` operationId).
+func (c *ClientWithResponses) DeleteBudgetWithResponse(ctx context.Context, budget ID, reqEditors ...RequestEditorFn) (*DeleteBudgetHTTPResponse, error) {
+	rsp, err := c.DeleteBudget(ctx, budget, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseRevokeClientKeyHTTPResponse(rsp)
+	return ParseDeleteBudgetHTTPResponse(rsp)
+}
+
+// SetBudgetWithBodyWithResponse Add or replace a budget.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /budgets/{budget} (the `SetBudget` operationId).
+func (c *ClientWithResponses) SetBudgetWithBodyWithResponse(ctx context.Context, budget ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetBudgetHTTPResponse, error) {
+	rsp, err := c.SetBudgetWithBody(ctx, budget, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetBudgetHTTPResponse(rsp)
+}
+
+// SetBudgetWithResponse Add or replace a budget.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /budgets/{budget} (the `SetBudget` operationId).
+func (c *ClientWithResponses) SetBudgetWithResponse(ctx context.Context, budget ID, body SetBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*SetBudgetHTTPResponse, error) {
+	rsp, err := c.SetBudget(ctx, budget, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetBudgetHTTPResponse(rsp)
+}
+
+// DeleteClientWithResponse Remove a client which was created in kapi, with its API key.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /clients/{id} (the `DeleteClient` operationId).
+func (c *ClientWithResponses) DeleteClientWithResponse(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*DeleteClientHTTPResponse, error) {
+	rsp, err := c.DeleteClient(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteClientHTTPResponse(rsp)
 }
 
 // GetConfigWithResponse Return the effective configuration with secrets redacted.
@@ -5297,6 +7218,38 @@ func (c *ClientWithResponses) SetUserModelAccessWithResponse(ctx context.Context
 	return ParseSetUserModelAccessHTTPResponse(rsp)
 }
 
+// SetModelDetailsWithBodyWithResponse Set the details of a model.
+//
+// They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+// empty object removes all.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /models/details (the `SetModelDetails` operationId).
+func (c *ClientWithResponses) SetModelDetailsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetModelDetailsHTTPResponse, error) {
+	rsp, err := c.SetModelDetailsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetModelDetailsHTTPResponse(rsp)
+}
+
+// SetModelDetailsWithResponse Set the details of a model.
+//
+// They replace the saved details as a whole. Details which are left out come from the upstream of the model, and an
+// empty object removes all.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /models/details (the `SetModelDetails` operationId).
+func (c *ClientWithResponses) SetModelDetailsWithResponse(ctx context.Context, body SetModelDetailsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetModelDetailsHTTPResponse, error) {
+	rsp, err := c.SetModelDetails(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetModelDetailsHTTPResponse(rsp)
+}
+
 // GetOpenAPISpecWithResponse This OpenAPI document.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -5308,6 +7261,36 @@ func (c *ClientWithResponses) GetOpenAPISpecWithResponse(ctx context.Context, re
 		return nil, err
 	}
 	return ParseGetOpenAPISpecHTTPResponse(rsp)
+}
+
+// SetPoolWithBodyWithResponse Set the name and the limits of a pool.
+//
+// A pool exists as long as an upstream is in it, so it is not added or removed here.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /pools/{pool} (the `SetPool` operationId).
+func (c *ClientWithResponses) SetPoolWithBodyWithResponse(ctx context.Context, pool ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetPoolHTTPResponse, error) {
+	rsp, err := c.SetPoolWithBody(ctx, pool, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetPoolHTTPResponse(rsp)
+}
+
+// SetPoolWithResponse Set the name and the limits of a pool.
+//
+// A pool exists as long as an upstream is in it, so it is not added or removed here.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /pools/{pool} (the `SetPool` operationId).
+func (c *ClientWithResponses) SetPoolWithResponse(ctx context.Context, pool ID, body SetPoolJSONRequestBody, reqEditors ...RequestEditorFn) (*SetPoolHTTPResponse, error) {
+	rsp, err := c.SetPool(ctx, pool, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetPoolHTTPResponse(rsp)
 }
 
 // ResetPoolCapacityWithResponse Reset a pool back to its configured capacity and queue limits.
@@ -5359,20 +7342,20 @@ func (c *ClientWithResponses) SetPoolCapacityWithResponse(ctx context.Context, p
 	return ParseSetPoolCapacityHTTPResponse(rsp)
 }
 
-// AbortRequestsWithResponse Cancel running requests.
+// CancelRunningRequestsWithResponse Cancel running requests.
 //
 // Requests which wait in the queue are not canceled. Except during maintenance, the requests of
 // users with `high` or `top` access keep running, or only those of the user with `exclusive` access.
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with DELETE /requests (the `AbortRequests` operationId).
-func (c *ClientWithResponses) AbortRequestsWithResponse(ctx context.Context, params *AbortRequestsParams, reqEditors ...RequestEditorFn) (*AbortRequestsHTTPResponse, error) {
-	rsp, err := c.AbortRequests(ctx, params, reqEditors...)
+// Corresponds with DELETE /requests (the `CancelRunningRequests` operationId).
+func (c *ClientWithResponses) CancelRunningRequestsWithResponse(ctx context.Context, params *CancelRunningRequestsParams, reqEditors ...RequestEditorFn) (*CancelRunningRequestsHTTPResponse, error) {
+	rsp, err := c.CancelRunningRequests(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseAbortRequestsHTTPResponse(rsp)
+	return ParseCancelRunningRequestsHTTPResponse(rsp)
 }
 
 // CancelRequestWithResponse Cancel one in-flight or queued request.
@@ -5388,7 +7371,7 @@ func (c *ClientWithResponses) CancelRequestWithResponse(ctx context.Context, id 
 	return ParseCancelRequestHTTPResponse(rsp)
 }
 
-// GetSharedUsageWithResponse Return server-redacted usage analytics suitable for peer comparisons.
+// GetSharedUsageWithResponse Return redacted usage analytics suitable for peer comparisons.
 //
 // Omits client names, per-request timestamps, pause states and reasons, other users' denials,
 // and reference costs. When `user` is supplied and matches a configured user, `self` carries
@@ -5419,6 +7402,105 @@ func (c *ClientWithResponses) GetStatusWithResponse(ctx context.Context, reqEdit
 	return ParseGetStatusHTTPResponse(rsp)
 }
 
+// CreateUpstreamWithBodyWithResponse Add an upstream.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /upstreams (the `CreateUpstream` operationId).
+func (c *ClientWithResponses) CreateUpstreamWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateUpstreamHTTPResponse, error) {
+	rsp, err := c.CreateUpstreamWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateUpstreamHTTPResponse(rsp)
+}
+
+// CreateUpstreamWithResponse Add an upstream.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /upstreams (the `CreateUpstream` operationId).
+func (c *ClientWithResponses) CreateUpstreamWithResponse(ctx context.Context, body CreateUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateUpstreamHTTPResponse, error) {
+	rsp, err := c.CreateUpstream(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateUpstreamHTTPResponse(rsp)
+}
+
+// TestUpstreamWithBodyWithResponse Try to connect to an upstream without adding it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /upstreams/test (the `TestUpstream` operationId).
+func (c *ClientWithResponses) TestUpstreamWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TestUpstreamHTTPResponse, error) {
+	rsp, err := c.TestUpstreamWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestUpstreamHTTPResponse(rsp)
+}
+
+// TestUpstreamWithResponse Try to connect to an upstream without adding it.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /upstreams/test (the `TestUpstream` operationId).
+func (c *ClientWithResponses) TestUpstreamWithResponse(ctx context.Context, body TestUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*TestUpstreamHTTPResponse, error) {
+	rsp, err := c.TestUpstream(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestUpstreamHTTPResponse(rsp)
+}
+
+// DeleteUpstreamWithResponse Remove an upstream and everything which is saved about its models.
+//
+// Running requests to the upstream are canceled.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /upstreams/{upstream} (the `DeleteUpstream` operationId).
+func (c *ClientWithResponses) DeleteUpstreamWithResponse(ctx context.Context, upstream ID, reqEditors ...RequestEditorFn) (*DeleteUpstreamHTTPResponse, error) {
+	rsp, err := c.DeleteUpstream(ctx, upstream, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteUpstreamHTTPResponse(rsp)
+}
+
+// UpdateUpstreamWithBodyWithResponse Change an upstream.
+//
+// Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+// without a new `api_key` removes it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /upstreams/{upstream} (the `UpdateUpstream` operationId).
+func (c *ClientWithResponses) UpdateUpstreamWithBodyWithResponse(ctx context.Context, upstream ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateUpstreamHTTPResponse, error) {
+	rsp, err := c.UpdateUpstreamWithBody(ctx, upstream, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateUpstreamHTTPResponse(rsp)
+}
+
+// UpdateUpstreamWithResponse Change an upstream.
+//
+// Fields which are left out stay as they are. The saved API key belongs to one address, so another address
+// without a new `api_key` removes it.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /upstreams/{upstream} (the `UpdateUpstream` operationId).
+func (c *ClientWithResponses) UpdateUpstreamWithResponse(ctx context.Context, upstream ID, body UpdateUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateUpstreamHTTPResponse, error) {
+	rsp, err := c.UpdateUpstream(ctx, upstream, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateUpstreamHTTPResponse(rsp)
+}
+
 // GetUsageWithResponse Return aggregated usage, speed, latency, and denial analytics for a time window.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -5432,9 +7514,35 @@ func (c *ClientWithResponses) GetUsageWithResponse(ctx context.Context, params *
 	return ParseGetUsageHTTPResponse(rsp)
 }
 
-// DeleteUserWithResponse Remove an auto-provisioned user and its owned runtime state.
+// CreateUserWithBodyWithResponse Add a user.
 //
-// Static users declared in config cannot be removed and return 409.
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /users (the `CreateUser` operationId).
+func (c *ClientWithResponses) CreateUserWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateUserHTTPResponse, error) {
+	rsp, err := c.CreateUserWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateUserHTTPResponse(rsp)
+}
+
+// CreateUserWithResponse Add a user.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /users (the `CreateUser` operationId).
+func (c *ClientWithResponses) CreateUserWithResponse(ctx context.Context, body CreateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateUserHTTPResponse, error) {
+	rsp, err := c.CreateUser(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateUserHTTPResponse(rsp)
+}
+
+// DeleteUserWithResponse Remove a user with their API keys and everything which is saved about them.
+//
+// Running requests of the user are canceled.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -5447,34 +7555,34 @@ func (c *ClientWithResponses) DeleteUserWithResponse(ctx context.Context, user U
 	return ParseDeleteUserHTTPResponse(rsp)
 }
 
-// RenameUserWithBodyWithResponse Rename an auto-provisioned user.
+// UpdateUserWithBodyWithResponse Change a user.
 //
-// Static users declared in config cannot be renamed and return 409.
+// Fields which are left out stay as they are.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
-func (c *ClientWithResponses) RenameUserWithBodyWithResponse(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameUserHTTPResponse, error) {
-	rsp, err := c.RenameUserWithBody(ctx, user, contentType, body, reqEditors...)
+// Corresponds with PATCH /users/{user} (the `UpdateUser` operationId).
+func (c *ClientWithResponses) UpdateUserWithBodyWithResponse(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateUserHTTPResponse, error) {
+	rsp, err := c.UpdateUserWithBody(ctx, user, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseRenameUserHTTPResponse(rsp)
+	return ParseUpdateUserHTTPResponse(rsp)
 }
 
-// RenameUserWithResponse Rename an auto-provisioned user.
+// UpdateUserWithResponse Change a user.
 //
-// Static users declared in config cannot be renamed and return 409.
+// Fields which are left out stay as they are.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with PATCH /users/{user} (the `RenameUser` operationId).
-func (c *ClientWithResponses) RenameUserWithResponse(ctx context.Context, user UserID, body RenameUserJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameUserHTTPResponse, error) {
-	rsp, err := c.RenameUser(ctx, user, body, reqEditors...)
+// Corresponds with PATCH /users/{user} (the `UpdateUser` operationId).
+func (c *ClientWithResponses) UpdateUserWithResponse(ctx context.Context, user UserID, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateUserHTTPResponse, error) {
+	rsp, err := c.UpdateUser(ctx, user, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseRenameUserHTTPResponse(rsp)
+	return ParseUpdateUserHTTPResponse(rsp)
 }
 
 // SetAccessLevelWithBodyWithResponse Set the access level of a user in a pool.
@@ -5561,6 +7669,32 @@ func (c *ClientWithResponses) SetBudgetEnforcedWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseSetBudgetEnforcedHTTPResponse(rsp)
+}
+
+// CreateClientWithBodyWithResponse Add a client with a new API key to a user.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /users/{user}/clients (the `CreateClient` operationId).
+func (c *ClientWithResponses) CreateClientWithBodyWithResponse(ctx context.Context, user UserID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateClientHTTPResponse, error) {
+	rsp, err := c.CreateClientWithBody(ctx, user, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateClientHTTPResponse(rsp)
+}
+
+// CreateClientWithResponse Add a client with a new API key to a user.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /users/{user}/clients (the `CreateClient` operationId).
+func (c *ClientWithResponses) CreateClientWithResponse(ctx context.Context, user UserID, body CreateClientJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateClientHTTPResponse, error) {
+	rsp, err := c.CreateClient(ctx, user, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateClientHTTPResponse(rsp)
 }
 
 // ResumeUserWithResponse End a user's pause.
@@ -5695,15 +7829,94 @@ func ParseGetActivityHTTPResponse(rsp *http.Response) (*GetActivityHTTPResponse,
 	return response, nil
 }
 
-// ParseRevokeClientKeyHTTPResponse parses an HTTP response from a RevokeClientKeyWithResponse call
-func ParseRevokeClientKeyHTTPResponse(rsp *http.Response) (*RevokeClientKeyHTTPResponse, error) {
+// ParseDeleteBudgetHTTPResponse parses an HTTP response from a DeleteBudgetWithResponse call
+func ParseDeleteBudgetHTTPResponse(rsp *http.Response) (*DeleteBudgetHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &RevokeClientKeyHTTPResponse{
+	response := &DeleteBudgetHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetBudgetHTTPResponse parses an HTTP response from a SetBudgetWithResponse call
+func ParseSetBudgetHTTPResponse(rsp *http.Response) (*SetBudgetHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetBudgetHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteClientHTTPResponse parses an HTTP response from a DeleteClientWithResponse call
+func ParseDeleteClientHTTPResponse(rsp *http.Response) (*DeleteClientHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteClientHTTPResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -5917,6 +8130,49 @@ func ParseSetUserModelAccessHTTPResponse(rsp *http.Response) (*SetUserModelAcces
 	return response, nil
 }
 
+// ParseSetModelDetailsHTTPResponse parses an HTTP response from a SetModelDetailsWithResponse call
+func ParseSetModelDetailsHTTPResponse(rsp *http.Response) (*SetModelDetailsHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetModelDetailsHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetOpenAPISpecHTTPResponse parses an HTTP response from a GetOpenAPISpecWithResponse call
 func ParseGetOpenAPISpecHTTPResponse(rsp *http.Response) (*GetOpenAPISpecHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -5937,6 +8193,49 @@ func ParseGetOpenAPISpecHTTPResponse(rsp *http.Response) (*GetOpenAPISpecHTTPRes
 			return nil, err
 		}
 		response.YAML200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetPoolHTTPResponse parses an HTTP response from a SetPoolWithResponse call
+func ParseSetPoolHTTPResponse(rsp *http.Response) (*SetPoolHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetPoolHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 
@@ -6015,22 +8314,22 @@ func ParseSetPoolCapacityHTTPResponse(rsp *http.Response) (*SetPoolCapacityHTTPR
 	return response, nil
 }
 
-// ParseAbortRequestsHTTPResponse parses an HTTP response from a AbortRequestsWithResponse call
-func ParseAbortRequestsHTTPResponse(rsp *http.Response) (*AbortRequestsHTTPResponse, error) {
+// ParseCancelRunningRequestsHTTPResponse parses an HTTP response from a CancelRunningRequestsWithResponse call
+func ParseCancelRunningRequestsHTTPResponse(rsp *http.Response) (*CancelRunningRequestsHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &AbortRequestsHTTPResponse{
+	response := &CancelRunningRequestsHTTPResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AbortRequestsResponse
+		var dest CancelRunningRequestsResponse
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -6157,6 +8456,165 @@ func ParseGetStatusHTTPResponse(rsp *http.Response) (*GetStatusHTTPResponse, err
 	return response, nil
 }
 
+// ParseCreateUpstreamHTTPResponse parses an HTTP response from a CreateUpstreamWithResponse call
+func ParseCreateUpstreamHTTPResponse(rsp *http.Response) (*CreateUpstreamHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateUpstreamHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CreatedObject
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTestUpstreamHTTPResponse parses an HTTP response from a TestUpstreamWithResponse call
+func ParseTestUpstreamHTTPResponse(rsp *http.Response) (*TestUpstreamHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TestUpstreamHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UpstreamTestResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteUpstreamHTTPResponse parses an HTTP response from a DeleteUpstreamWithResponse call
+func ParseDeleteUpstreamHTTPResponse(rsp *http.Response) (*DeleteUpstreamHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteUpstreamHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateUpstreamHTTPResponse parses an HTTP response from a UpdateUpstreamWithResponse call
+func ParseUpdateUpstreamHTTPResponse(rsp *http.Response) (*UpdateUpstreamHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateUpstreamHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetUsageHTTPResponse parses an HTTP response from a GetUsageWithResponse call
 func ParseGetUsageHTTPResponse(rsp *http.Response) (*GetUsageHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -6184,6 +8642,46 @@ func ParseGetUsageHTTPResponse(rsp *http.Response) (*GetUsageHTTPResponse, error
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateUserHTTPResponse parses an HTTP response from a CreateUserWithResponse call
+func ParseCreateUserHTTPResponse(rsp *http.Response) (*CreateUserHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateUserHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CreatedObject
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 
@@ -6233,26 +8731,22 @@ func ParseDeleteUserHTTPResponse(rsp *http.Response) (*DeleteUserHTTPResponse, e
 	return response, nil
 }
 
-// ParseRenameUserHTTPResponse parses an HTTP response from a RenameUserWithResponse call
-func ParseRenameUserHTTPResponse(rsp *http.Response) (*RenameUserHTTPResponse, error) {
+// ParseUpdateUserHTTPResponse parses an HTTP response from a UpdateUserWithResponse call
+func ParseUpdateUserHTTPResponse(rsp *http.Response) (*UpdateUserHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &RenameUserHTTPResponse{
+	response := &UpdateUserHTTPResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
 
 	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest RenameUserResponse
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
+	case rsp.StatusCode == 204:
+		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest BadRequest
@@ -6361,6 +8855,46 @@ func ParseSetBudgetEnforcedHTTPResponse(rsp *http.Response) (*SetBudgetEnforcedH
 	switch {
 	case rsp.StatusCode == 204:
 		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateClientHTTPResponse parses an HTTP response from a CreateClientWithResponse call
+func ParseCreateClientHTTPResponse(rsp *http.Response) (*CreateClientHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateClientHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ClientWithKey
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest BadRequest
@@ -6494,9 +9028,15 @@ type ServerInterface interface {
 	// GetActivity Return one retained request record by ID.
 	// (GET /activity/{id})
 	GetActivity(w http.ResponseWriter, r *http.Request, id int64, params GetActivityParams)
-	// RevokeClientKey Revoke a runtime-created API key client belonging to any user.
+	// DeleteBudget Remove a budget.
+	// (DELETE /budgets/{budget})
+	DeleteBudget(w http.ResponseWriter, r *http.Request, budget ID)
+	// SetBudget Add or replace a budget.
+	// (PUT /budgets/{budget})
+	SetBudget(w http.ResponseWriter, r *http.Request, budget ID)
+	// DeleteClient Remove a client which was created in kapi, with its API key.
 	// (DELETE /clients/{id})
-	RevokeClientKey(w http.ResponseWriter, r *http.Request, id ID)
+	DeleteClient(w http.ResponseWriter, r *http.Request, id ID)
 	// GetConfig Return the effective configuration with secrets redacted.
 	// (GET /config)
 	GetConfig(w http.ResponseWriter, r *http.Request)
@@ -6515,36 +9055,57 @@ type ServerInterface interface {
 	// SetUserModelAccess Set per-user per-model access overrides (inherit, allow, or deny).
 	// (PATCH /models/access)
 	SetUserModelAccess(w http.ResponseWriter, r *http.Request)
+	// SetModelDetails Set the details of a model.
+	// (PUT /models/details)
+	SetModelDetails(w http.ResponseWriter, r *http.Request)
 	// GetOpenAPISpec This OpenAPI document.
 	// (GET /openapi.yaml)
 	GetOpenAPISpec(w http.ResponseWriter, r *http.Request)
+	// SetPool Set the name and the limits of a pool.
+	// (PUT /pools/{pool})
+	SetPool(w http.ResponseWriter, r *http.Request, pool ID)
 	// ResetPoolCapacity Reset a pool back to its configured capacity and queue limits.
 	// (DELETE /pools/{pool}/capacity)
 	ResetPoolCapacity(w http.ResponseWriter, r *http.Request, pool ID)
 	// SetPoolCapacity Set runtime concurrency and queue limits for a pool.
 	// (PUT /pools/{pool}/capacity)
 	SetPoolCapacity(w http.ResponseWriter, r *http.Request, pool ID)
-	// AbortRequests Cancel running requests.
+	// CancelRunningRequests Cancel running requests.
 	// (DELETE /requests)
-	AbortRequests(w http.ResponseWriter, r *http.Request, params AbortRequestsParams)
+	CancelRunningRequests(w http.ResponseWriter, r *http.Request, params CancelRunningRequestsParams)
 	// CancelRequest Cancel one in-flight or queued request.
 	// (DELETE /requests/{id})
 	CancelRequest(w http.ResponseWriter, r *http.Request, id int64)
-	// GetSharedUsage Return server-redacted usage analytics suitable for peer comparisons.
+	// GetSharedUsage Return redacted usage analytics suitable for peer comparisons.
 	// (GET /shared/usage)
 	GetSharedUsage(w http.ResponseWriter, r *http.Request, params GetSharedUsageParams)
 	// GetStatus The current operational state, taken from one consistent snapshot.
 	// (GET /status)
 	GetStatus(w http.ResponseWriter, r *http.Request)
+	// CreateUpstream Add an upstream.
+	// (POST /upstreams)
+	CreateUpstream(w http.ResponseWriter, r *http.Request)
+	// TestUpstream Try to connect to an upstream without adding it.
+	// (POST /upstreams/test)
+	TestUpstream(w http.ResponseWriter, r *http.Request)
+	// DeleteUpstream Remove an upstream and everything which is saved about its models.
+	// (DELETE /upstreams/{upstream})
+	DeleteUpstream(w http.ResponseWriter, r *http.Request, upstream ID)
+	// UpdateUpstream Change an upstream.
+	// (PATCH /upstreams/{upstream})
+	UpdateUpstream(w http.ResponseWriter, r *http.Request, upstream ID)
 	// GetUsage Return aggregated usage, speed, latency, and denial analytics for a time window.
 	// (GET /usage)
 	GetUsage(w http.ResponseWriter, r *http.Request, params GetUsageParams)
-	// DeleteUser Remove an auto-provisioned user and its owned runtime state.
+	// CreateUser Add a user.
+	// (POST /users)
+	CreateUser(w http.ResponseWriter, r *http.Request)
+	// DeleteUser Remove a user with their API keys and everything which is saved about them.
 	// (DELETE /users/{user})
 	DeleteUser(w http.ResponseWriter, r *http.Request, user UserID)
-	// RenameUser Rename an auto-provisioned user.
+	// UpdateUser Change a user.
 	// (PATCH /users/{user})
-	RenameUser(w http.ResponseWriter, r *http.Request, user UserID)
+	UpdateUser(w http.ResponseWriter, r *http.Request, user UserID)
 	// SetAccessLevel Set the access level of a user in a pool.
 	// (PUT /users/{user}/access-level)
 	SetAccessLevel(w http.ResponseWriter, r *http.Request, user UserID)
@@ -6554,6 +9115,9 @@ type ServerInterface interface {
 	// SetBudgetEnforced Choose whether a budget blocks one user.
 	// (PUT /users/{user}/budgets/{budget})
 	SetBudgetEnforced(w http.ResponseWriter, r *http.Request, user UserID, budget ID)
+	// CreateClient Add a client with a new API key to a user.
+	// (POST /users/{user}/clients)
+	CreateClient(w http.ResponseWriter, r *http.Request, user UserID)
 	// ResumeUser End a user's pause.
 	// (DELETE /users/{user}/pause)
 	ResumeUser(w http.ResponseWriter, r *http.Request, user UserID)
@@ -6818,8 +9382,60 @@ func (siw *ServerInterfaceWrapper) GetActivity(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
-// RevokeClientKey operation middleware
-func (siw *ServerInterfaceWrapper) RevokeClientKey(w http.ResponseWriter, r *http.Request) {
+// DeleteBudget operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBudget(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "budget" -------------
+	var budget ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "budget", r.PathValue("budget"), &budget, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "budget", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBudget(w, r, budget)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetBudget operation middleware
+func (siw *ServerInterfaceWrapper) SetBudget(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "budget" -------------
+	var budget ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "budget", r.PathValue("budget"), &budget, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "budget", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetBudget(w, r, budget)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteClient operation middleware
+func (siw *ServerInterfaceWrapper) DeleteClient(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -6834,7 +9450,7 @@ func (siw *ServerInterfaceWrapper) RevokeClientKey(w http.ResponseWriter, r *htt
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RevokeClientKey(w, r, id)
+		siw.Handler.DeleteClient(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6947,11 +9563,51 @@ func (siw *ServerInterfaceWrapper) SetUserModelAccess(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// SetModelDetails operation middleware
+func (siw *ServerInterfaceWrapper) SetModelDetails(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetModelDetails(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOpenAPISpec operation middleware
 func (siw *ServerInterfaceWrapper) GetOpenAPISpec(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetOpenAPISpec(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetPool operation middleware
+func (siw *ServerInterfaceWrapper) SetPool(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "pool" -------------
+	var pool ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "pool", r.PathValue("pool"), &pool, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pool", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetPool(w, r, pool)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7013,14 +9669,14 @@ func (siw *ServerInterfaceWrapper) SetPoolCapacity(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
-// AbortRequests operation middleware
-func (siw *ServerInterfaceWrapper) AbortRequests(w http.ResponseWriter, r *http.Request) {
+// CancelRunningRequests operation middleware
+func (siw *ServerInterfaceWrapper) CancelRunningRequests(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params AbortRequestsParams
+	var params CancelRunningRequestsParams
 
 	// ------------- Optional query parameter "pool" -------------
 
@@ -7036,7 +9692,7 @@ func (siw *ServerInterfaceWrapper) AbortRequests(w http.ResponseWriter, r *http.
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AbortRequests(w, r, params)
+		siw.Handler.CancelRunningRequests(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7136,6 +9792,86 @@ func (siw *ServerInterfaceWrapper) GetStatus(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateUpstream operation middleware
+func (siw *ServerInterfaceWrapper) CreateUpstream(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateUpstream(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestUpstream operation middleware
+func (siw *ServerInterfaceWrapper) TestUpstream(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestUpstream(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteUpstream operation middleware
+func (siw *ServerInterfaceWrapper) DeleteUpstream(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "upstream" -------------
+	var upstream ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "upstream", r.PathValue("upstream"), &upstream, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "upstream", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteUpstream(w, r, upstream)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateUpstream operation middleware
+func (siw *ServerInterfaceWrapper) UpdateUpstream(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "upstream" -------------
+	var upstream ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "upstream", r.PathValue("upstream"), &upstream, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "upstream", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateUpstream(w, r, upstream)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7282,6 +10018,20 @@ func (siw *ServerInterfaceWrapper) GetUsage(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// CreateUser operation middleware
+func (siw *ServerInterfaceWrapper) CreateUser(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateUser(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteUser operation middleware
 func (siw *ServerInterfaceWrapper) DeleteUser(w http.ResponseWriter, r *http.Request) {
 
@@ -7308,8 +10058,8 @@ func (siw *ServerInterfaceWrapper) DeleteUser(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
-// RenameUser operation middleware
-func (siw *ServerInterfaceWrapper) RenameUser(w http.ResponseWriter, r *http.Request) {
+// UpdateUser operation middleware
+func (siw *ServerInterfaceWrapper) UpdateUser(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -7324,7 +10074,7 @@ func (siw *ServerInterfaceWrapper) RenameUser(w http.ResponseWriter, r *http.Req
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RenameUser(w, r, user)
+		siw.Handler.UpdateUser(w, r, user)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7412,6 +10162,32 @@ func (siw *ServerInterfaceWrapper) SetBudgetEnforced(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetBudgetEnforced(w, r, user, budget)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateClient operation middleware
+func (siw *ServerInterfaceWrapper) CreateClient(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "user" -------------
+	var user UserID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", r.PathValue("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateClient(w, r, user)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7628,19 +10404,29 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/config", wrapper.GetConfig)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/maintenance", wrapper.DisableMaintenance)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/maintenance", wrapper.EnableMaintenance)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users", wrapper.CreateUser)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/users/{user}", wrapper.DeleteUser)
-	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/users/{user}", wrapper.RenameUser)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/users/{user}", wrapper.UpdateUser)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users/{user}/clients", wrapper.CreateClient)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/users/{user}/access-level", wrapper.SetAccessLevel)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/users/{user}/pause", wrapper.ResumeUser)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/users/{user}/pause", wrapper.PauseUser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users/{user}/budgets/reset", wrapper.ResetUserBudgets)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/users/{user}/budgets/{budget}", wrapper.SetBudgetEnforced)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/users/{user}/portal-preview", wrapper.GetUserPortalPreview)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/clients/{id}", wrapper.RevokeClientKey)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/clients/{id}", wrapper.DeleteClient)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/models", wrapper.PruneModel)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/models", wrapper.SetModelAccess)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/models/details", wrapper.SetModelDetails)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/models/access", wrapper.SetUserModelAccess)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/requests", wrapper.AbortRequests)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/requests", wrapper.CancelRunningRequests)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/upstreams", wrapper.CreateUpstream)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/upstreams/test", wrapper.TestUpstream)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/upstreams/{upstream}", wrapper.DeleteUpstream)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/upstreams/{upstream}", wrapper.UpdateUpstream)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/budgets/{budget}", wrapper.DeleteBudget)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/budgets/{budget}", wrapper.SetBudget)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/pools/{pool}", wrapper.SetPool)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/pools/{pool}/capacity", wrapper.ResetPoolCapacity)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/pools/{pool}/capacity", wrapper.SetPoolCapacity)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/requests/{id}", wrapper.CancelRequest)
@@ -7741,25 +10527,25 @@ func (response GetActivity404JSONResponse) VisitGetActivityResponse(w http.Respo
 	return err
 }
 
-type RevokeClientKeyRequestObject struct {
-	Id ID `json:"id"`
+type DeleteBudgetRequestObject struct {
+	Budget ID `json:"budget"`
 }
 
-type RevokeClientKeyResponseObject interface {
-	VisitRevokeClientKeyResponse(w http.ResponseWriter) error
+type DeleteBudgetResponseObject interface {
+	VisitDeleteBudgetResponse(w http.ResponseWriter) error
 }
 
-type RevokeClientKey204Response struct {
+type DeleteBudget204Response struct {
 }
 
-func (response RevokeClientKey204Response) VisitRevokeClientKeyResponse(w http.ResponseWriter) error {
+func (response DeleteBudget204Response) VisitDeleteBudgetResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
 }
 
-type RevokeClientKey400JSONResponse struct{ BadRequestJSONResponse }
+type DeleteBudget400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response RevokeClientKey400JSONResponse) VisitRevokeClientKeyResponse(w http.ResponseWriter) error {
+func (response DeleteBudget400JSONResponse) VisitDeleteBudgetResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -7771,9 +10557,112 @@ func (response RevokeClientKey400JSONResponse) VisitRevokeClientKeyResponse(w ht
 	return err
 }
 
-type RevokeClientKey404JSONResponse struct{ NotFoundJSONResponse }
+type DeleteBudget404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response RevokeClientKey404JSONResponse) VisitRevokeClientKeyResponse(w http.ResponseWriter) error {
+func (response DeleteBudget404JSONResponse) VisitDeleteBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBudget409JSONResponse struct{ ConflictJSONResponse }
+
+func (response DeleteBudget409JSONResponse) VisitDeleteBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudgetRequestObject struct {
+	Budget ID `json:"budget"`
+	Body   *SetBudgetJSONRequestBody
+}
+
+type SetBudgetResponseObject interface {
+	VisitSetBudgetResponse(w http.ResponseWriter) error
+}
+
+type SetBudget204Response struct {
+}
+
+func (response SetBudget204Response) VisitSetBudgetResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SetBudget400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetBudget400JSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudget409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetBudget409JSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteClientRequestObject struct {
+	Id ID `json:"id"`
+}
+
+type DeleteClientResponseObject interface {
+	VisitDeleteClientResponse(w http.ResponseWriter) error
+}
+
+type DeleteClient204Response struct {
+}
+
+func (response DeleteClient204Response) VisitDeleteClientResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteClient400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeleteClient400JSONResponse) VisitDeleteClientResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteClient404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteClient404JSONResponse) VisitDeleteClientResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -7997,6 +10886,64 @@ func (response SetUserModelAccess404JSONResponse) VisitSetUserModelAccessRespons
 	return err
 }
 
+type SetModelDetailsRequestObject struct {
+	Body *SetModelDetailsJSONRequestBody
+}
+
+type SetModelDetailsResponseObject interface {
+	VisitSetModelDetailsResponse(w http.ResponseWriter) error
+}
+
+type SetModelDetails204Response struct {
+}
+
+func (response SetModelDetails204Response) VisitSetModelDetailsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SetModelDetails400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetModelDetails400JSONResponse) VisitSetModelDetailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetModelDetails404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetModelDetails404JSONResponse) VisitSetModelDetailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetModelDetails409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetModelDetails409JSONResponse) VisitSetModelDetailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOpenAPISpecRequestObject struct {
 }
 
@@ -8021,6 +10968,65 @@ func (response GetOpenAPISpec200ApplicationyamlResponse) VisitGetOpenAPISpecResp
 		defer closer.Close()
 	}
 	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type SetPoolRequestObject struct {
+	Pool ID `json:"pool"`
+	Body *SetPoolJSONRequestBody
+}
+
+type SetPoolResponseObject interface {
+	VisitSetPoolResponse(w http.ResponseWriter) error
+}
+
+type SetPool204Response struct {
+}
+
+func (response SetPool204Response) VisitSetPoolResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SetPool400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetPool400JSONResponse) VisitSetPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPool404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetPool404JSONResponse) VisitSetPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPool409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetPool409JSONResponse) VisitSetPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
 	return err
 }
 
@@ -8113,17 +11119,17 @@ func (response SetPoolCapacity404JSONResponse) VisitSetPoolCapacityResponse(w ht
 	return err
 }
 
-type AbortRequestsRequestObject struct {
-	Params AbortRequestsParams
+type CancelRunningRequestsRequestObject struct {
+	Params CancelRunningRequestsParams
 }
 
-type AbortRequestsResponseObject interface {
-	VisitAbortRequestsResponse(w http.ResponseWriter) error
+type CancelRunningRequestsResponseObject interface {
+	VisitCancelRunningRequestsResponse(w http.ResponseWriter) error
 }
 
-type AbortRequests200JSONResponse AbortRequestsResponse
+type CancelRunningRequests200JSONResponse CancelRunningRequestsResponse
 
-func (response AbortRequests200JSONResponse) VisitAbortRequestsResponse(w http.ResponseWriter) error {
+func (response CancelRunningRequests200JSONResponse) VisitCancelRunningRequestsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -8135,9 +11141,9 @@ func (response AbortRequests200JSONResponse) VisitAbortRequestsResponse(w http.R
 	return err
 }
 
-type AbortRequests400JSONResponse struct{ BadRequestJSONResponse }
+type CancelRunningRequests400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response AbortRequests400JSONResponse) VisitAbortRequestsResponse(w http.ResponseWriter) error {
+func (response CancelRunningRequests400JSONResponse) VisitCancelRunningRequestsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -8149,9 +11155,9 @@ func (response AbortRequests400JSONResponse) VisitAbortRequestsResponse(w http.R
 	return err
 }
 
-type AbortRequests404JSONResponse struct{ NotFoundJSONResponse }
+type CancelRunningRequests404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response AbortRequests404JSONResponse) VisitAbortRequestsResponse(w http.ResponseWriter) error {
+func (response CancelRunningRequests404JSONResponse) VisitCancelRunningRequestsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -8278,6 +11284,209 @@ func (response GetStatus400JSONResponse) VisitGetStatusResponse(w http.ResponseW
 	return err
 }
 
+type CreateUpstreamRequestObject struct {
+	Body *CreateUpstreamJSONRequestBody
+}
+
+type CreateUpstreamResponseObject interface {
+	VisitCreateUpstreamResponse(w http.ResponseWriter) error
+}
+
+type CreateUpstream201JSONResponse CreatedObject
+
+func (response CreateUpstream201JSONResponse) VisitCreateUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateUpstream400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateUpstream400JSONResponse) VisitCreateUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateUpstream409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateUpstream409JSONResponse) VisitCreateUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestUpstreamRequestObject struct {
+	Body *TestUpstreamJSONRequestBody
+}
+
+type TestUpstreamResponseObject interface {
+	VisitTestUpstreamResponse(w http.ResponseWriter) error
+}
+
+type TestUpstream200JSONResponse UpstreamTestResult
+
+func (response TestUpstream200JSONResponse) VisitTestUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestUpstream400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response TestUpstream400JSONResponse) VisitTestUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUpstreamRequestObject struct {
+	Upstream ID `json:"upstream"`
+}
+
+type DeleteUpstreamResponseObject interface {
+	VisitDeleteUpstreamResponse(w http.ResponseWriter) error
+}
+
+type DeleteUpstream204Response struct {
+}
+
+func (response DeleteUpstream204Response) VisitDeleteUpstreamResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteUpstream400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeleteUpstream400JSONResponse) VisitDeleteUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUpstream404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteUpstream404JSONResponse) VisitDeleteUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUpstream409JSONResponse struct{ ConflictJSONResponse }
+
+func (response DeleteUpstream409JSONResponse) VisitDeleteUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUpstreamRequestObject struct {
+	Upstream ID `json:"upstream"`
+	Body     *UpdateUpstreamJSONRequestBody
+}
+
+type UpdateUpstreamResponseObject interface {
+	VisitUpdateUpstreamResponse(w http.ResponseWriter) error
+}
+
+type UpdateUpstream204Response struct {
+}
+
+func (response UpdateUpstream204Response) VisitUpdateUpstreamResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UpdateUpstream400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateUpstream400JSONResponse) VisitUpdateUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUpstream404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateUpstream404JSONResponse) VisitUpdateUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUpstream409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateUpstream409JSONResponse) VisitUpdateUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetUsageRequestObject struct {
 	Params GetUsageParams
 }
@@ -8310,6 +11519,56 @@ func (response GetUsage400JSONResponse) VisitGetUsageResponse(w http.ResponseWri
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateUserRequestObject struct {
+	Body *CreateUserJSONRequestBody
+}
+
+type CreateUserResponseObject interface {
+	VisitCreateUserResponse(w http.ResponseWriter) error
+}
+
+type CreateUser201JSONResponse CreatedObject
+
+func (response CreateUser201JSONResponse) VisitCreateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateUser400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateUser400JSONResponse) VisitCreateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateUser409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateUser409JSONResponse) VisitCreateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8372,32 +11631,26 @@ func (response DeleteUser409JSONResponse) VisitDeleteUserResponse(w http.Respons
 	return err
 }
 
-type RenameUserRequestObject struct {
+type UpdateUserRequestObject struct {
 	User UserID `json:"user"`
-	Body *RenameUserJSONRequestBody
+	Body *UpdateUserJSONRequestBody
 }
 
-type RenameUserResponseObject interface {
-	VisitRenameUserResponse(w http.ResponseWriter) error
+type UpdateUserResponseObject interface {
+	VisitUpdateUserResponse(w http.ResponseWriter) error
 }
 
-type RenameUser200JSONResponse RenameUserResponse
-
-func (response RenameUser200JSONResponse) VisitRenameUserResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
+type UpdateUser204Response struct {
 }
 
-type RenameUser400JSONResponse struct{ BadRequestJSONResponse }
+func (response UpdateUser204Response) VisitUpdateUserResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
 
-func (response RenameUser400JSONResponse) VisitRenameUserResponse(w http.ResponseWriter) error {
+type UpdateUser400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateUser400JSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -8409,9 +11662,9 @@ func (response RenameUser400JSONResponse) VisitRenameUserResponse(w http.Respons
 	return err
 }
 
-type RenameUser404JSONResponse struct{ NotFoundJSONResponse }
+type UpdateUser404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response RenameUser404JSONResponse) VisitRenameUserResponse(w http.ResponseWriter) error {
+func (response UpdateUser404JSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -8423,9 +11676,9 @@ func (response RenameUser404JSONResponse) VisitRenameUserResponse(w http.Respons
 	return err
 }
 
-type RenameUser409JSONResponse struct{ ConflictJSONResponse }
+type UpdateUser409JSONResponse struct{ ConflictJSONResponse }
 
-func (response RenameUser409JSONResponse) VisitRenameUserResponse(w http.ResponseWriter) error {
+func (response UpdateUser409JSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
@@ -8547,6 +11800,57 @@ func (response SetBudgetEnforced400JSONResponse) VisitSetBudgetEnforcedResponse(
 type SetBudgetEnforced404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response SetBudgetEnforced404JSONResponse) VisitSetBudgetEnforcedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClientRequestObject struct {
+	User UserID `json:"user"`
+	Body *CreateClientJSONRequestBody
+}
+
+type CreateClientResponseObject interface {
+	VisitCreateClientResponse(w http.ResponseWriter) error
+}
+
+type CreateClient201JSONResponse ClientWithKey
+
+func (response CreateClient201JSONResponse) VisitCreateClientResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClient400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateClient400JSONResponse) VisitCreateClientResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClient404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CreateClient404JSONResponse) VisitCreateClientResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -8691,9 +11995,15 @@ type StrictServerInterface interface {
 	// GetActivity Return one retained request record by ID.
 	// (GET /activity/{id})
 	GetActivity(ctx context.Context, request GetActivityRequestObject) (GetActivityResponseObject, error)
-	// RevokeClientKey Revoke a runtime-created API key client belonging to any user.
+	// DeleteBudget Remove a budget.
+	// (DELETE /budgets/{budget})
+	DeleteBudget(ctx context.Context, request DeleteBudgetRequestObject) (DeleteBudgetResponseObject, error)
+	// SetBudget Add or replace a budget.
+	// (PUT /budgets/{budget})
+	SetBudget(ctx context.Context, request SetBudgetRequestObject) (SetBudgetResponseObject, error)
+	// DeleteClient Remove a client which was created in kapi, with its API key.
 	// (DELETE /clients/{id})
-	RevokeClientKey(ctx context.Context, request RevokeClientKeyRequestObject) (RevokeClientKeyResponseObject, error)
+	DeleteClient(ctx context.Context, request DeleteClientRequestObject) (DeleteClientResponseObject, error)
 	// GetConfig Return the effective configuration with secrets redacted.
 	// (GET /config)
 	GetConfig(ctx context.Context, request GetConfigRequestObject) (GetConfigResponseObject, error)
@@ -8712,36 +12022,57 @@ type StrictServerInterface interface {
 	// SetUserModelAccess Set per-user per-model access overrides (inherit, allow, or deny).
 	// (PATCH /models/access)
 	SetUserModelAccess(ctx context.Context, request SetUserModelAccessRequestObject) (SetUserModelAccessResponseObject, error)
+	// SetModelDetails Set the details of a model.
+	// (PUT /models/details)
+	SetModelDetails(ctx context.Context, request SetModelDetailsRequestObject) (SetModelDetailsResponseObject, error)
 	// GetOpenAPISpec This OpenAPI document.
 	// (GET /openapi.yaml)
 	GetOpenAPISpec(ctx context.Context, request GetOpenAPISpecRequestObject) (GetOpenAPISpecResponseObject, error)
+	// SetPool Set the name and the limits of a pool.
+	// (PUT /pools/{pool})
+	SetPool(ctx context.Context, request SetPoolRequestObject) (SetPoolResponseObject, error)
 	// ResetPoolCapacity Reset a pool back to its configured capacity and queue limits.
 	// (DELETE /pools/{pool}/capacity)
 	ResetPoolCapacity(ctx context.Context, request ResetPoolCapacityRequestObject) (ResetPoolCapacityResponseObject, error)
 	// SetPoolCapacity Set runtime concurrency and queue limits for a pool.
 	// (PUT /pools/{pool}/capacity)
 	SetPoolCapacity(ctx context.Context, request SetPoolCapacityRequestObject) (SetPoolCapacityResponseObject, error)
-	// AbortRequests Cancel running requests.
+	// CancelRunningRequests Cancel running requests.
 	// (DELETE /requests)
-	AbortRequests(ctx context.Context, request AbortRequestsRequestObject) (AbortRequestsResponseObject, error)
+	CancelRunningRequests(ctx context.Context, request CancelRunningRequestsRequestObject) (CancelRunningRequestsResponseObject, error)
 	// CancelRequest Cancel one in-flight or queued request.
 	// (DELETE /requests/{id})
 	CancelRequest(ctx context.Context, request CancelRequestRequestObject) (CancelRequestResponseObject, error)
-	// GetSharedUsage Return server-redacted usage analytics suitable for peer comparisons.
+	// GetSharedUsage Return redacted usage analytics suitable for peer comparisons.
 	// (GET /shared/usage)
 	GetSharedUsage(ctx context.Context, request GetSharedUsageRequestObject) (GetSharedUsageResponseObject, error)
 	// GetStatus The current operational state, taken from one consistent snapshot.
 	// (GET /status)
 	GetStatus(ctx context.Context, request GetStatusRequestObject) (GetStatusResponseObject, error)
+	// CreateUpstream Add an upstream.
+	// (POST /upstreams)
+	CreateUpstream(ctx context.Context, request CreateUpstreamRequestObject) (CreateUpstreamResponseObject, error)
+	// TestUpstream Try to connect to an upstream without adding it.
+	// (POST /upstreams/test)
+	TestUpstream(ctx context.Context, request TestUpstreamRequestObject) (TestUpstreamResponseObject, error)
+	// DeleteUpstream Remove an upstream and everything which is saved about its models.
+	// (DELETE /upstreams/{upstream})
+	DeleteUpstream(ctx context.Context, request DeleteUpstreamRequestObject) (DeleteUpstreamResponseObject, error)
+	// UpdateUpstream Change an upstream.
+	// (PATCH /upstreams/{upstream})
+	UpdateUpstream(ctx context.Context, request UpdateUpstreamRequestObject) (UpdateUpstreamResponseObject, error)
 	// GetUsage Return aggregated usage, speed, latency, and denial analytics for a time window.
 	// (GET /usage)
 	GetUsage(ctx context.Context, request GetUsageRequestObject) (GetUsageResponseObject, error)
-	// DeleteUser Remove an auto-provisioned user and its owned runtime state.
+	// CreateUser Add a user.
+	// (POST /users)
+	CreateUser(ctx context.Context, request CreateUserRequestObject) (CreateUserResponseObject, error)
+	// DeleteUser Remove a user with their API keys and everything which is saved about them.
 	// (DELETE /users/{user})
 	DeleteUser(ctx context.Context, request DeleteUserRequestObject) (DeleteUserResponseObject, error)
-	// RenameUser Rename an auto-provisioned user.
+	// UpdateUser Change a user.
 	// (PATCH /users/{user})
-	RenameUser(ctx context.Context, request RenameUserRequestObject) (RenameUserResponseObject, error)
+	UpdateUser(ctx context.Context, request UpdateUserRequestObject) (UpdateUserResponseObject, error)
 	// SetAccessLevel Set the access level of a user in a pool.
 	// (PUT /users/{user}/access-level)
 	SetAccessLevel(ctx context.Context, request SetAccessLevelRequestObject) (SetAccessLevelResponseObject, error)
@@ -8751,6 +12082,9 @@ type StrictServerInterface interface {
 	// SetBudgetEnforced Choose whether a budget blocks one user.
 	// (PUT /users/{user}/budgets/{budget})
 	SetBudgetEnforced(ctx context.Context, request SetBudgetEnforcedRequestObject) (SetBudgetEnforcedResponseObject, error)
+	// CreateClient Add a client with a new API key to a user.
+	// (POST /users/{user}/clients)
+	CreateClient(ctx context.Context, request CreateClientRequestObject) (CreateClientResponseObject, error)
 	// ResumeUser End a user's pause.
 	// (DELETE /users/{user}/pause)
 	ResumeUser(ctx context.Context, request ResumeUserRequestObject) (ResumeUserResponseObject, error)
@@ -8857,25 +12191,84 @@ func (sh *strictHandler) GetActivity(w http.ResponseWriter, r *http.Request, id 
 	}
 }
 
-// RevokeClientKey operation middleware
-func (sh *strictHandler) RevokeClientKey(w http.ResponseWriter, r *http.Request, id ID) {
-	var request RevokeClientKeyRequestObject
+// DeleteBudget operation middleware
+func (sh *strictHandler) DeleteBudget(w http.ResponseWriter, r *http.Request, budget ID) {
+	var request DeleteBudgetRequestObject
 
-	request.Id = id
+	request.Budget = budget
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.RevokeClientKey(ctx, request.(RevokeClientKeyRequestObject))
+		return sh.ssi.DeleteBudget(ctx, request.(DeleteBudgetRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RevokeClientKey")
+		handler = middleware(handler, "DeleteBudget")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RevokeClientKeyResponseObject); ok {
-		if err := validResponse.VisitRevokeClientKeyResponse(w); err != nil {
+	} else if validResponse, ok := response.(DeleteBudgetResponseObject); ok {
+		if err := validResponse.VisitDeleteBudgetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetBudget operation middleware
+func (sh *strictHandler) SetBudget(w http.ResponseWriter, r *http.Request, budget ID) {
+	var request SetBudgetRequestObject
+
+	request.Budget = budget
+
+	var body SetBudgetJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetBudget(ctx, request.(SetBudgetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetBudget")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetBudgetResponseObject); ok {
+		if err := validResponse.VisitSetBudgetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteClient operation middleware
+func (sh *strictHandler) DeleteClient(w http.ResponseWriter, r *http.Request, id ID) {
+	var request DeleteClientRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteClient(ctx, request.(DeleteClientRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteClient")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteClientResponseObject); ok {
+		if err := validResponse.VisitDeleteClientResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -9053,6 +12446,37 @@ func (sh *strictHandler) SetUserModelAccess(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// SetModelDetails operation middleware
+func (sh *strictHandler) SetModelDetails(w http.ResponseWriter, r *http.Request) {
+	var request SetModelDetailsRequestObject
+
+	var body SetModelDetailsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetModelDetails(ctx, request.(SetModelDetailsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetModelDetails")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetModelDetailsResponseObject); ok {
+		if err := validResponse.VisitSetModelDetailsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetOpenAPISpec operation middleware
 func (sh *strictHandler) GetOpenAPISpec(w http.ResponseWriter, r *http.Request) {
 	var request GetOpenAPISpecRequestObject
@@ -9070,6 +12494,39 @@ func (sh *strictHandler) GetOpenAPISpec(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetOpenAPISpecResponseObject); ok {
 		if err := validResponse.VisitGetOpenAPISpecResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetPool operation middleware
+func (sh *strictHandler) SetPool(w http.ResponseWriter, r *http.Request, pool ID) {
+	var request SetPoolRequestObject
+
+	request.Pool = pool
+
+	var body SetPoolJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetPool(ctx, request.(SetPoolRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetPool")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetPoolResponseObject); ok {
+		if err := validResponse.VisitSetPoolResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -9136,25 +12593,25 @@ func (sh *strictHandler) SetPoolCapacity(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-// AbortRequests operation middleware
-func (sh *strictHandler) AbortRequests(w http.ResponseWriter, r *http.Request, params AbortRequestsParams) {
-	var request AbortRequestsRequestObject
+// CancelRunningRequests operation middleware
+func (sh *strictHandler) CancelRunningRequests(w http.ResponseWriter, r *http.Request, params CancelRunningRequestsParams) {
+	var request CancelRunningRequestsRequestObject
 
 	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.AbortRequests(ctx, request.(AbortRequestsRequestObject))
+		return sh.ssi.CancelRunningRequests(ctx, request.(CancelRunningRequestsRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "AbortRequests")
+		handler = middleware(handler, "CancelRunningRequests")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(AbortRequestsResponseObject); ok {
-		if err := validResponse.VisitAbortRequestsResponse(w); err != nil {
+	} else if validResponse, ok := response.(CancelRunningRequestsResponseObject); ok {
+		if err := validResponse.VisitCancelRunningRequestsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -9238,6 +12695,127 @@ func (sh *strictHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// CreateUpstream operation middleware
+func (sh *strictHandler) CreateUpstream(w http.ResponseWriter, r *http.Request) {
+	var request CreateUpstreamRequestObject
+
+	var body CreateUpstreamJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateUpstream(ctx, request.(CreateUpstreamRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateUpstream")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateUpstreamResponseObject); ok {
+		if err := validResponse.VisitCreateUpstreamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestUpstream operation middleware
+func (sh *strictHandler) TestUpstream(w http.ResponseWriter, r *http.Request) {
+	var request TestUpstreamRequestObject
+
+	var body TestUpstreamJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestUpstream(ctx, request.(TestUpstreamRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestUpstream")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestUpstreamResponseObject); ok {
+		if err := validResponse.VisitTestUpstreamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteUpstream operation middleware
+func (sh *strictHandler) DeleteUpstream(w http.ResponseWriter, r *http.Request, upstream ID) {
+	var request DeleteUpstreamRequestObject
+
+	request.Upstream = upstream
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteUpstream(ctx, request.(DeleteUpstreamRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteUpstream")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteUpstreamResponseObject); ok {
+		if err := validResponse.VisitDeleteUpstreamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateUpstream operation middleware
+func (sh *strictHandler) UpdateUpstream(w http.ResponseWriter, r *http.Request, upstream ID) {
+	var request UpdateUpstreamRequestObject
+
+	request.Upstream = upstream
+
+	var body UpdateUpstreamJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateUpstream(ctx, request.(UpdateUpstreamRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateUpstream")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateUpstreamResponseObject); ok {
+		if err := validResponse.VisitUpdateUpstreamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetUsage operation middleware
 func (sh *strictHandler) GetUsage(w http.ResponseWriter, r *http.Request, params GetUsageParams) {
 	var request GetUsageRequestObject
@@ -9257,6 +12835,37 @@ func (sh *strictHandler) GetUsage(w http.ResponseWriter, r *http.Request, params
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetUsageResponseObject); ok {
 		if err := validResponse.VisitGetUsageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateUser operation middleware
+func (sh *strictHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
+	var request CreateUserRequestObject
+
+	var body CreateUserJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateUser(ctx, request.(CreateUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateUserResponseObject); ok {
+		if err := validResponse.VisitCreateUserResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -9290,13 +12899,13 @@ func (sh *strictHandler) DeleteUser(w http.ResponseWriter, r *http.Request, user
 	}
 }
 
-// RenameUser operation middleware
-func (sh *strictHandler) RenameUser(w http.ResponseWriter, r *http.Request, user UserID) {
-	var request RenameUserRequestObject
+// UpdateUser operation middleware
+func (sh *strictHandler) UpdateUser(w http.ResponseWriter, r *http.Request, user UserID) {
+	var request UpdateUserRequestObject
 
 	request.User = user
 
-	var body RenameUserJSONRequestBody
+	var body UpdateUserJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
 		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
 		return
@@ -9304,18 +12913,18 @@ func (sh *strictHandler) RenameUser(w http.ResponseWriter, r *http.Request, user
 	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.RenameUser(ctx, request.(RenameUserRequestObject))
+		return sh.ssi.UpdateUser(ctx, request.(UpdateUserRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RenameUser")
+		handler = middleware(handler, "UpdateUser")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RenameUserResponseObject); ok {
-		if err := validResponse.VisitRenameUserResponse(w); err != nil {
+	} else if validResponse, ok := response.(UpdateUserResponseObject); ok {
+		if err := validResponse.VisitUpdateUserResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -9409,6 +13018,39 @@ func (sh *strictHandler) SetBudgetEnforced(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetBudgetEnforcedResponseObject); ok {
 		if err := validResponse.VisitSetBudgetEnforcedResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateClient operation middleware
+func (sh *strictHandler) CreateClient(w http.ResponseWriter, r *http.Request, user UserID) {
+	var request CreateClientRequestObject
+
+	request.User = user
+
+	var body CreateClientJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateClient(ctx, request.(CreateClientRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateClient")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateClientResponseObject); ok {
+		if err := validResponse.VisitCreateClientResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

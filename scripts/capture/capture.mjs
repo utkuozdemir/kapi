@@ -13,7 +13,7 @@ import { chromium } from 'playwright-core'
 const [binary, out] = process.argv.slice(2)
 const proxy = '127.0.0.1:18280'
 const admin = '127.0.0.1:18290'
-const waiting = 'Waiting for RAM'
+const waiting = 'Waiting for memory'
 
 const framesPerSecond = 5
 const secondsAfterLoading = 3 // how long the recording goes on after the memory bar shows the new model
@@ -62,7 +62,7 @@ async function liveRequests(page) {
 }
 
 async function modelInMemory(page, model) {
-  const memory = await page.locator('.card, section', { hasText: 'Upstream runtime' }).last().innerText()
+  const memory = await page.locator('section', { has: page.getByRole('heading', { name: 'Memory' }) }).last().innerText()
   return memory.includes(model.split('/').pop().slice(0, 12)) // long names are cut off
 }
 

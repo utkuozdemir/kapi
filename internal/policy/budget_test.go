@@ -386,6 +386,7 @@ func TestBuildBudgetReleases(t *testing.T) {
 	// Admission check does not allocate or need releases.
 	cfg := config.Default()
 	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
+	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
 	cfg.Users = map[string]config.UserConfig{"bob": {Name: "Bob", Role: config.RoleMember}}
 	cfg.Clients = map[string]config.ClientConfig{"bob_cli": {User: "bob", Key: "sk-bob"}}
 	cfg.Policy.Budgets = map[string]config.BudgetConfig{

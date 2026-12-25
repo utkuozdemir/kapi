@@ -24,15 +24,15 @@ export function accessLevelTone(level: AccessLevel): string {
 export function accessLevelHint(level: AccessLevel): string {
   switch (level) {
     case 'low':
-      return 'For background jobs. Requests can wait longer while the server is busy.'
+      return 'For background jobs. Requests can wait longer while others use kapi.'
     case 'high':
-      return 'For work which should not wait long. The model stays loaded, even when RAM is short.'
+      return 'For work which should not wait long. The model stays loaded, even when memory is short.'
     case 'top':
-      return 'For urgent work. Requests start as soon as resources are free. The model stays loaded, even when RAM is short.'
+      return 'For urgent work. Requests start as soon as resources are free. The model stays loaded, even when memory is short.'
     case 'exclusive':
       return 'Blocks all other users. Their running requests can finish, new ones wait or are rejected.'
     default:
-      return 'The default. The server is shared equally when RAM is short.'
+      return 'The default. The pool is shared equally when memory is short.'
   }
 }
 
@@ -49,8 +49,8 @@ export function raisedAccessLevels(pool: PoolStatus | undefined): UserAccessLeve
   return (pool?.access_levels ?? []).filter((l) => isRaised(l.level))
 }
 
-// The requests which "Abort requests" stops. The same rule is in AbortRequestsInPool in internal/policy.
-export function abortableRequests(status: Status, poolId?: string): ActiveRequest[] {
+// The requests which "Cancel requests" stops. The same rule is in CancelRunningRequestsInPool in internal/policy.
+export function cancelableRequests(status: Status, poolId?: string): ActiveRequest[] {
   const requests = status.requests.filter((r) => !poolId || r.pool === poolId)
   if (status.maintenance.enabled) {
     return requests

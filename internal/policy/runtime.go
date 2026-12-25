@@ -46,6 +46,9 @@ func (e *Engine) RecordUpstreamRuntime(upstreamID string, rt UpstreamRuntime) {
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if !hasKey(e.cfg.Upstreams, upstreamID) { // removed while kapi asked it
+		return
+	}
 
 	e.upstreamRuntime[upstreamID] = rt
 
@@ -78,8 +81,10 @@ func positive(n *int64) int64 {
 // dropping stale memory and model residency values immediately.
 func (e *Engine) RecordUpstreamRuntimeError(upstreamID, errMsg string) {
 	e.mu.Lock()
-	e.upstreamRuntime[upstreamID] = UpstreamRuntime{Error: errMsg}
-	e.mu.Unlock()
+	defer e.mu.Unlock()
+	if hasKey(e.cfg.Upstreams, upstreamID) {
+		e.upstreamRuntime[upstreamID] = UpstreamRuntime{Error: errMsg}
+	}
 }
 
 // ClearUpstreamRuntime removes any cached runtime telemetry for upstreamID.

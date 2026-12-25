@@ -25,14 +25,14 @@ type turnsTest struct {
 }
 
 type testRequest struct {
-	user    string
-	model   string
-	sentAt  time.Time
-	cancel  context.CancelFunc // disconnects the client
-	aborted atomic.Bool
-	done    atomic.Bool // admitted or denied
-	dec     Decision
-	lease   *Lease
+	user     string
+	model    string
+	sentAt   time.Time
+	cancel   context.CancelFunc // disconnects the client
+	canceled atomic.Bool
+	done     atomic.Bool // admitted or denied
+	dec      Decision
+	lease    *Lease
 }
 
 func (r *testRequest) isDone() bool { return r.done.Load() }
@@ -101,7 +101,7 @@ func (t *turnsTest) sendWith(user, model string, opts AdmitOptions) *testRequest
 	ctx, cancel := context.WithCancel(t.Context())
 	r := &testRequest{user: user, model: model, sentAt: time.Now(), cancel: cancel}
 	go func() {
-		r.dec, r.lease = t.eng.AdmitWait(ctx, user, user+"_cli", model, func() { r.aborted.Store(true) }, opts)
+		r.dec, r.lease = t.eng.AdmitWait(ctx, user, user+"_cli", model, func() { r.canceled.Store(true) }, opts)
 		r.done.Store(true)
 	}()
 	synctest.Wait()
@@ -238,7 +238,7 @@ func TestTurnEndsAfterItsDuration(t *testing.T) {
 		late := t.send("alice", "mac/big-a")
 		require.False(t, late.isDone(), "a new request must not keep the model in memory")
 		require.False(t, waiting.isDone(), "the running request of alice is not interrupted")
-		require.False(t, second.aborted.Load())
+		require.False(t, second.canceled.Load())
 		t.finish(second)
 		require.True(t, waiting.running())
 
@@ -441,7 +441,7 @@ func TestQueueTimeoutTellsTheReason(t *testing.T) {
 			require.True(t, w.isDone())
 			require.Nil(t, w.lease)
 			require.Equal(t, http.StatusServiceUnavailable, w.dec.HTTPStatus)
-			require.Equal(t, "server_busy", w.dec.Reason)
+			require.Equal(t, "pool_busy", w.dec.Reason)
 			require.Positive(t, w.dec.RetryAfterSeconds)
 			require.False(t, w.dec.NoRetry)
 		}
@@ -473,7 +473,7 @@ func TestUsersCancelTheirOwnWaitingRequests(t *testing.T) {
 		require.False(t, t.eng.CancelUserRequest("carol", id))
 		require.True(t, t.eng.CancelUserRequest("bob", id))
 		synctest.Wait()
-		require.Equal(t, "request_aborted", waiting.dec.Reason)
+		require.Equal(t, "request_canceled", waiting.dec.Reason)
 	})
 }
 
@@ -504,7 +504,7 @@ func TestHigherLevelGoesFirst(t *testing.T) {
 		for _, r := range []*testRequest{low, high, top} {
 			require.False(t, r.isDone())
 		}
-		require.False(t, running.aborted.Load(), "running requests of others finish")
+		require.False(t, running.canceled.Load(), "running requests of others finish")
 
 		t.finish(running)
 		require.True(t, top.running(), "the higher level does not wait for the end of a turn or a pause")
@@ -630,7 +630,7 @@ func TestUserTakesTurnsWithTheirOwnModels(t *testing.T) {
 			t.wait(31 * time.Second)
 			require.False(t, t.send("alice", "mac/big-a").isDone(), "the turn is over, so the other session is next")
 			require.False(t, second.isDone())
-			require.Positive(t, t.eng.AbortRequests()+1)
+			require.Positive(t, t.eng.CancelRunningRequests()+1)
 			_ = first
 		})
 	}
@@ -646,7 +646,7 @@ func TestExclusive(t *testing.T) {
 
 		bob := t.send("bob", "mac/big-b")
 		require.NoError(t, set("mac", "alice", AccessLevelExclusive, 3*time.Minute))
-		require.False(t, bob.aborted.Load())
+		require.False(t, bob.canceled.Load())
 
 		waiting := t.send("carol", "mac/small")
 		require.False(t, waiting.isDone(), "the end is near enough to wait")
@@ -680,7 +680,7 @@ func TestOnlyExclusiveIsForOneUser(t *testing.T) {
 	})
 }
 
-func TestAbortKeepsTheRequestsOfHigherLevels(t *testing.T) {
+func TestCancelKeepsTheRequestsOfHigherLevels(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		requests := make(map[string]*testRequest)
 		for _, u := range []string{"alice", "bob", "carol"} {
@@ -689,13 +689,13 @@ func TestAbortKeepsTheRequestsOfHigherLevels(t *testing.T) {
 		t.setLevel("alice", AccessLevelTop)
 		t.setLevel("bob", AccessLevelHigh)
 		t.setLevel("carol", AccessLevelLow)
-		require.Equal(t, 1, t.eng.AbortRequests())
-		require.True(t, requests["carol"].aborted.Load())
+		require.Equal(t, 1, t.eng.CancelRunningRequests())
+		require.True(t, requests["carol"].canceled.Load())
 
 		t.setLevel("alice", AccessLevelExclusive)
-		t.eng.AbortRequests()
-		require.True(t, requests["bob"].aborted.Load())
-		require.False(t, requests["alice"].aborted.Load())
+		t.eng.CancelRunningRequests()
+		require.True(t, requests["bob"].canceled.Load())
+		require.False(t, requests["alice"].canceled.Load())
 	})
 }
 
@@ -1140,7 +1140,7 @@ func FuzzTurns(f *testing.F) { //nolint:gocognit // one simulation loop
 					lastExclusive = time.Now()
 				}
 				for i, r := range requests {
-					if r.isDone() && r.lease == nil && r.dec.Reason == "server_busy" {
+					if r.isDone() && r.lease == nil && r.dec.Reason == "pool_busy" {
 						require.True(t, lastStart[r.user].After(r.sentAt) || lastExclusive.After(r.sentAt),
 							"%s got nothing for the whole queue timeout", r.user)
 					}

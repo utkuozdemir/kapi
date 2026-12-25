@@ -1,6 +1,13 @@
 # Configuration
 
-`kapi` reads its configuration once at startup. Complete examples for common setups are in [examples/](../examples/):
+You can set up `kapi` in the admin UI, in config files, or in both:
+
+- **In the UI:** Start `kapi` without a config and open the admin UI. You can add upstreams, users, clients and budgets there, and the changes apply at once. They are in the [state file](#state-file).
+- **In files:** `kapi` reads them once at startup. This suits setups which are kept in git. The UI shows what comes from a file with a lock, and does not change it.
+
+Each upstream, user, pool, budget and model entry comes completely from one of the two. When both have one with the same ID, the file wins and the log contains a warning. Pauses, access levels and the access to models can always be changed in the UI.
+
+The rest of this page is about the files. Complete examples for common setups are in [examples/](../examples/):
 
 | File | Setup |
 |---|---|
@@ -8,13 +15,11 @@
 | [single-host.yaml](../examples/single-host.yaml) | One machine, users have API keys |
 | [secrets.yaml](../examples/secrets.yaml) | The API keys for it, in a second file |
 | [trusted-header.yaml](../examples/trusted-header.yaml) | Sign-in through Tailscale Serve |
-| [two-servers.yaml](../examples/two-servers.yaml) | Two AI servers on one machine |
+| [two-upstreams.yaml](../examples/two-upstreams.yaml) | Two AI servers on one machine |
 | [two-machines.yaml](../examples/two-machines.yaml) | Two machines with the same model |
 | [two-gpus.yaml](../examples/two-gpus.yaml) | One machine with two GPUs |
-| [remote-api.yaml](../examples/remote-api.yaml) | A server at home and a remote API |
+| [with-provider.yaml](../examples/with-provider.yaml) | An AI server at home and a provider |
 | [helm-values.yaml](../examples/helm-values.yaml) | Values for the Helm chart |
-
-What you change in the UI, such as pauses and access levels, is not part of the configuration. It is in the [state file](#state-file).
 
 ## Where settings come from
 
@@ -73,7 +78,7 @@ kapi --config config.yaml --config secrets.yaml
 
 - Durations: `90s`, `10m`, `1h30m`, `7d`.
 - Memory sizes: `96GiB` or `104GB`. A number without a unit means bytes.
-- IDs of users, clients, servers and pools: lowercase letters and digits, with single underscores between words, such as `bob_laptop`.
+- IDs of users, clients, upstreams and pools: lowercase letters and digits, with single underscores between words, such as `bob_laptop`.
 
 ## Addresses
 
@@ -93,19 +98,19 @@ The addresses must differ. Read [SECURITY_MODEL.md](SECURITY_MODEL.md) before yo
 
 ## `users`
 
-A map from ID to user. At least one is required.
+A map from ID to user.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | required | Display name, different for each user. |
-| `role` | required | `admin` or `member`. Admins can use every model, and usage limits do not block them by default. |
+| `role` | required | `admin` or `member`. Admins can use every model, and budgets do not block them by default. |
 | `identity` | empty | Value of `trusted_header` for this user, different for each user. Upper and lower case do not matter. Needs `trusted_proxy_listen`. See [PORTAL.md](PORTAL.md). |
 
 The role does not give access to the admin UI. Everyone who can reach `admin_listen` can use it.
 
 ## `clients`
 
-A map from ID to client. A client is one tool or device of a user, with its own key. At least one is required, unless users can sign in with an `identity` or are added automatically.
+A map from ID to client. A client is one tool or device of a user, with its own key. Admins can also add clients in the UI, for the users in a file too. `kapi` then creates the key and saves only a hash of it.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -117,7 +122,7 @@ Requests of a user who signed in with an identity count for the client `<user>_t
 
 ## `upstreams`
 
-A map from ID to AI server. At least one is required.
+A map from ID to upstream. An upstream is an AI server or the API of a provider.
 
 ```yaml
 upstreams:
@@ -128,24 +133,26 @@ upstreams:
 default_upstreams: [mac]
 ```
 
-The ID is part of the [names of the models](#model-names), so name the place or the purpose, such as `mac` or `mac_images`. Do not change it later. A server with another ID is a new one for `kapi`, without the access rules and the history of the old one. To change what the UI shows, set `name`.
+The ID is part of the [names of the models](#model-names), so name the place or the purpose, such as `mac` or `mac_images`. Do not change it later. An upstream with another ID is a new one for `kapi`, without the access rules and the history of the old one. To change what the UI shows, set `name`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `url` | required | Address without `/v1`, such as `http://127.0.0.1:8000`. |
-| `type` | empty | `omlx`, `ollama`, `lmstudio`, `llamacpp`, `vllm`, `sglang` or `generic`. See [Types](#types). |
-| `api_key` | empty | Key of the AI server, if it needs one. |
+| `url` | required, except for providers | Address, such as `http://127.0.0.1:8000`. `kapi` adds `/v1` when the address has no path, and otherwise uses it as it is, such as `https://ai.example.com/api/v1`. It cannot have a query. |
+| `type` | empty | `omlx`, `ollama`, `lmstudio`, `llamacpp`, `vllm`, `sglang` or `generic`, or a provider: `openrouter`, `openai`, `anthropic` or `google`. See [Types](#types). |
+| `api_key` | empty | API key, if the upstream needs one. Providers always need one. |
+| `models` | all | Which models of the upstream appear in `kapi`, such as `[qwen3-30b, "openai/*"]`. `*` stands for any text. |
+| `default_member_access` | see `policy` | Whether members can use its models while no admin decided anything, `allow` or `deny`. |
 | `name` | ID | Name in the UI. |
-| `pool` | ID of the server | [Pool](#pools) of the server. |
-| `default_model_kind` | empty | [Kind](#kinds) of the models when the server does not report it. |
-| `header_timeout` | `5m` | How long the server can take until it starts to answer. This includes loading the model and reading the prompt. |
+| `pool` | ID of the upstream | [Pool](#pools) of the upstream. |
+| `default_model_kind` | empty | [Kind](#kinds) of the models when the upstream does not report it. |
+| `header_timeout` | `5m` | How long the upstream can take until it starts to answer. This includes loading the model and reading the prompt. |
 | `stream_write_timeout` | `15m` | How long `kapi` waits for a caller who does not read the answer. After that, the request is canceled. |
 | `retry_on_status` | `[507]` | Errors which mean that the memory is full. The request goes back into the queue and runs again alone. After a second error, the caller gets it. |
-| `inject_stream_usage` | `true` | Asks the server to include the token usage in streaming answers. Without it, tokens may be missing in the statistics. |
+| `inject_stream_usage` | `true` | Asks the upstream to include the token usage in streaming answers. Without it, tokens may be missing in the statistics. |
 
 ### Types
 
-With some types, `kapi` asks the server which models are in memory:
+With some types, `kapi` asks the upstream which models are in memory:
 
 | Type | What `kapi` reads |
 |---|---|
@@ -157,28 +164,41 @@ With some types, `kapi` asks the server which models are in memory:
 
 `kapi` only reads. It never loads or unloads a model itself.
 
+`openrouter`, `openai`, `anthropic` and `google` are providers, so their models run on the internet. `kapi` knows the addresses, so they need only an `api_key`:
+
+```yaml
+upstreams:
+  openrouter:
+    type: openrouter
+    # the key is in KAPI_UPSTREAMS__OPENROUTER__API_KEY
+    models: ["anthropic/*", "openai/*"]
+    default_member_access: deny
+```
+
+`kapi` does not know what a request costs. Set a spending limit for the key at the provider.
+
 ## Model names
 
-The full name of a model is the ID of its server, a slash, and the name on this server, such as `mac/qwen3-30b`. The same model on two servers is two models, each with its own access and statistics. The UI, `models` in the config, and the metrics use the full name.
+The full name of a model is the ID of its upstream, a slash, and the name on this upstream, such as `mac/qwen3-30b`. The same model on two upstreams is two models, each with its own access and statistics. The UI, `models` in the config, and the metrics use the full name.
 
-Full names always work in a request. Short names such as `qwen3-30b` work for the servers in `default_upstreams`:
+Full names always work in a request. Short names such as `qwen3-30b` work for the upstreams in `default_upstreams`:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `default_upstreams` | `[]` | Servers for names without a server. The first one which has the model gets the request. |
+| `default_upstreams` | `[]` | Upstreams for short names. The first one which has the model gets the request. |
 | `strip_model_prefixes` | `[]` | Prefixes which are removed from a name which `kapi` does not know, such as `openai/`. |
 
-A request goes to this server also when it is busy or does not answer. `kapi` never sends it to another one. The model list of the API contains the short name when it leads to the model, and the full name otherwise.
+A request goes to this upstream also when it is busy or does not answer. `kapi` never sends it to another one. The model list of the API contains the short name when it leads to the model, and the full name otherwise.
 
-There is one exception. After a restart, `kapi` does not know the models of a server which is off. Until it is back, a short name can lead to the next server in the list which has a model with this name.
+There is one exception. After a restart, `kapi` does not know the models of an upstream which is off. Until it is back, a short name can lead to the next upstream in the list which has a model with this name.
 
-`kapi` reads the model lists of all servers once a minute. When a request has a name which `kapi` does not know, it asks the servers again, so a new model works at once. The models of a server which does not answer stay in the list.
+`kapi` reads the model lists of your AI servers once a minute, and the ones of providers every 15 minutes. When a request has a name which `kapi` does not know, it asks again, so a new model works at once. It asks a provider at most once a minute. The models of an upstream which does not answer stay in the list.
 
 ## `pools`
 
-A pool is a set of servers which share the same memory and computing power. Requests in different pools never wait for each other. [SHARING.md](SHARING.md) explains how requests share a pool.
+A pool is a set of upstreams which share the same memory and computing power. Requests in different pools never wait for each other. [SHARING.md](SHARING.md) explains how requests share a pool.
 
-Every server has its own pool, with the ID of the server. Set `pool` when servers run on the same machine:
+Every upstream has its own pool, with the ID of the upstream. Set `pool` when upstreams run on the same machine:
 
 ```yaml
 upstreams:
@@ -201,16 +221,16 @@ pools:
 | `max_concurrent_requests` | `0` | How many requests can run at the same time, `0` for no limit. |
 | `queue_timeout` | `4m` | How long a request can wait. `0s` turns the queue off. |
 
-You need an entry here to change one of these settings, or when a server uses the pool of another server or a new one. An empty entry such as `mac: {}` is enough. Without `name`, a pool has the name of its server when this is the only server and has the same ID. Otherwise, it has its ID as the name.
+You need an entry here to change one of these settings, or when an upstream uses the pool of another upstream or a new one. An empty entry such as `mac: {}` is enough. Without `name`, a pool has the name of its upstream when this is the only upstream and has the same ID. Otherwise, it has its ID as the name.
 
-A server of the type `omlx` also reports a limit, which applies to its own models. When both limits are known, a model must fit into both. When none is known, no request waits for memory.
+An upstream of the type `omlx` also reports a limit, which applies to its own models. When both limits are known, a model must fit into both. When none is known, no request waits for memory.
 
 ## `policy`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `default_member_access` | `deny` | Whether members can use a model for which an admin has not decided anything, `allow` or `deny`. Members do not see models which they cannot use. |
-| `budgets` | none | Usage limits, see below. |
+| `default_member_access` | `deny` | Whether members can use a model for which an admin has not decided anything, `allow` or `deny`. An upstream can have its own value. Members do not see models which they cannot use. |
+| `budgets` | none | How long the requests of a user can run within a time window, see below. |
 | `max_user_api_keys` | `0` | How many API keys each user can create in the portal. |
 
 Each entry of `budgets` has:
@@ -219,7 +239,7 @@ Each entry of `budgets` has:
 |---|---|---|
 | `window` | required | Length of the rolling window, in whole minutes, such as `5h` or `7d`. |
 | `max_active_time` | required | Active time which a user can have within the window. |
-| `enforce` | `true` | Whether the limit blocks members. An admin can change this for each user in the UI. |
+| `enforce` | `true` | Whether the budget blocks members. An admin can change this for each user in the UI. |
 
 If the history is on disk, `storage.retention` must be at least as long as the longest window.
 
@@ -255,21 +275,21 @@ models:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `memory` | reported by the server | Memory which the model needs, such as `38GiB`. |
+| `memory` | reported by the upstream | Memory which the model needs, such as `38GiB`. |
 | `kind` | detected | [Kind](#kinds) of the model. |
 | `context_window` | detected | Context size in tokens. |
-| `max_output_tokens` | none | Longest answer in tokens. |
+| `max_output_tokens` | detected | Longest answer in tokens. |
 | `capabilities.tools`, `.reasoning`, `.vision` | detected | `true` or `false`. |
 | `url` | see `ui.model_url_template` | Link of the model name. A name such as `org/model` links to Hugging Face. |
 | `tags` | `[]` | Up to 6 labels, at most 24 characters each. |
 | `scores.overall`, `.coding`, `.general` | none | Scores from 0 to 100. |
 | `scores.source`, `scores.url` | empty | Where the scores come from (at most 60 characters), and a link. |
 
-`context_window`, `max_output_tokens` and `capabilities` are used for the configs on the **Connect** page and in `/v1/models`. `kapi` does not check requests against them. A detected context size is the one which the server uses now, not the largest one which the model supports.
+`context_window`, `max_output_tokens` and `capabilities` are used for the configs on the **Connect** page and in `/v1/models`. `kapi` does not check requests against them. A detected context size is the one which the upstream uses now, not the largest one which the model supports.
 
 ### Kinds
 
-The kind of a model is `chat`, `embedding`, `image`, `audio`, `rerank` or `decision`. `kapi` uses the first one it finds: `models.<id>.kind`, the model list of the server, the details which `ollama` and `lmstudio` report, `default_model_kind`, and then `chat`.
+The kind of a model is `chat`, `embedding`, `image`, `audio`, `rerank` or `decision`. `kapi` uses the first one it finds: `models.<id>.kind`, the model list of the upstream, the details which `ollama` and `lmstudio` report, `default_model_kind`, and then `chat`.
 
 `ollama` and `lmstudio` report the kind a bit later than the model list. Set `kind` for models which must never appear as `chat`.
 
@@ -277,7 +297,7 @@ The kind of a model is `chat`, `embedding`, `image`, `audio`, `rerank` or `decis
 
 | Key | Default | Meaning |
 |---|---|---|
-| `role` | empty | What MCP clients can do, `viewer` or `operator`. MCP is off without a role. See [API.md](API.md#mcp). |
+| `role` | empty | What MCP clients can do, `viewer`, `operator` or `admin`. MCP is off without a role. See [API.md](API.md#mcp). |
 
 ## `ui`
 
@@ -285,7 +305,7 @@ The kind of a model is `chat`, `embedding`, `image`, `audio`, `rerank` or `decis
 |---|---|---|
 | `proxy_url` | empty | Base URL for users, shown with a copy button. |
 | `dashboard_url` | empty | Adds a button which opens your Grafana dashboard. |
-| `model_url_template` | empty | Link for models without a `url`, such as `https://ollama.com/library/{id}`. `{id}` is the name without the server. |
+| `model_url_template` | empty | Link for models without a `url`, such as `https://ollama.com/library/{id}`. `{id}` is the name without the upstream. |
 
 Everyone who can open the UI sees these addresses, so do not put secrets into them.
 
@@ -294,10 +314,12 @@ Everyone who can open the UI sees these addresses, so do not put secrets into th
 `state_file` (default `state.yaml`) contains everything which was changed at runtime:
 
 - maintenance, pauses and access levels
-- access to models, and changes to usage limits for single users
-- changed limits of running requests
-- users who were added automatically, and hashes of the API keys which users created
+- access to models, and changes to a budget for single users
+- changed limits of pools
+- users, upstreams, pools, budgets and model details which were added in the UI, and users who were added automatically
+- clients which were added in the UI or the portal, with a hash of the API key
+- API keys of upstreams which were entered in the UI, in plain text
 
-`kapi` writes the file after each change and reads it at startup. The directory must be writable. Use the UI or the API to change it, and do not edit the file while `kapi` runs. The queue is not saved.
+Only the user who runs `kapi` can read the file. `kapi` writes it after each change and reads it at startup. The directory must be writable. Use the UI or the API to change it, and do not edit the file while `kapi` runs. The queue is not saved.
 
 The file has a `version`. If `kapi` does not know the version, it stops at startup, and the error names the keys to remove from a file of an older release. The keys of your users can stay.

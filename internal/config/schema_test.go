@@ -33,13 +33,17 @@ var schemaEnums = map[string][]any{
 	"trusted_auto_provision": {
 		config.TrustedAutoProvisionDisabled, config.TrustedAutoProvisionAllow, config.TrustedAutoProvisionPaused,
 	},
-	"mcp.role":                       {config.MCPRoleViewer, config.MCPRoleOperator},
-	"policy.default_member_access":   {config.MemberAccessAllow, config.MemberAccessDeny},
-	"users.*.role":                   {config.RoleAdmin, config.RoleMember},
-	"upstreams.*.type":               {"omlx", "ollama", "lmstudio", "llamacpp", "vllm", "sglang", "generic"},
-	"upstreams.*.default_model_kind": modelKinds,
-	"models.*.kind":                  modelKinds,
-	"clients.*.model_kinds":          modelKinds,
+	"mcp.role":                     {config.MCPRoleViewer, config.MCPRoleOperator, config.MCPRoleAdmin},
+	"policy.default_member_access": {config.MemberAccessAllow, config.MemberAccessDeny},
+	"users.*.role":                 {config.RoleAdmin, config.RoleMember},
+	"upstreams.*.type": {
+		"omlx", "ollama", "lmstudio", "llamacpp", "vllm", "sglang", "generic",
+		"openrouter", "openai", "anthropic", "google",
+	},
+	"upstreams.*.default_member_access": {config.MemberAccessAllow, config.MemberAccessDeny},
+	"upstreams.*.default_model_kind":    modelKinds,
+	"models.*.kind":                     modelKinds,
+	"clients.*.model_kinds":             modelKinds,
 }
 
 // TestSchema checks that the JSON Schema for editors fits the config structs. "task generate" updates the file.

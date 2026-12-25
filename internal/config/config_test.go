@@ -735,7 +735,6 @@ models:
 	for _, tt := range []struct {
 		name, yaml, wantErr string
 	}{
-		{"no upstream", "", "upstreams must have at least one entry"},
 		{"invalid ID", "upstreams:\n  Bad-ID:\n    url: http://127.0.0.1:8001\n", "id must match"},
 		{"no URL", "upstreams:\n  mac:\n    type: omlx\n", "upstreams.mac.url is required"},
 		{"invalid status", mac + "    retry_on_status: [200]\n", "retry_on_status"},
@@ -1117,4 +1116,11 @@ func TestClientModelKindsValidationAndNormalization(t *testing.T) {
 		_, err := config.LoadBytes([]byte(base + "    model_kinds: [\"   \"]\n"))
 		require.ErrorContains(t, err, "clients.c.model_kinds: unsupported kind")
 	})
+}
+
+func TestUpstreamURLWithoutQuery(t *testing.T) {
+	for _, url := range []string{"http://a/v1?key=x", "http://a/v1#x"} {
+		_, err := config.CheckUpstream("a", config.UpstreamConfig{URL: url})
+		require.ErrorContains(t, err, "must not contain")
+	}
 }

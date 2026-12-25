@@ -24,7 +24,7 @@ const (
 	defaultFlushInterval = 100 * time.Millisecond
 	defaultPruneInterval = 10 * time.Minute
 	flushWaitTimeout     = 2 * time.Second
-	latestSchemaVersion  = 5
+	latestSchemaVersion  = 6
 	maxReasonDetailRunes = 256
 )
 
@@ -335,7 +335,34 @@ func migrate(ctx context.Context, db *sql.DB, oldUpstreamID string) error {
 		}
 	}
 
+	if version < 6 {
+		if err := applyMigrationV6(ctx, db); err != nil {
+			return fmt.Errorf("apply migration v6: %w", err)
+		}
+	}
+
 	return nil
+}
+
+// applyMigrationV6 renames two reasons to the words of the glossary.
+func applyMigrationV6(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, stmt := range []string{
+		`UPDATE request_events SET reason = 'pool_busy' WHERE reason = 'server_busy'`,
+		`UPDATE request_events SET reason = 'request_canceled' WHERE reason = 'request_aborted'`,
+		`PRAGMA user_version = 6`,
+	} {
+		if _, err = tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 // applyMigrationV5 changes the models to their full names (ADR 0018).

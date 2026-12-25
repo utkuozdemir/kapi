@@ -93,7 +93,7 @@ func (e *Engine) busyDecisionLocked(poolID string, waitedFor WaitReason, now tim
 
 	return Decision{
 		HTTPStatus:        http.StatusServiceUnavailable,
-		Reason:            "server_busy",
+		Reason:            "pool_busy",
 		Message:           fmt.Sprintf("%s %s, retry in %ds", e.poolTargetLabelLocked(poolID), cause, secs),
 		RetryAfterSeconds: secs,
 		ConcurrencyLimit:  e.poolMaxConcurrentLocked(poolID),
@@ -132,7 +132,7 @@ func (e *Engine) CheckTokenCount(userID, clientID, model string) Decision {
 	if state := e.modelStateLocked(model); state != "" && state != ModelStateLoaded {
 		return Decision{
 			HTTPStatus: http.StatusServiceUnavailable,
-			Reason:     "server_busy",
+			Reason:     "pool_busy",
 			Message:    fmt.Sprintf("Tokens cannot be counted while model %q is not loaded", model),
 			NoRetry:    true,
 		}
@@ -323,7 +323,7 @@ func (e *Engine) removeWaiterLocked(poolID string, target *queueWaiter) bool {
 	return true
 }
 
-func requestAbortedDecision(canceledBy string) Decision {
+func requestCanceledDecision(canceledBy string) Decision {
 	msg := "Request canceled by administrator"
 	if canceledBy != "" {
 		msg = "Request canceled in the member portal"
@@ -331,7 +331,7 @@ func requestAbortedDecision(canceledBy string) Decision {
 
 	return Decision{
 		HTTPStatus: http.StatusServiceUnavailable,
-		Reason:     "request_aborted",
+		Reason:     "request_canceled",
 		Message:    msg,
 		NoRetry:    true,
 	}

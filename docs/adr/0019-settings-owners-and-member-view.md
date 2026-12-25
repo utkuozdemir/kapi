@@ -6,9 +6,9 @@
 
 ## Context
 
-Most settings of `kapi` are only in config files. Adding a **User** or an **Upstream** needs a file edit and a restart. The admin UI, the Control API and MCP will be able to do this too, while installations which keep everything in files, for example in git, must keep working. For this, it must be clear for every setting where it lives.
+Most settings of `kapi` were only in config files. Adding a **User** or an **Upstream** needed a file edit and a restart. The admin UI, the Control API and MCP can do this too, while installations which keep everything in files, for example in git, must keep working. For this, it must be clear for every setting where it lives.
 
-Paid APIs are also possible as **Upstreams** now. This makes two older decisions a problem:
+Providers such as OpenRouter are also possible as **Upstreams** now. This makes two older decisions a problem:
 
 - `kapi` listened for the admin UI on all network interfaces by default, and the admin UI has no login.
 - Members saw the names of **Models** and **Upstreams** which they could not use, in the portal and in error messages.
@@ -22,17 +22,28 @@ An object, such as a **User**, a **Client**, a **Pool** or an **Upstream**, belo
 - **Config files:** The UI, the API and MCP show the object, but cannot change it.
 - **`kapi`:** Admins create and change the object while `kapi` runs. It is in `state.yaml`.
 
-When both have an object with the same ID, the config file wins and `kapi` logs a warning.
+When both have an object with the same ID, the config file wins and `kapi` logs a warning. The object in `state.yaml` stays there without an effect. It is used again when it is removed from the config file.
+
+Two **Users** with the same ID are the same person only when both have the same `identity`. Otherwise the clients of the one in `state.yaml` stop working, because they would get the role of the other one. `kapi` also does not give the ID of a removed **User** to a new one, because the history belongs to the ID. An admin who writes this ID wants the old **User** back.
 
 Day-to-day switches are not part of an object. A **Pause**, an **Access Level**, maintenance and the access to **Models** can always be changed while `kapi` runs, and they are in `state.yaml` for both kinds of objects.
 
 These settings stay in the config files only, because `kapi` needs them at the start or because they protect the admin API itself: the listeners, `admin_hosts`, the header for sign-in, `storage`, `state_file` and `mcp.role`. The UI shows them read-only.
 
-Today, only **Users** who are added automatically, API keys from the portal and pool limits can be changed while `kapi` runs. The pool limits are older than this rule and still override the file. The other objects follow in this order, each as its own change:
+These objects can belong to `kapi`:
 
-1. **Users** and API keys. `kapi` generates the keys, shows them once and saves only a hash.
-2. **Pools**, **Budgets** and the details of **Models**.
-3. **Upstreams**. The API key of an **Upstream** can be saved, but no API returns it and no MCP tool accepts one. A new address removes the saved key. Whoever adds an **Upstream** must say who may use its **Models**, and only admins is the first choice.
+- **Users**, and **Clients** for every **User**, also for one from the config files. `kapi` generates the API keys, shows them once and saves only a hash.
+- **Upstreams**, see [ADR 0020](0020-providers-as-upstreams.md) for their API keys. `default_upstreams` belongs to the config files when it is set there, otherwise to `kapi`.
+- **Pools**. They are not created or deleted. An **Upstream** has its own **Pool** or uses the one of another **Upstream**, and what is saved for a **Pool** without an **Upstream** is removed. When an **Upstream** is removed whose **Pool** is used by others, the **Pool** stays. The same **Upstream** can come back to it later. When an **Upstream** moves to another **Pool**, its running requests count there from then on.
+- **Budgets** and the details of **Models**.
+
+The limits of a **Pool** in the config files can also be changed while `kapi` runs. This is older than this rule and still overrides the file.
+
+Removing an object also removes what is saved about it, and cancels its requests. The history stays. A change is checked with the same rules as a config file, and applies completely or not at all.
+
+Settings which nearly nobody changes have no field in the UI and the API: the timeouts of an **Upstream**, `retry_on_status`, `inject_stream_usage`, `policy.max_user_api_keys`, `policy.default_member_access` and the links in `ui`. They need a config file.
+
+`kapi` starts without any config, because the first **Upstream** and the first **User** can be added in the UI.
 
 ### 2. The default is not a decision
 
@@ -46,9 +57,10 @@ Today, only **Users** who are added automatically, API keys from the portal and 
 |---|---|
 | none | MCP is off |
 | `viewer` | See the status, the activity, the usage and the config |
-| `operator` | Also change everything that can be changed today, such as a **Pause**, an **Access Level**, the access to **Models** or the limits of a **Pool** |
+| `operator` | Also the day-to-day switches, such as a **Pause**, an **Access Level**, the access to **Models** or the limits of a **Pool** |
+| `admin` | Also create, change and remove objects, such as a **User** or an **Upstream** |
 
-A role `admin` comes together with the first objects which can be created while `kapi` runs. Tools of `operator` which change objects, such as deleting a **User**, can move there then. A list of single permissions was rejected, because nobody needs a combination which the ladder does not have.
+No tool accepts the API key of an **Upstream**. An agent can add a provider, and a person then enters the key in the UI. A new key of a **User** is in the answer of the tool, because it is worth nothing without it. A list of single permissions was rejected, because nobody needs a combination which the ladder does not have.
 
 The role limits the tools of an agent. It does not protect the Control API on the same address.
 
@@ -76,7 +88,7 @@ For a member, a **Model** which they may not use does not exist, and the same is
 
 `TestMemberSeesOnlyWhatTheyCanUse` calls every address in the spec of the portal, so a new one is checked automatically.
 
-Two things are not hidden. A member keeps their own history, also for a **Model** which they could use before. And the headers and errors of an **Upstream** still go to the client without changes, which can tell something about the account at a paid API. This must change before paid APIs are supported officially.
+One thing is not hidden. A member keeps their own history, also for a **Model** which they could use before. What clients see of the headers and errors of an **Upstream** is in [ADR 0020](0020-providers-as-upstreams.md).
 
 ## Consequences
 

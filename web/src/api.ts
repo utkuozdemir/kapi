@@ -3,6 +3,7 @@ import type { MemberStatus } from './portalApi'
 
 export type Status = components['schemas']['Status']
 export type PoolStatus = components['schemas']['PoolStatus']
+export type Upstream = components['schemas']['Upstream']
 export type User = components['schemas']['User']
 export type Client = components['schemas']['Client']
 export type Model = components['schemas']['Model']
@@ -34,6 +35,22 @@ export type ErrorUsage = components['schemas']['ErrorUsage']
 export type UsageRecords = components['schemas']['UsageRecords']
 export type UserBudget = components['schemas']['UserBudget']
 export type BudgetRelease = components['schemas']['BudgetRelease']
+export type ConfigUpstream = components['schemas']['ConfigUpstream']
+export type ConfigPool = components['schemas']['ConfigPool']
+export type ConfigBudget = components['schemas']['ConfigBudget']
+export type ConfigUser = components['schemas']['ConfigUser']
+export type ModelDetails = components['schemas']['ModelDetails']
+export type ClientWithKey = components['schemas']['ClientWithKey']
+export type UserCreate = components['schemas']['UserCreate']
+export type UserUpdate = components['schemas']['UserUpdate']
+export type UpstreamCreate = components['schemas']['UpstreamCreate']
+export type UpstreamUpdate = components['schemas']['UpstreamUpdate']
+export type UpstreamTest = components['schemas']['UpstreamTest']
+export type UpstreamTestResult = components['schemas']['UpstreamTestResult']
+export type PoolRequest = components['schemas']['PoolRequest']
+export type BudgetRequest = components['schemas']['BudgetRequest']
+
+type Created = components['schemas']['CreatedObject']
 
 export class APIError extends Error {
   status: number
@@ -105,6 +122,63 @@ export function revokeClientKey(id: string): Promise<void> {
 
 export function deleteUser(id: string): Promise<void> {
   return apiRequest<void>('DELETE', `/users/${encodeURIComponent(id)}`)
+}
+
+const path = (collection: string, id: string) => `/${collection}/${encodeURIComponent(id)}`
+
+export function createUser(body: UserCreate): Promise<Created> {
+  return apiRequest<Created>('POST', '/users', body)
+}
+
+export function updateUser(id: string, body: UserUpdate): Promise<void> {
+  return apiRequest<void>('PATCH', path('users', id), body)
+}
+
+export function createClient(userId: string, name: string): Promise<ClientWithKey> {
+  return apiRequest<ClientWithKey>('POST', `${path('users', userId)}/clients`, { name })
+}
+
+export function testUpstream(body: UpstreamTest, signal?: AbortSignal): Promise<UpstreamTestResult> {
+  return apiRequest<UpstreamTestResult>('POST', '/upstreams/test', body, signal)
+}
+
+export function createUpstream(body: UpstreamCreate): Promise<Created> {
+  return apiRequest<Created>('POST', '/upstreams', body)
+}
+
+export function updateUpstream(id: string, body: UpstreamUpdate): Promise<void> {
+  return apiRequest<void>('PATCH', path('upstreams', id), body)
+}
+
+export function deleteUpstream(id: string): Promise<void> {
+  return apiRequest<void>('DELETE', path('upstreams', id))
+}
+
+export function setPool(id: string, body: PoolRequest): Promise<void> {
+  return apiRequest<void>('PUT', path('pools', id), body)
+}
+
+export function setPoolCapacity(id: string, maxConcurrentRequests: number, queueTimeout: string): Promise<void> {
+  return apiRequest<void>('PUT', `${path('pools', id)}/capacity`, {
+    max_concurrent_requests: maxConcurrentRequests,
+    queue_timeout: queueTimeout,
+  })
+}
+
+export function resetPoolCapacity(id: string): Promise<void> {
+  return apiRequest<void>('DELETE', `${path('pools', id)}/capacity`)
+}
+
+export function setBudget(id: string, body: BudgetRequest): Promise<void> {
+  return apiRequest<void>('PUT', path('budgets', id), body)
+}
+
+export function deleteBudget(id: string): Promise<void> {
+  return apiRequest<void>('DELETE', path('budgets', id))
+}
+
+export function setModelDetails(model: string, details: ModelDetails): Promise<void> {
+  return apiRequest<void>('PUT', '/models/details', { model, details })
 }
 
 export interface ActivityQuery {

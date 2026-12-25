@@ -139,10 +139,10 @@ func TestCTLCommandsAndExitCodes(t *testing.T) {
 	code, _, errOut = runCTL(t, "model", "access", "alice", "mac/org/model-a", "deny")
 	require.Equal(t, 0, code, errOut)
 
-	// Request abort.
-	code, out, errOut = runCTL(t, "request", "abort")
+	// Request cancel-running.
+	code, out, errOut = runCTL(t, "request", "cancel-running")
 	require.Equal(t, 0, code, errOut)
-	require.Contains(t, out, "Aborted 0 requests")
+	require.Contains(t, out, "Canceled 0 requests")
 
 	// Activity & usage.
 	code, out, errOut = runCTL(t, "activity", "--limit", "5")
@@ -164,11 +164,11 @@ func TestCTLCommandsAndExitCodes(t *testing.T) {
 	// Revoke runtime client key.
 	cl, _, err := eng.CreateUserAPIKey("alice", "laptop")
 	require.NoError(t, err)
-	code, _, errOut = runCTL(t, "client", "revoke", cl.ID)
+	code, _, errOut = runCTL(t, "client", "delete", cl.ID)
 	require.Equal(t, 0, code, errOut)
 
 	// API error returns exit 1 and JSON error body with --json.
-	code, _, errOut = runCTL(t, "--json", "client", "revoke", cl.ID)
+	code, _, errOut = runCTL(t, "--json", "client", "delete", cl.ID)
 	require.Equal(t, 1, code)
 	require.True(t, strings.HasPrefix(strings.TrimSpace(errOut), "{"))
 

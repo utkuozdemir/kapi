@@ -144,8 +144,16 @@ export function upstreamTypeLabel(t: string | undefined): string {
       return 'LM Studio'
     case 'sglang':
       return 'SGLang'
+    case 'openrouter':
+      return 'OpenRouter'
+    case 'openai':
+      return 'OpenAI'
+    case 'anthropic':
+      return 'Anthropic'
+    case 'google':
+      return 'Google'
     default:
-      return 'Upstream'
+      return 'OpenAI-compatible'
   }
 }
 
@@ -249,7 +257,7 @@ export function scoreTooltip(sc: ModelScores): string {
 export function waitReasonLabel(reason: 'memory' | 'slot' | 'exclusive'): string {
   switch (reason) {
     case 'memory':
-      return 'Waiting for RAM'
+      return 'Waiting for memory'
     case 'exclusive':
       return 'Waiting for exclusive to end'
     default:
@@ -260,7 +268,7 @@ export function waitReasonLabel(reason: 'memory' | 'slot' | 'exclusive'): string
 export function waitReasonDescription(reason: 'memory' | 'slot' | 'exclusive', own = false): string {
   switch (reason) {
     case 'memory':
-      return 'This model does not fit into RAM beside the models in use, or the model of another user is next. Users take turns, and a higher access level goes first. A request which cannot start within the longest wait fails with a "server busy" error.'
+      return 'This model does not fit into memory beside the models in use, or the model of another user is next. Users take turns, and a higher access level goes first. A request which cannot start within the longest wait fails with a "pool busy" error.'
     case 'exclusive':
       return 'Another user has exclusive access. The request starts after it ends.'
     default:
@@ -282,8 +290,8 @@ export function denialReasonLabel(reason: string | undefined): string {
       return 'Model disabled'
     case 'budget_exceeded':
       return 'Budget exceeded'
-    case 'server_busy':
-      return 'Server busy'
+    case 'pool_busy':
+      return 'Pool busy'
     case 'upstream_capacity':
       return 'Upstream capacity'
     case 'upstream_response_too_large':
@@ -292,14 +300,20 @@ export function denialReasonLabel(reason: string | undefined): string {
       return 'Stream error'
     case 'stream_interrupted':
       return 'Stream interrupted'
-    case 'request_aborted':
-      return 'Aborted'
+    case 'request_canceled':
+      return 'Canceled by admin'
     case 'client_canceled':
       return 'Canceled'
     case 'upstream_error':
       return 'Upstream error'
     case 'upstream_timeout':
       return 'Upstream timeout'
+    case 'upstream_account_error':
+      return 'Upstream account'
+    case 'upstream_refused':
+      return 'Upstream refused'
+    case 'upstream_rate_limit':
+      return 'Upstream rate limit'
     case 'request_error':
       return 'Request error'
     default:
@@ -320,18 +334,18 @@ export function denialReasonDescription(reason: string | undefined): string {
     case 'model_disabled':
       return 'This model was not enabled for this member account.'
     case 'budget_exceeded':
-      return 'This user hit a rolling active-time budget limit.'
-    case 'server_busy':
+      return 'This user hit a rolling active-time budget.'
+    case 'pool_busy':
       return 'The request could not start within the longest wait of the queue, or the queue was off or full. The request can be retried.'
     case 'upstream_capacity':
-      return 'The upstream rejected the request for lack of RAM, also when no other request was running.'
+      return 'The upstream rejected the request for lack of memory, also when no other request was running.'
     case 'upstream_response_too_large':
       return 'A non-streaming upstream response exceeded kapi size limits.'
     case 'upstream_stream_error':
       return 'The upstream emitted an error event mid-stream.'
     case 'stream_interrupted':
       return 'The upstream stream closed unexpectedly before finishing.'
-    case 'request_aborted':
+    case 'request_canceled':
       return 'An admin or the request owner canceled this in-flight request.'
     case 'client_canceled':
       return 'The caller disconnected before the request finished.'
@@ -339,6 +353,12 @@ export function denialReasonDescription(reason: string | undefined): string {
       return 'kapi could not reach the upstream or received an unexpected transport error.'
     case 'upstream_timeout':
       return 'The upstream did not start to answer within header_timeout.'
+    case 'upstream_account_error':
+      return 'The upstream does not accept requests from kapi. An admin sees the reason in the activity.'
+    case 'upstream_refused':
+      return 'The upstream does not allow this request for the account which kapi uses.'
+    case 'upstream_rate_limit':
+      return 'The account which kapi uses at the upstream sent too many requests. The request can be retried later.'
     default:
       return reason ? `Request stopped with reason "${reason}".` : ''
   }

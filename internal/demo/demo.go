@@ -26,7 +26,7 @@ const (
 
 	chatUpstream  = "mac_studio"
 	imageUpstream = "images"
-	keyPrefix     = "sk-demo-"
+	keyPrefix     = "kapi_demo_"
 )
 
 const (
@@ -163,7 +163,7 @@ type user struct {
 	name string
 	role config.Role
 
-	// The part of the two usage limits which is used when the demo starts.
+	// The part of the two budgets which is used when the demo starts.
 	fiveHourUsage float64
 	weeklyUsage   float64
 
@@ -262,34 +262,15 @@ func (u user) clients() []string {
 	return ids
 }
 
-// BuildConfig creates the config of the demo, which uses the passed simulated servers as its upstreams.
-func BuildConfig(proxyListen, adminListen string, servers *Servers) config.Config {
+// BuildConfig returns the config of the demo without its objects, see BuildState.
+func BuildConfig(proxyListen, adminListen string) config.Config {
 	cfg := config.Default()
 	cfg.ProxyListen = proxyListen
 	cfg.AdminListen = adminListen
 	cfg.StateFile = ""
 	cfg.Storage = config.StorageConfig{Path: ":memory:", Retention: historyDays * 24 * time.Hour}
-	cfg.Upstreams = map[string]config.UpstreamConfig{
-		chatUpstream: {Name: "mac-studio", Type: "omlx", URL: servers.Chat.URL},
-		imageUpstream: {
-			Name:             "image-server",
-			Type:             "generic",
-			URL:              servers.Images.URL,
-			Pool:             chatUpstream,
-			DefaultModelKind: string(activity.KindImage),
-		},
-	}
-	cfg.Pools = map[string]config.PoolConfig{
-		chatUpstream: {Name: "mac-studio", MaxConcurrentRequests: 8},
-	}
-	cfg.DefaultUpstreams = []string{chatUpstream, imageUpstream}
-	cfg.Policy.DefaultMemberAccess = config.MemberAccessAllow
 	cfg.Policy.MaxUserAPIKeys = 5
-	cfg.Policy.Budgets = map[string]config.BudgetConfig{
-		"session": {Window: 5 * time.Hour, MaxActiveTime: fiveHourLimit},
-		"weekly":  {Window: 7 * 24 * time.Hour, MaxActiveTime: weeklyLimit},
-	}
-	cfg.MCP.Role = config.MCPRoleOperator
+	cfg.MCP.Role = config.MCPRoleAdmin
 
 	proxyAddr := proxyListen
 	if strings.HasPrefix(proxyAddr, ":") {
@@ -297,16 +278,48 @@ func BuildConfig(proxyListen, adminListen string, servers *Servers) config.Confi
 	}
 	cfg.UI.ProxyURL = "http://" + proxyAddr + "/v1"
 
-	cfg.Users = map[string]config.UserConfig{}
-	cfg.Clients = map[string]config.ClientConfig{}
+	return cfg
+}
+
+// BuildState returns the objects of the demo, which uses the passed simulated servers as its upstreams. They are not
+// in the config, so that all of them can be changed in the UI.
+func BuildState(servers *Servers, now time.Time) policy.PersistedState {
+	st := policy.PersistedState{
+		Upstreams: map[string]config.UpstreamConfig{
+			chatUpstream: {
+				Name: "Mac Studio", Type: "omlx", URL: servers.Chat.URL, DefaultMemberAccess: config.MemberAccessAllow,
+			},
+			imageUpstream: {
+				Name:                "Image server",
+				Type:                "generic",
+				URL:                 servers.Images.URL,
+				Pool:                chatUpstream,
+				DefaultModelKind:    string(activity.KindImage),
+				DefaultMemberAccess: config.MemberAccessAllow,
+			},
+		},
+		DefaultUpstreams: []string{chatUpstream, imageUpstream},
+		Pools: map[string]config.PoolConfig{
+			chatUpstream: {Name: "Mac Studio", MaxConcurrentRequests: 8},
+		},
+		Budgets: map[string]config.BudgetConfig{
+			"session": {Window: 5 * time.Hour, MaxActiveTime: fiveHourLimit},
+			"weekly":  {Window: 7 * 24 * time.Hour, MaxActiveTime: weeklyLimit},
+		},
+		RuntimeUsers:   map[string]policy.RuntimeUser{},
+		RuntimeClients: map[string]policy.RuntimeClient{},
+		Models:         map[string]config.ModelConfig{},
+	}
+
+	added := now.Add(-historyDays * 24 * time.Hour)
 	for _, u := range users {
-		cfg.Users[u.id] = config.UserConfig{Name: u.name, Role: u.role}
+		st.RuntimeUsers[u.id] = policy.RuntimeUser{Name: u.name, Role: u.role, CreatedAt: added}
 		for _, id := range u.clients() {
-			cfg.Clients[id] = config.ClientConfig{User: u.id, Key: keyPrefix + id}
+			name := strings.ReplaceAll(strings.TrimPrefix(id, u.id+"_"), "_", " ")
+			st.RuntimeClients[id] = policy.NewRuntimeClient(u.id, name, keyPrefix+id, added)
 		}
 	}
 
-	cfg.Models = map[string]config.ModelConfig{}
 	for _, m := range models {
 		mc := config.ModelConfig{
 			URL:    "https://huggingface.co/" + m.repo,
@@ -321,10 +334,10 @@ func BuildConfig(proxyListen, adminListen string, servers *Servers) config.Confi
 				Tools: new(true), Reasoning: new(true), Vision: new(m.apiType == "vlm"),
 			}
 		}
-		cfg.Models[m.fullName()] = mc
+		st.Models[m.fullName()] = mc
 	}
 
-	return cfg
+	return st
 }
 
 // Seed fills the store with the request history and sets the access of the demo users.

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks'
 
 import {
   apiRequest,
+  type ConfigSummary,
   type Model,
   type ModelAccess,
   type Status,
@@ -11,6 +12,7 @@ import {
 import { appURL } from '../base'
 import { InfoTip } from '../components/InfoTip'
 import { KindPill } from '../components/KindPill'
+import { ModelDetailsSheet } from '../components/ModelDetailsSheet'
 import { ModelRuntimeBadge } from '../components/ModelRuntimeBadge'
 import { Popover } from '../components/Popover'
 import {
@@ -22,10 +24,12 @@ import {
   upstreamDisplayName,
 } from '../format'
 import { useHashScroll } from '../router'
+import { rowKeys } from '../components/rowKeys'
 import { buildURL, patchURL } from '../urlState'
 
 interface ModelsViewProps {
   status: Status
+  config: ConfigSummary | null
   search?: string
   hash?: string
   nowMs: number
@@ -37,7 +41,7 @@ interface ModelsViewProps {
 type ModelSubView = 'catalog' | 'matrix'
 type ModelFilter = 'all' | 'members' | 'admin' | 'offline'
 
-export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs, onNavigate, onRefresh, onNotify }: ModelsViewProps) {
+export function ModelsView({ status, config, search: routeSearch = '', hash = '', nowMs, onNavigate, onRefresh, onNotify }: ModelsViewProps) {
   const urlParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch])
   const subView: ModelSubView = urlParams.get('view') === 'matrix' ? 'matrix' : 'catalog'
   const rawFilter = urlParams.get('filter')
@@ -70,6 +74,11 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
 
   const setUpstreamFilter = (next: string) => {
     onNavigate(patchURL('/models', routeSearch, { upstream: next || null }, hash), true)
+  }
+
+  const detailsOf = status.models.find((m) => m.id === urlParams.get('details'))
+  const setDetails = (id: string | null) => {
+    onNavigate(patchURL('/models', routeSearch, { details: id }, hash))
   }
 
   const memberCount = status.models.filter((m) => m.member_enabled).length
@@ -236,6 +245,18 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
 
   return (
     <div>
+      {config && detailsOf && (
+        <ModelDetailsSheet
+          key={detailsOf.id}
+          model={detailsOf}
+          config={config}
+          onSaved={async () => {
+            await onRefresh()
+            onNotify('ok', `Saved the details of ${detailsOf.id}`)
+          }}
+          onClose={() => setDetails(null)}
+        />
+      )}
       <div class="toolbar">
         <div class="toolbar-group">
           <div class="seg" role="group" aria-label="Models view">
@@ -356,7 +377,7 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
                     <span class="th-label">
                       Scores
                       <InfoTip
-                        text="Optional benchmark scores from config. Hover a pill to see the full breakdown, rank, and source."
+                        text="Optional benchmark scores, see the details of a model. Hover a pill to see the full breakdown, rank, and source."
                         label="About model scores"
                       />
                     </span>
@@ -395,7 +416,17 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
                       const tip = m.scores ? scoreTooltip(m.scores) : ''
                       const ex = exceptionsByModel.get(m.id)
                       return (
-                        <tr key={m.id}>
+                        <tr
+                          key={m.id}
+                          class="clickable"
+                          title="Show and edit the details"
+                          {...rowKeys}
+                          onClick={(e) => {
+                            if (!(e.target as HTMLElement).closest('a, button')) {
+                              setDetails(m.id)
+                            }
+                          }}
+                        >
                           <td>
                             <div class="model-cell">
                               {m.url ? (
@@ -412,6 +443,9 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
                                 <span class="mono">{m.id}</span>
                               )}
                               <ModelRuntimeBadge runtime={m.runtime} />
+                              <button type="button" class="link-btn" onClick={() => setDetails(m.id)}>
+                                Details
+                              </button>
                             </div>
                           </td>
                           <td>
@@ -420,11 +454,11 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
                           {showUpstreamCol && (
                             <td class="mono muted" title={m.upstream}>
                               <a
-                                href={appURL(buildURL('/settings', { upstream: m.upstream }))}
+                                href={appURL(buildURL('/upstreams', { upstream: m.upstream }))}
                                 class="link-plain"
                                 onClick={(e) => {
                                   e.preventDefault()
-                                  onNavigate(buildURL('/settings', { upstream: m.upstream }))
+                                  onNavigate(buildURL('/upstreams', { upstream: m.upstream }))
                                 }}
                               >
                                 {upstreamDisplayName(m.upstream, status.upstreams)}
@@ -523,7 +557,7 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
                               <span class="switch-track">
                                 <span class="switch-thumb" />
                               </span>
-                              <span>{m.member_enabled ? 'Members' : 'Admin only'}</span>
+                              <span>{m.member_enabled ? 'Members' : 'Only admins'}</span>
                             </button>
                           </td>
                           <td>
@@ -556,7 +590,7 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
                           <span class="badge warn">OFFLINE</span>
                         </td>
                         <td colSpan={showUpstreamCol ? 4 : 3} class="muted">
-                          Stored in state, not returned by upstream
+                          Known from before, but its upstream does not have it now
                         </td>
                         <td>
                           <button
@@ -675,7 +709,7 @@ export function ModelsView({ status, search: routeSearch = '', hash = '', nowMs,
                         <td class="mono">{m.id}</td>
                         <td>
                           <span class={`pill ${m.member_enabled ? 'ok' : ''}`}>
-                            {m.member_enabled ? 'Members' : 'Admin only'}
+                            {m.member_enabled ? 'Members' : 'Only admins'}
                           </span>
                         </td>
                         {memberUsers.map((u) => {

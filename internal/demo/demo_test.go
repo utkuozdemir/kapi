@@ -17,12 +17,12 @@ func TestSeedFillsUsageLimits(t *testing.T) {
 	servers := demo.StartServers()
 	defer servers.Close()
 
-	cfg := demo.BuildConfig(":18080", ":18090", servers)
+	cfg := demo.BuildConfig(":18080", ":18090")
 	require.NoError(t, cfg.Validate())
 
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	eng, err := policy.New(cfg, "", func() time.Time { return now })
-	require.NoError(t, err)
+	eng := policy.NewInMemory(cfg, demo.BuildState(servers, now), func() time.Time { return now })
+	require.Empty(t, eng.StartupWarnings())
 
 	store, err := activity.Open(activity.Options{
 		Path: ":memory:", Capacity: demo.ActivityCapacity, Now: func() time.Time { return now },
@@ -71,7 +71,7 @@ func TestTrafficContinuesAfterCanceledRequest(t *testing.T) {
 		panic(http.ErrAbortHandler) // the proxy ends a canceled stream this way
 	}))
 
-	for _, want := range []string{"Bearer sk-demo-alice_opencode", "Bearer sk-demo-david_cline"} {
+	for _, want := range []string{"Bearer kapi_demo_alice_opencode", "Bearer kapi_demo_david_cline"} {
 		select {
 		case key := <-seen:
 			require.Equal(t, want, key)

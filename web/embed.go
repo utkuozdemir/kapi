@@ -1,4 +1,4 @@
-// Package web embeds the built control UI assets served by the admin listener.
+// Package web embeds the built admin UI assets served by the admin listener.
 package web
 
 import (

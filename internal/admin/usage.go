@@ -133,7 +133,7 @@ func (s *Server) buildSharedUsageData(
 		Until:         rep.Until,
 		OldestAt:      sharedOldest,
 		BucketSeconds: int(rep.Bucket.Seconds()),
-		Server: api.SharedUsageSummary{
+		Everyone: api.SharedUsageSummary{
 			Requests:        rep.Summary.Requests,
 			InputTokens:     rep.Summary.InputTokens,
 			CacheReadTokens: rep.Summary.CacheReadTokens,

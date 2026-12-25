@@ -38,16 +38,25 @@ func runtimeEndpointPath(upType string) string {
 	}
 }
 
-// StartRuntimePolling launches one independent background ticker per upstream whose type
-// supports read-only runtime telemetry (omlx, ollama, lmstudio). Each goroutine polls once
-// immediately and then on runtimePollInterval until ctx is canceled.
+// StartRuntimePolling reads the telemetry of each upstream which has one, at once and then on runtimePollInterval until
+// ctx is canceled. It also covers upstreams which are added later.
 func (s *Server) StartRuntimePolling(ctx context.Context) {
+	s.modelsMu.Lock()
+	defer s.modelsMu.Unlock()
+
+	s.background = ctx
 	for _, target := range s.upstreams {
-		if runtimeEndpointPath(target.upType) == "" {
-			continue
-		}
-		go s.runRuntimePollLoop(ctx, target)
+		s.startPollingLocked(target)
 	}
+}
+
+func (s *Server) startPollingLocked(target *upstreamTarget) {
+	if runtimeEndpointPath(target.cfg.Type) == "" {
+		return
+	}
+	ctx, cancel := context.WithCancel(s.background)
+	target.stopPolling = cancel
+	go s.runRuntimePollLoop(ctx, target)
 }
 
 func (s *Server) runRuntimePollLoop(ctx context.Context, target *upstreamTarget) {
@@ -79,7 +88,7 @@ func (s *Server) pollRuntimeOnce(ctx context.Context, target *upstreamTarget, la
 				"upstream",
 				target.id,
 				"type",
-				target.upType,
+				target.cfg.Type,
 				"error",
 				msg,
 			)
@@ -89,9 +98,9 @@ func (s *Server) pollRuntimeOnce(ctx context.Context, target *upstreamTarget, la
 		return msg
 	}
 	if lastErr != "" {
-		s.logger.Info("runtime telemetry poll recovered", "upstream", target.id, "type", target.upType)
+		s.logger.Info("runtime telemetry poll recovered", "upstream", target.id, "type", target.cfg.Type)
 	}
-	if target.upType == "ollama" {
+	if target.cfg.Type == "ollama" {
 		s.publishAndEnrichOllamaRuntime(ctx, target, rt)
 
 		return ""
@@ -102,7 +111,7 @@ func (s *Server) pollRuntimeOnce(ctx context.Context, target *upstreamTarget, la
 }
 
 func pollUpstreamRuntime(ctx context.Context, target *upstreamTarget) (policy.UpstreamRuntime, error) {
-	path := runtimeEndpointPath(target.upType)
+	path := runtimeEndpointPath(target.cfg.Type)
 	if path == "" {
 		return policy.UpstreamRuntime{}, nil
 	}
@@ -110,30 +119,12 @@ func pollUpstreamRuntime(ctx context.Context, target *upstreamTarget) (policy.Up
 	pollCtx, cancel := context.WithTimeout(ctx, runtimePollTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(pollCtx, http.MethodGet, target.url.String()+path, nil)
-	if err != nil {
-		return policy.UpstreamRuntime{}, err
-	}
-	if target.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+target.apiKey)
-	}
-
-	resp, err := target.httpClient.Do(req)
-	if err != nil {
-		return policy.UpstreamRuntime{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return policy.UpstreamRuntime{}, fmt.Errorf("upstream %s returned HTTP %d", path, resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, modelsMaxBodyBytes))
+	body, err := target.getJSON(pollCtx, target.root, path)
 	if err != nil {
 		return policy.UpstreamRuntime{}, err
 	}
 
-	switch target.upType {
+	switch target.cfg.Type {
 	case "omlx":
 		return parseOMLXStatus(body)
 	case "ollama":
@@ -495,16 +486,14 @@ func fetchOllamaShow(ctx context.Context, target *upstreamTarget, modelID string
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodPost,
-		target.url.String()+"/api/show",
+		target.root+"/api/show",
 		bytes.NewReader(reqBody),
 	)
 	if err != nil {
 		return policy.ModelRuntime{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if target.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+target.apiKey)
-	}
+	target.authorize(req)
 
 	resp, err := target.httpClient.Do(req)
 	if err != nil {

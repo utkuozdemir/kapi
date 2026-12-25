@@ -75,7 +75,7 @@ func newServerFlagSet(name string, configFiles *[]string) *pflag.FlagSet {
 		"",
 		"HTTP header carrying the authenticated client identity on --trusted-proxy-listen",
 	)
-	flags.String("admin-listen", "127.0.0.1:9090", "Address for control UI and Prometheus /metrics listener")
+	flags.String("admin-listen", "127.0.0.1:9090", "Address for admin UI and Prometheus /metrics listener")
 	flags.String("state-file", "state.yaml", "Path to persistent runtime state file")
 
 	return flags
@@ -117,7 +117,7 @@ func runConfigPrint(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	summary := admin.BuildConfigSummary(&cfg)
+	summary := admin.BuildConfigSummary(&cfg, &cfg)
 	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
@@ -130,26 +130,26 @@ func runConfigPrint(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func loadDemoConfig(flags *pflag.FlagSet, servers *demo.Servers) config.Config {
+func loadDemo(flags *pflag.FlagSet, servers *demo.Servers) (config.Config, policy.PersistedState) {
 	proxyListen, _ := flags.GetString("proxy-listen")
 	adminListen, _ := flags.GetString("admin-listen")
 	trustedListen, _ := flags.GetString("trusted-proxy-listen")
 	trustedHeader, _ := flags.GetString("trusted-header")
 
-	cfg := demo.BuildConfig(proxyListen, adminListen, servers)
+	cfg, state := demo.BuildConfig(proxyListen, adminListen), demo.BuildState(servers, time.Now())
 	if trustedListen != "" {
 		cfg.TrustedProxyListen = trustedListen
 		if trustedHeader == "" {
 			trustedHeader = "X-Demo-User"
 		}
 		cfg.TrustedHeader = trustedHeader
-		for id, user := range cfg.Users {
+		for id, user := range state.RuntimeUsers {
 			user.Identity = id + "@example.com"
-			cfg.Users[id] = user
+			state.RuntimeUsers[id] = user
 		}
 	}
 
-	return cfg
+	return cfg, state
 }
 
 func run() error {
@@ -171,25 +171,26 @@ func run() error {
 	demoMode, _ := flags.GetBool("demo")
 
 	var (
-		cfg         config.Config
-		demoServers *demo.Servers
-		err         error
+		cfg    config.Config
+		engine *policy.Engine
+		err    error
 	)
 	if demoMode {
-		demoServers = demo.StartServers()
+		demoServers := demo.StartServers()
 		defer demoServers.Close()
-		cfg = loadDemoConfig(flags, demoServers)
+		var state policy.PersistedState
+		cfg, state = loadDemo(flags, demoServers)
+		engine = policy.NewInMemory(cfg, state, time.Now)
 		logger.Info("starting kapi in demo mode with synthetic history and mock upstreams")
 	} else {
 		cfg, err = config.Load(configFiles, flags)
 		if err != nil {
 			return err
 		}
-	}
-
-	engine, err := policy.New(cfg, cfg.StateFile, time.Now)
-	if err != nil {
-		return err
+		engine, err = policy.New(cfg, cfg.StateFile, time.Now)
+		if err != nil {
+			return err
+		}
 	}
 	for _, w := range engine.StartupWarnings() {
 		logger.Warn(w)
@@ -198,41 +199,9 @@ func run() error {
 	reg := prometheus.NewRegistry()
 	col := metrics.New(engine, reg)
 
-	actCap := cfg.Storage.ActivityBufferSize
-	if demoMode {
-		actCap = demo.ActivityCapacity
-	} else if cfg.Storage.Path != "" && cfg.Storage.Path != ":memory:" {
-		actCap = 0
-	}
-
-	actStore, openErr := activity.Open(activity.Options{
-		Path:      cfg.Storage.Path,
-		Capacity:  actCap,
-		Retention: cfg.Storage.Retention,
-		Now:       time.Now,
-		Logger:    logger,
-		OnError:   col.RecordStorageError,
-
-		OldUpstreamID: oldUpstreamID(cfg),
-	})
-	if openErr != nil {
-		logger.Error(
-			"failed to open activity database, falling back to in-memory store",
-			"path", cfg.Storage.Path,
-			"error", openErr,
-		)
-		col.RecordStorageError("open")
-		actStore, openErr = activity.Open(activity.Options{
-			Path:      ":memory:",
-			Capacity:  cfg.Storage.ActivityBufferSize,
-			Retention: cfg.Storage.Retention,
-			Now:       time.Now,
-			Logger:    logger,
-			OnError:   col.RecordStorageError,
-		})
-		if openErr != nil {
-			return openErr
-		}
+	actStore, err := openHistory(cfg, demoMode, col, logger)
+	if err != nil {
+		return err
 	}
 	defer func() {
 		if closeErr := actStore.Close(); closeErr != nil {
@@ -245,12 +214,26 @@ func run() error {
 			return err
 		}
 	}
-	seedBudgets(cfg, actStore, engine, demoMode, logger)
+	seedBudgets(engine.Config().Policy.MaxBudgetWindow(), time.Time{}, actStore, engine, demoMode, logger)
 
 	proxySrv, err := proxy.New(cfg, engine, col, actStore, logger)
 	if err != nil {
 		return err
 	}
+
+	engine.OnConfigChange(func(before, after config.Config) {
+		if updateErr := proxySrv.SetUpstreams(after.ResolvedUpstreams()); updateErr != nil {
+			logger.Error("failed to use the new upstreams", "error", updateErr)
+		}
+		oldWindow, newWindow := before.Policy.MaxBudgetWindow(), after.Policy.MaxBudgetWindow()
+		if newWindow > oldWindow {
+			var newerIsCounted time.Time // zero for the first budget, because nothing is counted before it
+			if oldWindow > 0 {
+				newerIsCounted = time.Now().Add(-oldWindow)
+			}
+			seedBudgets(newWindow, newerIsCounted, actStore, engine, demoMode, logger)
+		}
+	})
 
 	ver := buildVersion()
 	adminSrv, err := admin.New(engine, reg, actStore, logger)
@@ -262,7 +245,6 @@ func run() error {
 		DashboardURL:     cfg.UI.DashboardURL,
 		ProxyURL:         cfg.UI.ProxyURL,
 		ModelURLTemplate: cfg.UI.ModelURLTemplate,
-		Models:           cfg.Models,
 		Config:           &cfg,
 	})
 	if err = adminSrv.SetMCPRole(cfg.MCP.Role); err != nil {
@@ -299,6 +281,45 @@ func run() error {
 	context.AfterFunc(ctx, stop) // a second signal ends the process at once
 
 	return serveAndShutdown(ctx, logger, servers)
+}
+
+// openHistory opens the history of requests. When the file cannot be used, the history is only in memory.
+func openHistory(
+	cfg config.Config,
+	demoMode bool,
+	col *metrics.Collector,
+	logger *slog.Logger,
+) (*activity.Store, error) {
+	opts := activity.Options{
+		Path:      cfg.Storage.Path,
+		Capacity:  cfg.Storage.ActivityBufferSize,
+		Retention: cfg.Storage.Retention,
+		Now:       time.Now,
+		Logger:    logger,
+		OnError:   col.RecordStorageError,
+
+		OldUpstreamID: oldUpstreamID(cfg),
+	}
+	if demoMode {
+		opts.Capacity = demo.ActivityCapacity
+	} else if opts.Path != "" && opts.Path != ":memory:" {
+		opts.Capacity = 0
+	}
+
+	store, err := activity.Open(opts)
+	if err == nil {
+		return store, nil
+	}
+	logger.Error(
+		"failed to open activity database, falling back to in-memory store",
+		"path", cfg.Storage.Path,
+		"error", err,
+	)
+	col.RecordStorageError("open")
+
+	opts.Path, opts.Capacity, opts.OldUpstreamID = ":memory:", cfg.Storage.ActivityBufferSize, ""
+
+	return activity.Open(opts)
 }
 
 // oldUpstreamID returns the upstream which gets the history of the upstream "default". Before pools, the ID of the
@@ -352,7 +373,7 @@ func buildHTTPServers(
 				ReadHeaderTimeout: readHeaderTimeout,
 				IdleTimeout:       idleTimeout,
 			},
-			logArgs: []any{"version", ver, "addr", cfg.ProxyListen, "upstreams", len(cfg.Upstreams)},
+			logArgs: []any{"version", ver, "addr", cfg.ProxyListen},
 		},
 		{
 			name: "admin",
@@ -462,20 +483,21 @@ func (c *handlerCount) wait(timeout time.Duration) bool {
 	return true
 }
 
+// seedBudgets reads the usage of the budgets from the history, or only the usage before the given time.
 func seedBudgets(
-	cfg config.Config,
+	maxWindow time.Duration,
+	before time.Time,
 	actStore *activity.Store,
 	engine *policy.Engine,
 	demoMode bool,
 	logger *slog.Logger,
 ) {
-	maxWindow := cfg.Policy.MaxBudgetWindow()
 	if maxWindow <= 0 {
 		return
 	}
 
 	if !demoMode && !actStore.IsDisk() {
-		logger.Warn("policy.budgets is configured with in-memory storage, so budgets reset on restart")
+		logger.Warn("the history is only in memory, so budgets start again after a restart")
 	}
 
 	seedCtx, seedCancel := context.WithTimeout(context.Background(), startupRefreshTimeout)
@@ -500,5 +522,5 @@ func seedBudgets(
 			ResetFiltered: b.ResetFiltered,
 		})
 	}
-	engine.SeedBudgetUsage(pb)
+	engine.SeedBudgetUsageBefore(pb, before)
 }

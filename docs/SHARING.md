@@ -1,6 +1,6 @@
-# Sharing the server
+# Sharing the models
 
-This page explains what happens when several people use the server at the same time, and what an admin can change.
+This page explains what happens when several people use the models at the same time, and what an admin can change.
 
 ## Why requests wait
 
@@ -16,9 +16,9 @@ A request starts when its model fits next to the models in use. All of these mod
 To check this, `kapi` must know the memory limit and the sizes of the models:
 
 - `omlx` reports both. There is nothing to set.
-- For all other servers, and when several servers share the memory, set the limit in [`pools.<id>.memory`](CONFIGURE.md#pools). If the server does not report the size of a model, set [`models.<id>.memory`](CONFIGURE.md#models).
+- For all others, and when several upstreams share the memory, set the limit in [`pools.<id>.memory`](CONFIGURE.md#pools). If the upstream does not report the size of a model, set [`models.<id>.memory`](CONFIGURE.md#models).
 
-When both limits are known, the model must fit into both. When the limit or the size is unknown, the request starts, and the AI server decides.
+When both limits are known, the model must fit into both. When the limit or the size is unknown, the request starts, and the upstream decides.
 
 ## Turns
 
@@ -34,7 +34,7 @@ Turns only matter while somebody waits. A user who is alone can use everything f
 
 ## How long a request waits
 
-A request waits for 4 minutes at most (`queue_timeout`). After that, the caller gets the error `server_busy` and can try again. A user who has waited for half of this time is next, whatever their access level is.
+A request waits for 4 minutes at most (`queue_timeout`). After that, the caller gets the error `pool_busy` and can try again. A user who has waited for half of this time is next, whatever their access level is.
 
 Some tools give up after 5 minutes without an answer, so keep `queue_timeout` below that. With less than 2 minutes, some requests fail before their turn comes.
 
@@ -62,9 +62,9 @@ High, Top and Exclusive end after the chosen time (2 hours by default), or 15 mi
 
 An admin gets no preference in the queue. If you want to go first, give yourself a higher level.
 
-## Usage limits
+## Budgets
 
-A limit is an amount of active time within a rolling window. Active time is the time in which the requests of a user run:
+A budget is an amount of active time within a rolling window. Active time is the time in which the requests of a user run:
 
 ```yaml
 policy:
@@ -77,11 +77,11 @@ policy:
       max_active_time: 3h
 ```
 
-When a limit is reached, new requests get the error `budget_exceeded`. Old usage leaves the window over time, and the user can continue. The UI shows when.
+When a budget is used up, new requests get the error `budget_exceeded`. Old usage leaves the window over time, and the user can continue. The UI shows when.
 
-Limits count the usage of everyone, but only block users with the role `member`. An admin can choose for each user and limit whether it blocks. With `enforce: false`, a limit is only shown and blocks nobody by default.
+Budgets count the usage of everyone, but only block users with the role `member`. An admin can choose for each user and budget whether it blocks. With `enforce: false`, a budget is only shown and blocks nobody by default.
 
-Without `storage.path`, the history is kept in memory, and the limits start from zero after a restart.
+Without `storage.path`, the history is kept in memory, and the usage starts from zero after a restart.
 
 ## Pausing a user
 
@@ -93,19 +93,19 @@ A paused user cannot send requests, either for a set time or until an admin resu
 
 `policy.default_member_access` decides whether members can use a model for which you have not decided anything. On the **Models** page, you turn each model on or off for members, and can make an exception for a single user.
 
-Members do not see models which they cannot use, also not their servers. A request for such a model gets the same error as a typo. In the activity, you see which one it was.
+Members do not see models which they cannot use, also not their upstreams. A request for such a model gets the same error as a typo. In the activity, you see which one it was.
 
 Admins can always use every model.
 
-## Several servers
+## Several upstreams
 
-A **pool** is a set of servers which share the same memory and computing power. Each pool has its own queue, limits and access levels, and requests in different pools never wait for each other.
+A **pool** is a set of upstreams which share the same memory and computing power. Each pool has its own queue, limits and access levels, and requests in different pools never wait for each other.
 
-Every server has its own pool. This is right for two machines ([two-machines.yaml](../examples/two-machines.yaml)), for two GPUs in one machine ([two-gpus.yaml](../examples/two-gpus.yaml)), and for a remote API ([remote-api.yaml](../examples/remote-api.yaml)).
+Every upstream has its own pool. This is right for two machines ([two-machines.yaml](../examples/two-machines.yaml)), for two GPUs in one machine ([two-gpus.yaml](../examples/two-gpus.yaml)), and for a provider ([with-provider.yaml](../examples/with-provider.yaml)).
 
-When two servers run on the same machine, put them into one [pool](CONFIGURE.md#pools) and set its `memory` ([two-servers.yaml](../examples/two-servers.yaml)). Otherwise, each of them loads models as if it were alone.
+When two upstreams run on the same machine, put them into one [pool](CONFIGURE.md#pools) and set its `memory` ([two-upstreams.yaml](../examples/two-upstreams.yaml)). Otherwise, each of them loads models as if it were alone.
 
-Usage limits, pauses and maintenance apply to all pools.
+Budgets, pauses and maintenance apply to all pools.
 
 ## Further reading
 

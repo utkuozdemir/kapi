@@ -7,7 +7,7 @@
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/kapi&style=flat-square)](https://artifacthub.io/packages/helm/kapi/kapi)
 [![license](https://img.shields.io/github/license/utkuozdemir/kapi?style=flat-square)](LICENSE)
 
-Multi-user gateway for local LLMs, with a queue, access levels and usage limits.
+Multi-user gateway for local LLMs, with a queue, access levels and budgets.
 
 `kapi` (*kapı*, Turkish for door) is made for homelabs and other self-hosted setups, where one machine runs the models and several people use it. It sits in front of oMLX, Ollama, LM Studio, llama.cpp, vLLM, SGLang or any other server with an OpenAI-compatible API. Everyone gets their own key, requests wait for their turn when the memory is full, and you see who uses what.
 
@@ -26,13 +26,13 @@ Multi-user gateway for local LLMs, with a queue, access levels and usage limits.
 
 ## Features
 
-- **Requests wait instead of failing.** When a model does not fit into memory next to the ones in use, its request waits in a queue. Users take turns, so nobody can block the server for the others.
-- **You decide who goes first.** Give someone a higher access level for a few hours, pause a user, or keep the server for yourself.
-- **Usage limits.** For example, 30 minutes of computing time per 5 hours and 3 hours per week.
+- **Requests wait instead of failing.** When a model does not fit into memory next to the ones in use, its request waits in a queue. Users take turns, so nobody can block the models for the others.
+- **You decide who goes first.** Give someone a higher access level for a few hours, pause a user, or keep the models for yourself.
+- **Budgets.** For example, 30 minutes of computing time per 5 hours and 3 hours per week.
 - **A page for your users.** They see their own requests, limits and models, and get ready-made configs for tools such as OpenCode, Claude Code and Codex.
 - **Usage statistics.** Tokens, speed, cache hits and active time by user, model and tool. The data stays on your machine, and prompts and answers are never stored.
-- **Several servers.** Models of all your servers appear in one list, with names such as `mac/qwen3-30b`. Servers on the same machine can share one queue and one memory limit.
-- **Automation.** Everything in the UI is also available through an API, a command line tool and MCP. Prometheus metrics and Grafana dashboards are included.
+- **Several upstreams.** An upstream is an AI server or a provider such as OpenRouter, OpenAI, Anthropic or Google. All models appear in one list, with names such as `mac/qwen3-30b`, and you choose who may use them. Upstreams on the same machine can share one queue and one memory limit.
+- **Automation.** Everything in the UI is also available through an API and MCP. A command line tool covers the daily work. Prometheus metrics and Grafana dashboards are included.
 
 It is a single binary with no other services to run.
 
@@ -46,45 +46,17 @@ docker run --rm -p 8080:8080 -p 127.0.0.1:9090:9090 ghcr.io/utkuozdemir/kapi:lat
 
 Open <http://localhost:9090>.
 
-For your own server, write a `config.yaml`. This one is for Ollama on the same machine:
-
-```yaml
-admin_listen: "127.0.0.1:9090" # the admin UI has no login
-
-upstreams:
-  mac:
-    type: ollama
-    url: http://127.0.0.1:11434
-
-default_upstreams: [mac]
-
-policy:
-  default_member_access: allow
-
-users:
-  alice:
-    name: Alice
-    role: admin
-  bob:
-    name: Bob
-    role: member
-
-clients:
-  alice_laptop:
-    user: alice
-    key: choose-a-long-random-key
-  bob_laptop:
-    user: bob
-    key: choose-another-long-random-key
-```
-
-[Install](docs/INSTALL.md) `kapi` and start it:
+For your own AI server, [install](docs/INSTALL.md) `kapi` and start it:
 
 ```sh
-kapi --config config.yaml
+kapi
 ```
 
-Now use `http://<your-machine>:8080/v1` as the base URL in any OpenAI-compatible tool, with one of the keys. The admin UI is at <http://localhost:9090>.
+Open <http://localhost:9090>. The page guides you through the first steps: add your AI server as an upstream, and add a user. `kapi` creates an API key for them.
+
+Now use `http://<your-machine>:8080/v1` as the base URL in any OpenAI-compatible tool, with this key.
+
+You can also write a config file, for example to keep the setup in git. See [CONFIGURE.md](docs/CONFIGURE.md).
 
 ## Screenshots
 
@@ -119,7 +91,7 @@ Setting up:
 
 Using it:
 
-- [SHARING.md](docs/SHARING.md): the queue, turns, access levels, usage limits and pauses.
+- [SHARING.md](docs/SHARING.md): the queue, turns, access levels, budgets and pauses.
 - [CLIENTS.md](docs/CLIENTS.md): connecting tools, supported endpoints and errors.
 - [API.md](docs/API.md): the control API, `kapi ctl` and MCP.
 - [METRICS.md](docs/METRICS.md): Prometheus metrics and Grafana dashboards.

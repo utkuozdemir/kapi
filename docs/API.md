@@ -22,7 +22,23 @@ curl -X PUT localhost:9090/api/v1/users/alice/access-level \
   -H 'Content-Type: application/json' -d '{"level":"high","pool":"mac","duration":"2h"}'
 ```
 
+You can also set up `kapi` through the API:
+
+```sh
+# add an upstream, only admins can use its models at first
+curl -X POST localhost:9090/api/v1/upstreams \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"ollama","url":"http://127.0.0.1:11434","name":"Mac","default_member_access":"deny"}'
+
+# add a user and a client, whose API key is only in this answer
+curl -X POST localhost:9090/api/v1/users \
+  -H 'Content-Type: application/json' -d '{"name":"Bob","role":"member"}'
+curl -X POST localhost:9090/api/v1/users/bob/clients \
+  -H 'Content-Type: application/json' -d '{"name":"laptop"}'
+```
+
 - Requests with a body need `Content-Type: application/json`.
+- Objects in a config file can only be changed there. The API answers with `409`.
 - Durations look like `30m` or `2h`.
 - A pause without `duration` has no end. A high, top or exclusive access level without `duration` lasts 2 hours. `"indefinite": true` keeps high or top until an admin changes it.
 - Errors have the format of the OpenAI API: `{"error": {"code", "message", "type"}}`.
@@ -49,12 +65,13 @@ AI agents can use `kapi` through MCP. It is off by default:
 
 ```yaml
 mcp:
-  role: viewer # or operator
+  role: viewer # or operator, admin
 ```
 
 The endpoint is `/mcp` on the admin address, for example `http://localhost:9090/mcp`.
 
 - `viewer` offers status, activity, usage and config.
-- `operator` adds tools which change something, such as pausing a user or turning a model on for members.
+- `operator` adds tools for daily work, such as pausing a user or turning a model on for members.
+- `admin` adds tools which create, change and remove users, clients, upstreams, budgets and the settings of pools. No tool accepts the API key of an upstream. Enter it in the UI.
 
 `viewer` protects against mistakes of an agent. It is not a security boundary, because an agent which can reach `/mcp` can also reach the API on the same address.

@@ -1,6 +1,6 @@
-# Embedded Preact Control UI
+# Embedded Preact Admin UI
 
-The control UI is built as a small Vite, Preact, and TypeScript single-page application in `web/` and embedded into the Go binary with `go:embed all:dist`. All reads and writes go through the `/api/v1` Control API defined in `api/openapi.yaml`. `openapi-typescript` generates `web/src/api.gen.ts` from the same spec and is checked into git with a CI drift check alongside `api/api.gen.go`.
+The admin UI is built as a small Vite, Preact, and TypeScript single-page application in `web/` and embedded into the Go binary with `go:embed all:dist`. All reads and writes go through the `/api/v1` Control API defined in `api/openapi.yaml`. `openapi-typescript` generates `web/src/api.gen.ts` from the same spec and is checked into git with a CI drift check alongside `api/api.gen.go`.
 
 This decision supersedes the server-rendered htmx read path from ADR 0008. The spec-first Control API and runtime OpenAPI request validation in ADR 0008 remain unchanged.
 

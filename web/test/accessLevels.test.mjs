@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { abortableRequests, raisedAccessLevels } from '../src/accessLevels.ts'
+import { cancelableRequests, raisedAccessLevels } from '../src/accessLevels.ts'
 
 function status(levels, maintenance = false) {
   return {
@@ -11,18 +11,18 @@ function status(levels, maintenance = false) {
   }
 }
 
-const abortableUsers = (s) => abortableRequests(s).map((r) => r.user)
+const abortableUsers = (s) => cancelableRequests(s).map((r) => r.user)
 
-test('abortableRequests keeps the requests of users above normal', () => {
+test('cancelableRequests keeps the requests of users above normal', () => {
   assert.deepEqual(abortableUsers(status([])), ['alice', 'bob', 'carol'])
   assert.deepEqual(abortableUsers(status([['alice', 'top'], ['bob', 'high'], ['carol', 'low']])), ['carol'])
 })
 
-test('abortableRequests keeps only the exclusive user', () => {
+test('cancelableRequests keeps only the exclusive user', () => {
   assert.deepEqual(abortableUsers(status([['alice', 'exclusive'], ['bob', 'top']])), ['bob', 'carol'])
 })
 
-test('abortableRequests stops everything during maintenance', () => {
+test('cancelableRequests stops everything during maintenance', () => {
   assert.deepEqual(abortableUsers(status([['alice', 'exclusive']], true)), ['alice', 'bob', 'carol'])
 })
 

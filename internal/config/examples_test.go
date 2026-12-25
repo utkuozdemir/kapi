@@ -48,7 +48,7 @@ func TestExamplesLoad(t *testing.T) {
 			defaults: []string{"mac"},
 		},
 		{
-			files:    []string{"two-servers.yaml"},
+			files:    []string{"two-upstreams.yaml"},
 			pools:    map[string][]string{"mac": {"mac", "mac_images"}},
 			defaults: []string{"mac", "mac_images"},
 		},
@@ -63,9 +63,9 @@ func TestExamplesLoad(t *testing.T) {
 			defaults: []string{"gpu0", "gpu1"},
 		},
 		{
-			files:    []string{"remote-api.yaml"},
-			env:      map[string]string{"KAPI_UPSTREAMS__REMOTE__API_KEY": "k-remote"},
-			pools:    map[string][]string{"home": {"home"}, "remote": {"remote"}},
+			files:    []string{"with-provider.yaml"},
+			env:      map[string]string{"KAPI_UPSTREAMS__OPENROUTER__API_KEY": "k-remote"},
+			pools:    map[string][]string{"home": {"home"}, "openrouter": {"openrouter"}},
 			defaults: []string{"home"},
 		},
 		{

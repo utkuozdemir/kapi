@@ -77,7 +77,7 @@ When the **Upstream** answers with a status from `retry_on_status`, the request 
 
 `queue_timeout` is now `4m` by default, and it no longer needs a concurrency cap. A value of `0` turns the queue off. Only the concurrency cap applies then, and the **Upstream** decides about memory.
 
-After this time the client gets a `503` (`server_busy`) with a `Retry-After` header and the reason. A retry does not lose the **User**'s place in the order of turns. The limits of 32 waiting requests per **Group** and `64 MiB` of queued request bodies stay.
+After this time the client gets a `503` (`pool_busy`) with a `Retry-After` header and the reason. A retry does not lose the **User**'s place in the order of turns. The limits of 32 waiting requests per **Group** and `64 MiB` of queued request bodies stay.
 
 The policy checks run in this order: maintenance, Exclusive of another **User**, **Pause**, **Model** member access, **Budgets**. They run again whenever a waiting request could start, so a **User** who is paused in the meantime gets the denial at that moment.
 

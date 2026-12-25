@@ -1454,7 +1454,7 @@ components:
           type: integer
     SharedUsageReport:
       type: object
-      required: [range, since, until, bucket_seconds, server, timeseries, leaderboard, models, kinds]
+      required: [range, since, until, bucket_seconds, everyone, timeseries, leaderboard, models, kinds]
       properties:
         range:
           $ref: "#/components/schemas/UsageRange"
@@ -1469,7 +1469,7 @@ components:
           format: date-time
         bucket_seconds:
           type: integer
-        server:
+        everyone:
           $ref: "#/components/schemas/SharedUsageSummary"
         self:
           $ref: "#/components/schemas/SharedSelfUsage"

@@ -11,13 +11,14 @@ import { ToastStack, type ToastItem } from './components/Toast'
 import type { MemberStatus } from './portalApi'
 import { normalizePath, useRoute } from './router'
 import { isPortalScope } from './scope'
-import { useNow, usePortalStatusPoller, useStatusPoller } from './state'
+import { useConfig, useNow, usePortalStatusPoller, useStatusPoller } from './state'
 import { buildPreviewURL, parsePreviewParams } from './urlState'
 import { ActivityView } from './views/ActivityView'
 import { ConnectView } from './views/ConnectView'
 import { ModelsView } from './views/ModelsView'
 import { OverviewView } from './views/OverviewView'
 import { PortalOverviewView } from './views/PortalOverviewView'
+import { UpstreamsView } from './views/UpstreamsView'
 import { SettingsView } from './views/SettingsView'
 import { UsersView } from './views/UsersView'
 
@@ -171,9 +172,15 @@ function PortalApp() {
 
 function AdminApp() {
   const { route, navigate } = useRoute(false)
-  const { status, error, version, serverOffsetMs, refresh } = useStatusPoller()
+  const { status, error, version, serverOffsetMs, refresh: refreshStatus } = useStatusPoller()
+  // Another admin or an agent can change these at any time.
+  const objects = JSON.stringify([status?.upstreams, status?.pools, status?.users].map((l) => l?.map((o) => [o.id, o.name])))
+  const { config, configError, reloadConfig } = useConfig(`${route.path} ${objects}`)
   const nowMs = useNow(1000) + serverOffsetMs
   const { toasts, dismissToast, notify } = useToasts()
+  const refresh = useCallback(async () => {
+    await Promise.all([refreshStatus(), reloadConfig()])
+  }, [refreshStatus, reloadConfig])
   const [previewStatus, setPreviewStatus] = useState<MemberStatus | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
 
@@ -382,9 +389,13 @@ function AdminApp() {
         onNotify={notify}
         onPreviewUser={enterPreview}
       />
-      <StatusStrip status={status} nowMs={nowMs} onRefresh={refresh} onNotify={notify} onNavigate={navigate} />
+      {status.upstreams.length > 0 && (
+        <StatusStrip status={status} config={config} nowMs={nowMs} onRefresh={refresh} onNotify={notify} onNavigate={navigate} />
+      )}
       <Tabs
         active={route.path}
+        upstreamCount={status.upstreams.length}
+        upstreamsDown={status.upstreams.some((u) => u.checked_at && !u.healthy)}
         userCount={status.users.length}
         modelCount={status.models.length}
         staleCount={status.stale_models.length}
@@ -404,7 +415,21 @@ function AdminApp() {
       {route.path === '/' && (
         <OverviewView
           status={status}
+          config={config}
           version={version}
+          hash={route.hash}
+          nowMs={nowMs}
+          onNavigate={navigate}
+          onRefresh={refresh}
+          onNotify={notify}
+        />
+      )}
+      {route.path === '/upstreams' && (
+        <UpstreamsView
+          status={status}
+          config={config}
+          configError={configError}
+          search={route.search}
           hash={route.hash}
           nowMs={nowMs}
           onNavigate={navigate}
@@ -415,6 +440,7 @@ function AdminApp() {
       {route.path === '/users' && (
         <UsersView
           status={status}
+          config={config}
           search={route.search}
           hash={route.hash}
           nowMs={nowMs}
@@ -427,6 +453,7 @@ function AdminApp() {
       {route.path === '/models' && (
         <ModelsView
           status={status}
+          config={config}
           search={route.search}
           hash={route.hash}
           nowMs={nowMs}
@@ -444,6 +471,7 @@ function AdminApp() {
       {route.path === '/connect' && (
         <ConnectView
           adminStatus={status}
+          proxyListen={config?.proxy_listen}
           search={route.search}
           hash={route.hash}
           nowMs={nowMs}
@@ -452,13 +480,7 @@ function AdminApp() {
         />
       )}
       {route.path === '/settings' && (
-        <SettingsView
-          status={status}
-          search={route.search}
-          hash={route.hash}
-          nowMs={nowMs}
-          onNavigate={navigate}
-        />
+        <SettingsView status={status} config={config} configError={configError} hash={route.hash} onNavigate={navigate} />
       )}
 
       <footer class="footer">kapi {status.version}</footer>

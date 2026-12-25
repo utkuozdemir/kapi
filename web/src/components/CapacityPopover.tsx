@@ -6,6 +6,7 @@ import { Popover } from './Popover'
 
 interface CapacityPopoverProps {
   pool: PoolStatus
+  managed: boolean // the pool is not in the config files
   isMultiPool: boolean
   align?: 'left' | 'right'
   onRefresh: () => Promise<void>
@@ -39,6 +40,7 @@ export function formatCapacityTriggerLabel(pool: PoolStatus): string {
 
 export function CapacityPopover({
   pool,
+  managed,
   isMultiPool,
   align = 'right',
   onRefresh,
@@ -211,7 +213,7 @@ export function CapacityPopover({
           )}
           {unlimited && (
             <div class="capacity-hint">
-              Any number of requests can run while their models fit into RAM. When many run at once, they all get slower.
+              Any number of requests can run while their models fit into memory. When many run at once, they all get slower.
             </div>
           )}
         </div>
@@ -222,7 +224,7 @@ export function CapacityPopover({
               <span class="capacity-label">Queue</span>
               <InfoTip
                 label="About the queue"
-                text={`A request waits here when its model does not fit into RAM beside the models in use, or when the limit is reached. Users take turns of ${pool.turn_duration} while models compete for RAM. The next free slot goes to the user with the fewest running requests. Users with a higher access level go first. Up to ${QUEUE_PLACES} requests can wait. Some clients time out after five minutes.`}
+                text={`A request waits here when its model does not fit into memory beside the models in use, or when the limit is reached. Users take turns of ${pool.turn_duration} while models compete for memory. The next free slot goes to the user with the fewest running requests. Users with a higher access level go first. Up to ${QUEUE_PLACES} requests can wait. Some clients time out after five minutes.`}
               />
             </div>
             <button
@@ -241,8 +243,8 @@ export function CapacityPopover({
           </div>
           <div class="capacity-hint">
             {queueEnabled
-              ? `Requests which cannot start yet wait. A request that waits longer than ${queueTimeout} gets a "server busy" error (503).`
-              : `Requests are not queued. Only exclusive access has an effect. ${unlimited ? '' : `When ${draftMax} ${draftMax === 1 ? 'is' : 'are'} running, the next request gets a "server busy" error (503). `}When models do not fit into RAM together, the upstream decides, and requests can fail.`}
+              ? `Requests which cannot start yet wait. A request that waits longer than ${queueTimeout} gets a "pool busy" error (503).`
+              : `Requests are not queued. Only exclusive access has an effect. ${unlimited ? '' : `When ${draftMax} ${draftMax === 1 ? 'is' : 'are'} running, the next request gets a "pool busy" error (503). `}When models do not fit into memory together, the upstream decides, and requests can fail.`}
           </div>
           {queueEnabled && (
             <div class="capacity-queue-grid">
@@ -265,13 +267,15 @@ export function CapacityPopover({
           )}
         </div>
 
-        <div class="capacity-note">
-          <p>
-            {pool.capacity_overridden
-              ? 'These limits were changed here. They replace the ones in the config file and survive restarts.'
-              : 'These limits come from the config file. Changes you apply here replace them and survive restarts.'}
-          </p>
-        </div>
+        {!managed && (
+          <div class="capacity-note">
+            <p>
+              {pool.capacity_overridden
+                ? 'These limits were changed here. They replace the ones in the config file and survive restarts.'
+                : 'These limits come from the config file. Changes you apply here replace them and survive restarts.'}
+            </p>
+          </div>
+        )}
 
         <div class="capacity-actions">
           <div>

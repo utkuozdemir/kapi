@@ -52,7 +52,6 @@ var inferenceRoutes = map[usage.Endpoint]routeSpec{
 		Kind:              activity.KindEmbedding,
 		BodyFormat:        bodyFormatJSON,
 		ExemptConcurrency: true,
-		ExpectsTokenUsage: true,
 	},
 	usage.EndpointMessages: {
 		Endpoint:          usage.EndpointMessages,

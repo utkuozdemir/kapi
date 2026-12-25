@@ -86,12 +86,13 @@ func (s *Server) modelItems(
 		s.askAgain(r.Context())
 		answers = s.lastAnswers()
 	}
-	if len(answers) == 0 {
+	if len(answers) == 0 && s.engine.CanUseAnyUpstream(cl.userID) {
 		writeError(w, r, http.StatusBadGateway, "upstream_error", "upstream unreachable", false)
 
 		return nil, false
 	}
 
+	configured := s.engine.Config().Models
 	items := []json.RawMessage{}
 	for _, answer := range answers {
 		for _, dm := range answer.models {
@@ -107,7 +108,7 @@ func (s *Server) modelItems(
 				continue
 			}
 
-			kindIsSet := s.cfg.Models[dm.ID].Kind != ""
+			kindIsSet := configured[dm.ID].Kind != ""
 			items = append(items, publicModelItem(answer.rawItems[dm.ID], s.engine.ModelName(dm.ID), meta, kindIsSet))
 		}
 	}
@@ -123,6 +124,14 @@ func publicModelItem(raw json.RawMessage, name string, meta policy.ModelMetadata
 		return raw
 	}
 	item["id"] = jsonOf(name)
+	// Strict clients of OpenAI need these fields, and other providers leave them out.
+	for field, value := range map[string]any{"object": "model", "created": 0, "owned_by": "kapi"} {
+		if item[field] == nil {
+			item[field] = jsonOf(value)
+		}
+	}
+	delete(item, "endpoints") // paths of OpenRouter, which kapi does not have
+	delete(item, "links")
 
 	provider := jsonObject(item["top_provider"])
 	deleteInvalidLimit(item, "context_length")
@@ -147,6 +156,7 @@ func publicModelItem(raw json.RawMessage, name string, meta policy.ModelMetadata
 	if limit := meta.MaxOutputTokens; limit > 0 {
 		provider["max_completion_tokens"] = jsonOf(limit)
 		replaceExisting(item, "max_output_tokens", limit)
+		replaceExisting(item, "max_tokens", limit) // Anthropic
 	}
 	setOrDelete(item, "top_provider", provider)
 

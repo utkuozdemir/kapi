@@ -211,7 +211,7 @@ func TestStoreDiskPersistenceWALAndSchemaVersion(t *testing.T) {
 
 	var version int
 	require.NoError(t, rawDB.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
-	require.Equal(t, 5, version)
+	require.Equal(t, 6, version)
 }
 
 func TestStoreRetentionPruning(t *testing.T) {
@@ -440,6 +440,31 @@ func TestMigrationV2AndReasonDetail(t *testing.T) {
 	gotBad, ok := store.Get(badRec.ID)
 	require.True(t, ok)
 	require.Empty(t, gotBad.RuntimeState)
+}
+
+func TestMigrationV6RenamesReasons(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "v5.db")
+	store, err := activity.Open(activity.Options{Path: dbPath})
+	require.NoError(t, err)
+	for _, reason := range []string{"server_busy", "request_aborted", "exclusive"} {
+		store.Record(activity.Record{Upstream: "mac", Reason: reason})
+	}
+	require.NoError(t, store.Close())
+
+	db, err := sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), `PRAGMA user_version = 5`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	store, err = activity.Open(activity.Options{Path: dbPath})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	for i, want := range []string{"pool_busy", "request_canceled", "exclusive"} {
+		rec, ok := store.Get(uint64(i + 1))
+		require.True(t, ok)
+		require.Equal(t, want, rec.Reason)
+	}
 }
 
 func TestMigrationV5ChangesModelsToFullNames(t *testing.T) {

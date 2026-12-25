@@ -89,11 +89,11 @@ type Config struct {
 
 // ModelScores holds optional 0-100 capability and benchmark scores for display.
 type ModelScores struct {
-	Overall *int   `json:"overall,omitempty" koanf:"overall"`
-	Coding  *int   `json:"coding,omitempty"  koanf:"coding"`
-	General *int   `json:"general,omitempty" koanf:"general"`
-	Source  string `json:"source,omitempty"  koanf:"source"`
-	URL     string `json:"url,omitempty"     koanf:"url"`
+	Overall *int   `json:"overall,omitempty" koanf:"overall" yaml:"overall,omitempty"`
+	Coding  *int   `json:"coding,omitempty"  koanf:"coding"  yaml:"coding,omitempty"`
+	General *int   `json:"general,omitempty" koanf:"general" yaml:"general,omitempty"`
+	Source  string `json:"source,omitempty"  koanf:"source"  yaml:"source,omitempty"`
+	URL     string `json:"url,omitempty"     koanf:"url"     yaml:"url,omitempty"`
 }
 
 // HasAny reports whether at least one numeric score is configured.
@@ -136,9 +136,9 @@ func NormalizeModelKind(raw string) string {
 
 // ModelCapabilities holds optional model capability flags used by client config generators.
 type ModelCapabilities struct {
-	Tools     *bool `json:"tools,omitempty"     koanf:"tools"`
-	Reasoning *bool `json:"reasoning,omitempty" koanf:"reasoning"`
-	Vision    *bool `json:"vision,omitempty"    koanf:"vision"`
+	Tools     *bool `json:"tools,omitempty"     koanf:"tools"     yaml:"tools,omitempty"`
+	Reasoning *bool `json:"reasoning,omitempty" koanf:"reasoning" yaml:"reasoning,omitempty"`
+	Vision    *bool `json:"vision,omitempty"    koanf:"vision"    yaml:"vision,omitempty"`
 }
 
 // HasAny reports whether at least one capability flag is configured.
@@ -198,8 +198,10 @@ func (c Config) ResolvedPools() []NamedPool {
 		}
 		if pool.Name == "" {
 			pool.Name = id
-			if len(members[id]) == 1 && members[id][0].ID == id {
-				pool.Name = members[id][0].Config.Name
+			for _, nu := range members[id] {
+				if nu.ID == id {
+					pool.Name = nu.Config.Name
+				}
 			}
 		}
 		if pc.QueueTimeout != nil {
@@ -220,23 +222,35 @@ func (c Config) ResolvedPools() []NamedPool {
 
 // ModelConfig holds the optional settings of one model. Its key is the full name of the model.
 type ModelConfig struct {
-	Kind            string            `koanf:"kind"`
-	URL             string            `koanf:"url"`
-	Tags            []string          `koanf:"tags"`
-	Scores          ModelScores       `koanf:"scores"`
-	ContextWindow   *int              `koanf:"context_window"`
-	MaxOutputTokens *int              `koanf:"max_output_tokens"`
-	Memory          ByteSize          `koanf:"memory"`
-	Capabilities    ModelCapabilities `koanf:"capabilities"`
+	Kind            string            `koanf:"kind"              yaml:"kind,omitempty"`
+	URL             string            `koanf:"url"               yaml:"url,omitempty"`
+	Tags            []string          `koanf:"tags"              yaml:"tags,omitempty"`
+	Scores          ModelScores       `koanf:"scores"            yaml:"scores,omitempty"`
+	ContextWindow   *int              `koanf:"context_window"    yaml:"context_window,omitempty"`
+	MaxOutputTokens *int              `koanf:"max_output_tokens" yaml:"max_output_tokens,omitempty"`
+	Memory          ByteSize          `koanf:"memory"            yaml:"memory,omitempty"`
+	Capabilities    ModelCapabilities `koanf:"capabilities"      yaml:"capabilities,omitempty"`
 }
 
 // PoolConfig configures the limits of upstreams which share memory and compute.
 type PoolConfig struct {
-	Name                  string         `koanf:"name"`
-	MaxConcurrentRequests int            `koanf:"max_concurrent_requests"` // 0 means no limit
-	QueueTimeout          *time.Duration `koanf:"queue_timeout"`
-	TurnDuration          *time.Duration `koanf:"turn_duration"`
-	Memory                ByteSize       `koanf:"memory"`
+	Name                  string         `koanf:"name"                    yaml:"name,omitempty"`
+	MaxConcurrentRequests int            `koanf:"max_concurrent_requests" yaml:"max_concurrent_requests,omitempty"` // 0 means no limit
+	QueueTimeout          *time.Duration `koanf:"queue_timeout"           yaml:"queue_timeout,omitempty"`
+	TurnDuration          *time.Duration `koanf:"turn_duration"           yaml:"turn_duration,omitempty"`
+	Memory                ByteSize       `koanf:"memory"                  yaml:"memory,omitempty"`
+}
+
+// WithoutDefaults removes the values which apply anyway, so that they are not saved.
+func (pc PoolConfig) WithoutDefaults() PoolConfig {
+	if pc.QueueTimeout != nil && *pc.QueueTimeout == defaultQueueTimeout {
+		pc.QueueTimeout = nil
+	}
+	if pc.TurnDuration != nil && *pc.TurnDuration == defaultTurnDuration {
+		pc.TurnDuration = nil
+	}
+
+	return pc
 }
 
 // NamedPool is a pool with its default values and upstreams.
@@ -257,18 +271,21 @@ type UIConfig struct {
 	ModelURLTemplate string `koanf:"model_url_template"`
 }
 
-// UpstreamConfig describes one inference server.
+// UpstreamConfig describes one AI server or the API of a provider.
 type UpstreamConfig struct {
-	Name               string        `koanf:"name"`
-	Type               string        `koanf:"type"`
-	URL                string        `koanf:"url"`
-	APIKey             string        `koanf:"api_key"`
-	Pool               string        `koanf:"pool"` // the ID of the upstream when it is empty
-	DefaultModelKind   string        `koanf:"default_model_kind"`
-	InjectStreamUsage  *bool         `koanf:"inject_stream_usage"` // nil means true
-	RetryOnStatus      []int         `koanf:"retry_on_status"`     // nil means 507
-	HeaderTimeout      time.Duration `koanf:"header_timeout"`
-	StreamWriteTimeout time.Duration `koanf:"stream_write_timeout"`
+	Name               string        `koanf:"name"                 yaml:"name,omitempty"`
+	Type               string        `koanf:"type"                 yaml:"type,omitempty"`
+	URL                string        `koanf:"url"                  yaml:"url,omitempty"`
+	APIKey             string        `koanf:"api_key"              yaml:"api_key,omitempty"`
+	Pool               string        `koanf:"pool"                 yaml:"pool,omitempty"` // the ID of the upstream when it is empty
+	DefaultModelKind   string        `koanf:"default_model_kind"   yaml:"default_model_kind,omitempty"`
+	InjectStreamUsage  *bool         `koanf:"inject_stream_usage"  yaml:"inject_stream_usage,omitempty"` // nil means true
+	RetryOnStatus      []int         `koanf:"retry_on_status"      yaml:"retry_on_status,omitempty"`     // nil means 507
+	HeaderTimeout      time.Duration `koanf:"header_timeout"       yaml:"header_timeout,omitempty"`
+	StreamWriteTimeout time.Duration `koanf:"stream_write_timeout" yaml:"stream_write_timeout,omitempty"`
+
+	Models              []string     `koanf:"models"                yaml:"models,omitempty"`                // patterns, empty means all
+	DefaultMemberAccess MemberAccess `koanf:"default_member_access" yaml:"default_member_access,omitempty"` // empty means the one in policy
 }
 
 // StorageConfig configures embedded SQLite storage for request events.
@@ -357,9 +374,9 @@ func stringToDurationWithDaysHook() mapstructure.DecodeHookFuncType {
 
 // BudgetConfig defines one rolling active-time budget window. The usage of every User is counted.
 type BudgetConfig struct {
-	Window        time.Duration `koanf:"window"`
-	MaxActiveTime time.Duration `koanf:"max_active_time"`
-	Enforce       *bool         `koanf:"enforce"` // nil means true
+	Window        time.Duration `koanf:"window"          yaml:"window,omitempty"`
+	MaxActiveTime time.Duration `koanf:"max_active_time" yaml:"max_active_time,omitempty"`
+	Enforce       *bool         `koanf:"enforce"         yaml:"enforce,omitempty"` // nil means true
 }
 
 // EnforcedFor reports whether the budget blocks Users with the given role, unless an admin changed it for a User.
@@ -379,6 +396,7 @@ type MCPRole string
 const (
 	MCPRoleViewer   MCPRole = "viewer"
 	MCPRoleOperator MCPRole = "operator"
+	MCPRoleAdmin    MCPRole = "admin"
 )
 
 // PolicyConfig holds default policy timings, member model access behavior, and rolling budgets.
@@ -599,7 +617,7 @@ func checkRemovedKeys(raw map[string]any) error {
 	if _, ok := raw["upstream"]; ok {
 		return removed(
 			"upstream",
-			"an entry in upstreams, with its limits in pools. Model names without a server need default_upstreams",
+			"an entry in upstreams, with its limits in pools. Model names without an upstream need default_upstreams",
 		)
 	}
 	if _, ok := raw["groups"]; ok {
@@ -769,11 +787,8 @@ func (c Config) validateModels() error {
 			return fmt.Errorf("models.%s: the key must be <upstream>/<model>, with an upstream from upstreams", id)
 		}
 
-		if err := validateOptionalHTTPURL(fmt.Sprintf("models.%s.url", id), mc.URL); err != nil {
-			return err
-		}
-
-		if err := validateModelMetadata(id, &mc); err != nil {
+		mc, err := CheckModel(id, mc)
+		if err != nil {
 			return err
 		}
 
@@ -781,6 +796,17 @@ func (c Config) validateModels() error {
 	}
 
 	return nil
+}
+
+// CheckModel returns the details of a model in their normal form.
+func CheckModel(id string, mc ModelConfig) (ModelConfig, error) {
+	if err := validateOptionalHTTPURL(fmt.Sprintf("models.%s.url", id), mc.URL); err != nil {
+		return mc, err
+	}
+
+	err := validateModelMetadata(id, &mc)
+
+	return mc, err
 }
 
 func validateModelMetadata(id string, mc *ModelConfig) error {
@@ -842,6 +868,7 @@ func validateModelMetadata(id string, mc *ModelConfig) error {
 		return fmt.Errorf("models.%s.tags must have at most %d entries", id, maxModelTags)
 	}
 
+	mc.Tags = slices.Clone(mc.Tags) // a running engine can use the same slice
 	for i, raw := range mc.Tags {
 		tag := strings.TrimSpace(raw)
 		if tag == "" {
@@ -962,16 +989,12 @@ func (c Config) ResolvedUpstreams() []NamedUpstream {
 }
 
 func (c Config) validateUpstreams() error {
-	if len(c.Upstreams) == 0 {
-		return errors.New("upstreams must have at least one entry")
-	}
-
 	if c.MaxBodyBytes <= 0 {
 		return errors.New("max_body_bytes must be positive")
 	}
 
 	for id, uc := range c.Upstreams {
-		validated, err := validateUpstream(id, uc)
+		validated, err := CheckUpstream(id, uc)
 		if err != nil {
 			return err
 		}
@@ -991,7 +1014,8 @@ func (c Config) validateUpstreams() error {
 	return c.validatePools()
 }
 
-func validateUpstream(id string, uc UpstreamConfig) (UpstreamConfig, error) {
+// CheckUpstream returns an upstream in its normal form.
+func CheckUpstream(id string, uc UpstreamConfig) (UpstreamConfig, error) {
 	if !idPattern.MatchString(id) {
 		return uc, fmt.Errorf("upstreams.%s: id must match %s", id, idPattern.String())
 	}
@@ -1003,9 +1027,22 @@ func validateUpstream(id string, uc UpstreamConfig) (UpstreamConfig, error) {
 
 	if uc.Type != "" && !isValidUpstreamType(uc.Type) {
 		return uc, fmt.Errorf(
-			"upstreams.%s.type %q must be one of omlx, ollama, vllm, llamacpp, lmstudio, sglang, generic",
+			"upstreams.%s.type %q must be one of %s",
 			id,
 			uc.Type,
+			strings.Join(UpstreamTypes(), ", "),
+		)
+	}
+
+	models, err := normalizeModelPatterns(uc.Models)
+	if err != nil {
+		return uc, fmt.Errorf("upstreams.%s.models: %w", id, err)
+	}
+	uc.Models = models
+
+	if a := uc.DefaultMemberAccess; a != "" && a != MemberAccessAllow && a != MemberAccessDeny {
+		return uc, fmt.Errorf(
+			"upstreams.%s.default_member_access must be %q or %q", id, MemberAccessAllow, MemberAccessDeny,
 		)
 	}
 
@@ -1020,12 +1057,16 @@ func validateUpstream(id string, uc UpstreamConfig) (UpstreamConfig, error) {
 		}
 	}
 
+	uc.URL = cmp.Or(uc.URL, providerURLs[uc.Type])
 	if uc.URL == "" {
 		return uc, fmt.Errorf("upstreams.%s.url is required", id)
 	}
 
 	if err := validateOptionalHTTPURL("upstreams."+id+".url", uc.URL); err != nil {
 		return uc, err
+	}
+	if strings.ContainsAny(uc.URL, "?#") { // kapi adds paths such as /models at the end
+		return uc, fmt.Errorf("upstreams.%s.url must not contain ? or #", id)
 	}
 
 	if uc.HeaderTimeout < 0 {
@@ -1056,27 +1097,39 @@ func (c Config) validatePools() error {
 	}
 
 	for id, pc := range c.Pools {
-		if !idPattern.MatchString(id) {
-			return fmt.Errorf("pools.%s: id must match %s", id, idPattern.String())
+		pc, err := CheckPool(id, pc)
+		if err != nil {
+			return err
 		}
 		if !used[id] {
 			return fmt.Errorf("pools.%s is not used by any upstream", id)
 		}
-		if pc.MaxConcurrentRequests < 0 {
-			return fmt.Errorf("pools.%s.max_concurrent_requests must not be negative", id)
-		}
-		if pc.QueueTimeout != nil && *pc.QueueTimeout < 0 {
-			return fmt.Errorf("pools.%s.queue_timeout must not be negative", id)
-		}
-		if pc.TurnDuration != nil && *pc.TurnDuration <= 0 {
-			return fmt.Errorf("pools.%s.turn_duration must be positive", id)
-		}
-
-		pc.Name = strings.TrimSpace(pc.Name)
 		c.Pools[id] = pc
 	}
 
 	return nil
+}
+
+// CheckPool returns a pool in its normal form.
+func CheckPool(id string, pc PoolConfig) (PoolConfig, error) {
+	if !idPattern.MatchString(id) {
+		return pc, fmt.Errorf("pools.%s: id must match %s", id, idPattern.String())
+	}
+	if pc.MaxConcurrentRequests < 0 {
+		return pc, fmt.Errorf("pools.%s.max_concurrent_requests must not be negative", id)
+	}
+	if pc.QueueTimeout != nil && *pc.QueueTimeout < 0 {
+		return pc, fmt.Errorf("pools.%s.queue_timeout must not be negative", id)
+	}
+	if pc.TurnDuration != nil && *pc.TurnDuration <= 0 {
+		return pc, fmt.Errorf("pools.%s.turn_duration must be positive", id)
+	}
+	if pc.Memory < 0 {
+		return pc, fmt.Errorf("pools.%s.memory must not be negative", id)
+	}
+	pc.Name = strings.TrimSpace(pc.Name)
+
+	return pc, nil
 }
 
 func (c Config) validatePolicy() error {
@@ -1085,27 +1138,9 @@ func (c Config) validatePolicy() error {
 	}
 
 	for id, b := range c.Policy.Budgets {
-		if !idPattern.MatchString(id) {
-			return fmt.Errorf("policy.budgets.%s: id must match %s", id, idPattern.String())
+		if err := c.CheckBudget(id, b); err != nil {
+			return err
 		}
-
-		if b.Window < time.Minute || b.Window%time.Minute != 0 {
-			return fmt.Errorf("policy.budgets.%s.window must be a whole number of minutes (at least 1m)", id)
-		}
-
-		if b.MaxActiveTime <= 0 {
-			return fmt.Errorf("policy.budgets.%s.max_active_time must be positive", id)
-		}
-	}
-
-	path := strings.TrimSpace(c.Storage.Path)
-	maxWindow := c.Policy.MaxBudgetWindow()
-	if maxWindow > 0 && path != "" && path != ":memory:" && c.Storage.Retention > 0 && c.Storage.Retention < maxWindow {
-		return fmt.Errorf(
-			"storage.retention (%s) must be at least the longest policy.budgets window (%s) when using disk storage",
-			c.Storage.Retention,
-			maxWindow,
-		)
 	}
 
 	if c.Policy.MaxUserAPIKeys < 0 {
@@ -1113,9 +1148,37 @@ func (c Config) validatePolicy() error {
 	}
 
 	switch c.MCP.Role {
-	case "", MCPRoleViewer, MCPRoleOperator:
+	case "", MCPRoleViewer, MCPRoleOperator, MCPRoleAdmin:
 	default:
-		return fmt.Errorf("mcp.role must be %q or %q (got %q)", MCPRoleViewer, MCPRoleOperator, c.MCP.Role)
+		return fmt.Errorf(
+			"mcp.role must be %q, %q or %q (got %q)", MCPRoleViewer, MCPRoleOperator, MCPRoleAdmin, c.MCP.Role,
+		)
+	}
+
+	return nil
+}
+
+// CheckBudget reports what is wrong with a budget. The history must be at least as long as its window.
+func (c Config) CheckBudget(id string, b BudgetConfig) error {
+	if !idPattern.MatchString(id) {
+		return fmt.Errorf("policy.budgets.%s: id must match %s", id, idPattern.String())
+	}
+
+	if b.Window < time.Minute || b.Window%time.Minute != 0 {
+		return fmt.Errorf("policy.budgets.%s.window must be a whole number of minutes (at least 1m)", id)
+	}
+
+	if b.MaxActiveTime <= 0 {
+		return fmt.Errorf("policy.budgets.%s.max_active_time must be positive", id)
+	}
+
+	path := strings.TrimSpace(c.Storage.Path)
+	if path != "" && path != ":memory:" && c.Storage.Retention > 0 && c.Storage.Retention < b.Window {
+		return fmt.Errorf(
+			"storage.retention (%s) must be at least the longest policy.budgets window (%s) when using disk storage",
+			c.Storage.Retention,
+			b.Window,
+		)
 	}
 
 	return nil
@@ -1130,10 +1193,6 @@ func (c Config) validateUsersAndClients() error {
 }
 
 func (c Config) validateUsers() error {
-	if len(c.Users) == 0 {
-		return errors.New("at least one user must be configured")
-	}
-
 	seenNames := make(map[string]string, len(c.Users))
 	seenIdentities := make(map[string]string, len(c.Users))
 
@@ -1184,13 +1243,11 @@ func TrustedClientID(userID string) string {
 }
 
 func (c Config) validateClients() error {
-	canSignIn := c.TrustedAutoProvision != "" && c.TrustedAutoProvision != TrustedAutoProvisionDisabled
 	for id, u := range c.Users {
 		if u.Identity == "" {
 			continue
 		}
 
-		canSignIn = true
 		if _, exists := c.Clients[TrustedClientID(id)]; exists {
 			return fmt.Errorf(
 				"client %q must have another id, this one is for the requests with the identity of user %q",
@@ -1198,10 +1255,6 @@ func (c Config) validateClients() error {
 				id,
 			)
 		}
-	}
-
-	if len(c.Clients) == 0 && !canSignIn {
-		return errors.New("at least one client or one user with an identity must be configured")
 	}
 
 	seenKeys := make(map[string]string, len(c.Clients))
@@ -1328,15 +1381,6 @@ func (c Config) validateTrustedHeader() error {
 	}
 
 	return nil
-}
-
-func isValidUpstreamType(t string) bool {
-	switch t {
-	case "omlx", "ollama", "vllm", "llamacpp", "lmstudio", "sglang", "generic":
-		return true
-	default:
-		return false
-	}
 }
 
 func isValidHeaderName(name string) bool {
