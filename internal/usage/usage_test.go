@@ -210,8 +210,10 @@ func TestUsageOfImagesAndTranscriptions(t *testing.T) {
 
 func FuzzOtherModels(f *testing.F) {
 	f.Add([]byte(`{"models":["a"],"fallbacks":[{"model":"b"}],"tools":[{"parameters":{"model":"c"}}],"plugins":1}`))
+	f.Add([]byte(`{"tools":[{"type":"openrouter:subagent","parameters":{"tools":[{"type":"openrouter:fusion"}]}}]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		require.NotContains(t, usage.OtherModels(data), "")
+		names, _ := usage.OtherModels(data)
+		require.NotContains(t, names, "")
 		_ = usage.HasError(data)
 	})
 }
