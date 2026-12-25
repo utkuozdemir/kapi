@@ -119,6 +119,7 @@ func fillWindow(
 // toRecord returns the finished request. The time of a record is the end of its request.
 func toRecord(rng *rand.Rand, u user, req request, start time.Time, loaded bool) activity.Record {
 	m := modelByID(req.model)
+	loaded = loaded || m.memory == 0
 	t := requestTiming(rng, m, req, loaded)
 	rec := activity.Record{
 		At:              start.Add(t.total()).UTC(),
@@ -139,7 +140,7 @@ func toRecord(rng *rand.Rand, u user, req request, start time.Time, loaded bool)
 		CacheReadTokens: req.cachedTokens,
 		OutputTokens:    req.outputTokens,
 	}
-	if m.kind != activity.KindImage {
+	if m.memory > 0 {
 		rec.RuntimeState = "loaded"
 		if !loaded {
 			rec.RuntimeState = "unloaded"

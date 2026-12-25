@@ -22,7 +22,7 @@ type Model struct {
 
 // Config configures a new fake backend server.
 type Config struct {
-	Type             string // "omlx", "ollama", "lmstudio", "llamacpp", or "generic"
+	Type             string // "omlx", "ollama", "lmstudio", "llamacpp", "openrouter", or "generic"
 	APIKey           string
 	MemoryUsedBytes  int64
 	MemoryLimitBytes int64
@@ -59,6 +59,9 @@ func New(cfg Config) *Server {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/models", s.handleListModels)
+	if s.upType == "openrouter" {
+		mux.HandleFunc("GET /v1/models/user", s.handleListModels)
+	}
 	mux.HandleFunc("GET /v1/models/status", s.handleOMLXStatus)
 	mux.HandleFunc("GET /api/ps", s.handleOllamaPS)
 	mux.HandleFunc("GET /api/v0/models", s.handleLMStudioModels)
