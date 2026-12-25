@@ -1255,6 +1255,20 @@ func rewriteInferenceBody(
 	return body
 }
 
+// waitRetryBackoff waits before a requeued request runs again, because
+// the upstream can still count the last finished request for a moment.
+func waitRetryBackoff(ctx context.Context, lease *policy.Lease, dec policy.Decision) policy.Decision {
+	select {
+	case <-ctx.Done():
+		lease.ReleaseUnserved()
+
+		return policy.ClientCanceled()
+	case <-time.After(retryBackoff):
+	}
+
+	return dec
+}
+
 func (s *Server) runInference(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -1340,13 +1354,7 @@ func (s *Server) runInference(
 				outWriter = &lockedResponseWriter{ResponseWriter: w}
 			}
 			if dec.Allowed {
-				// The upstream can still count the last finished request for a moment.
-				select {
-				case <-r.Context().Done():
-					lease.ReleaseUnserved()
-					dec = policy.ClientCanceled()
-				case <-time.After(retryBackoff):
-				}
+				dec = waitRetryBackoff(r.Context(), lease, dec)
 			}
 
 			continue
@@ -1642,6 +1650,46 @@ func (s *Server) relayCommittedUpstreamError(
 		fmt.Sprintf("upstream returned status %d", resp.StatusCode))
 }
 
+func classifyReadError(
+	r *http.Request,
+	readErr error,
+	logger *slog.Logger,
+	cl clientEntry,
+	model string,
+	endpoint usage.Endpoint,
+) (int, string, string, bool) {
+	status := http.StatusBadGateway
+	reason := "upstream_error"
+	msg := "failed reading upstream response"
+	writeResp := true
+	switch {
+	case errors.Is(readErr, context.Canceled) && r.Context().Err() != nil:
+		status = 499
+		reason = "client_canceled"
+		writeResp = false
+	case errors.Is(readErr, context.Canceled):
+		status = http.StatusServiceUnavailable
+		reason = "request_canceled"
+		msg = "an admin canceled the request"
+	default:
+		logger.Error("failed reading upstream response body",
+			"user", cl.userName,
+			"client", cl.id,
+			"model", model,
+			"endpoint", string(endpoint),
+			"error", readErr,
+		)
+	}
+
+	return status, reason, msg, writeResp
+}
+
+func relayUncommittedHeaders(w http.ResponseWriter, resp *http.Response, concLimit, concAvail int) {
+	copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
+	writeRateLimitHeaders(w, concLimit, concAvail)
+	w.WriteHeader(resp.StatusCode)
+}
+
 func (s *Server) relayResponse(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -1672,9 +1720,7 @@ func (s *Server) relayResponse(
 
 	if isSSE {
 		if !committed {
-			copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
-			writeRateLimitHeaders(w, concLimit, concAvail)
-			w.WriteHeader(resp.StatusCode)
+			relayUncommittedHeaders(w, resp, concLimit, concAvail)
 		}
 		s.relaySSE(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
 
@@ -1683,9 +1729,7 @@ func (s *Server) relayResponse(
 
 	if !strings.Contains(ct, "json") {
 		if !committed {
-			copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
-			writeRateLimitHeaders(w, concLimit, concAvail)
-			w.WriteHeader(resp.StatusCode)
+			relayUncommittedHeaders(w, resp, concLimit, concAvail)
 		}
 		s.relayPassthrough(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
 
@@ -1694,31 +1738,10 @@ func (s *Server) relayResponse(
 
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, s.cfg.MaxBodyBytes+1))
 	if readErr != nil {
+		status, reason, msg, writeResp := classifyReadError(r, readErr, s.logger, cl, model, endpoint)
 		now := time.Now()
 		dur := now.Sub(startedAt)
 		leaseDur := leaseDurationSince(lease, now)
-		status := http.StatusBadGateway
-		reason := "upstream_error"
-		msg := "failed reading upstream response"
-		writeResp := true
-		switch {
-		case errors.Is(readErr, context.Canceled) && r.Context().Err() != nil:
-			status = 499
-			reason = "client_canceled"
-			writeResp = false
-		case errors.Is(readErr, context.Canceled):
-			status = http.StatusServiceUnavailable
-			reason = "request_canceled"
-			msg = "an admin canceled the request"
-		default:
-			s.logger.Error("failed reading upstream response body",
-				"user", cl.userName,
-				"client", cl.id,
-				"model", model,
-				"endpoint", string(endpoint),
-				"error", readErr,
-			)
-		}
 		s.recordRequest(cl, activity.Record{
 			Upstream:      target.id,
 			Listener:      listener,
