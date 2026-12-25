@@ -1642,12 +1642,6 @@ func (s *Server) relayCommittedUpstreamError(
 		fmt.Sprintf("upstream returned status %d", resp.StatusCode))
 }
 
-func writeUncommittedHeaders(w http.ResponseWriter, resp *http.Response, concLimit, concAvail int) {
-	copyHeaders(w.Header(), resp.Header)
-	writeRateLimitHeaders(w, concLimit, concAvail)
-	w.WriteHeader(resp.StatusCode)
-}
-
 func (s *Server) relayResponse(
 	w http.ResponseWriter,
 	r *http.Request,

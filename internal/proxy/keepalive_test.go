@@ -145,10 +145,15 @@ func TestQueueKeepaliveStreaming(t *testing.T) {
 	var calls atomic.Int32
 	firstStarted := make(chan struct{})
 	releaseFirst := make(chan struct{})
+	bobStarted := make(chan struct{})
+	releaseBob := make(chan struct{})
 	up := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if calls.Add(1) == 1 {
 			close(firstStarted)
 			<-releaseFirst
+		} else {
+			close(bobStarted)
+			<-releaseBob
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n"))
@@ -158,7 +163,9 @@ func TestQueueKeepaliveStreaming(t *testing.T) {
 	h := srv.Handler()
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
-	t.Cleanup(release)
+	var releaseBobOnce sync.Once
+	releaseBobFn := func() { releaseBobOnce.Do(func() { close(releaseBob) }) }
+	t.Cleanup(func() { release(); releaseBobFn() })
 	first := doAsync(h, "sk-alice", `{"model":"m1","stream":true}`)
 	<-firstStarted
 
@@ -183,7 +190,6 @@ func TestQueueKeepaliveStreaming(t *testing.T) {
 		time.Second,
 		5*time.Millisecond,
 	)
-	flushesBeforeAdmission := bobRec.FlushCount()
 	require.Eventually(
 		t,
 		func() bool { return strings.Count(bobRec.BodyString(), ": keepalive\n\n") >= 2 },
@@ -191,13 +197,27 @@ func TestQueueKeepaliveStreaming(t *testing.T) {
 		5*time.Millisecond,
 	)
 	release()
-	// Admission stops keepalives; the relayed chunk must still flush
+	// Bob is admitted and waiting on the upstream headers. Keepalives
+	// must have stopped: over several intervals, no new comment and
+	// no flush may appear.
+	select {
+	case <-bobStarted:
+	case <-time.After(time.Second):
+		t.Fatal("bob was not admitted")
+	}
+	bodyAtAdmission := bobRec.BodyString()
+	flushesAtAdmission := bobRec.FlushCount()
+	time.Sleep(90 * time.Millisecond)
+	require.Equal(t, bodyAtAdmission, bobRec.BodyString())
+	require.Equal(t, flushesAtAdmission, bobRec.FlushCount())
+	// Now let the relay write: its flush must reach the client
 	// through the locked writer's Unwrap chain.
+	releaseBobFn()
 	require.Eventually(
 		t,
 		func() bool {
 			return strings.Contains(bobRec.BodyString(), `"content":"hi"`) &&
-				bobRec.FlushCount() > flushesBeforeAdmission
+				bobRec.FlushCount() > flushesAtAdmission
 		},
 		time.Second,
 		5*time.Millisecond,
@@ -230,13 +250,13 @@ func TestQueueKeepaliveTimeoutBecomesSSEError(t *testing.T) {
 	close(releaseFirst)
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), ": keepalive\n\n")
-	require.Contains(t, rec.Body.String(), `"code":"server_busy"`)
+	require.Contains(t, rec.Body.String(), `"code":"pool_busy"`)
 	require.NotContains(t, rec.Body.String(), `"error":{"message"`)
 	store.Flush()
 	page := store.Query(activity.Query{User: "bob", Limit: 5})
 	require.Len(t, page.Events, 1)
 	require.Equal(t, http.StatusServiceUnavailable, page.Events[0].Status)
-	require.Equal(t, "server_busy", page.Events[0].Reason)
+	require.Equal(t, "pool_busy", page.Events[0].Reason)
 	require.True(t, page.Events[0].Denied)
 }
 
@@ -260,7 +280,7 @@ func TestQueueKeepaliveNonStreamingUnchanged(t *testing.T) {
 	rec := <-doAsync(h, "sk-bob", `{"model":"m1"}`)
 	close(releaseFirst)
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
-	require.Contains(t, rec.Body.String(), `"code":"server_busy"`)
+	require.Contains(t, rec.Body.String(), `"code":"pool_busy"`)
 	require.NotContains(t, rec.Body.String(), "keepalive")
 	store.Flush()
 	page := store.Query(activity.Query{User: "bob", Limit: 5})
