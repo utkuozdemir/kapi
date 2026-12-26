@@ -2572,7 +2572,7 @@ table.data tbody tr.upstream-detail-row:hover td {
 
 @media (max-width: 640px) {
   .shell {
-    padding: 20px 12px 32px; /* iOS Safari fades the page below the status bar */
+    padding: 0 12px 32px;
   }
 
   /* The Connect page has the address, too. */
@@ -3707,12 +3707,40 @@ table.data.compact td {
 }
 
 @media (max-width: 640px) {
-  .demo-bar {
-    padding-top: 20px; /* iOS Safari fades the page below the status bar */
+  /*
+   * iOS 27 blurs the page under the status bar, unless a solid bar as wide as the screen sticks to the top edge.
+   * That bar is the header. "View as" has its own bar above the header, and that one sticks instead.
+   */
+  html {
+    scroll-padding-top: 120px;
   }
 
-  .demo-bar ~ #app .shell {
-    padding-top: 12px;
+  .shell > .header,
+  .shell > .preview-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    margin: 0 -12px 10px;
+    padding: 10px 12px;
+    background-color: var(--bg);
+  }
+
+  .shell > .preview-bar {
+    background-image: linear-gradient(var(--purple-bg), var(--purple-bg));
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+
+  .shell > .preview-bar ~ .header {
+    position: static;
+  }
+
+  /* The header covers this one while the page scrolls. */
+  .demo-bar {
+    position: sticky;
+    top: 0;
+    background-color: var(--bg);
+    background-image: linear-gradient(var(--info-bg), var(--info-bg));
   }
 }
 
