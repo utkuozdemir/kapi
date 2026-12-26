@@ -86,6 +86,9 @@ export function PortalHeader({ status, onNavigate, onNotify }: PortalHeaderProps
       </div>
 
       <div class="header-actions">
+        <a class="btn sm" href="https://github.com/utkuozdemir/kapi" target="_blank" rel="noopener noreferrer">
+          GitHub
+        </a>
         <ThemeToggle />
         <span class="pill" title={status.me.client ? `Client: ${status.me.client}` : undefined}>
           You · {status.me.name}

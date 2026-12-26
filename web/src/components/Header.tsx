@@ -117,6 +117,9 @@ export function Header({ status, onNavigate, onRefresh, onNotify, onViewAs }: He
       </div>
 
       <div class="header-actions">
+        <a class="btn sm" href="https://github.com/utkuozdemir/kapi" target="_blank" rel="noopener noreferrer">
+          GitHub
+        </a>
         <ThemeToggle />
         {status.users.length > 0 && (
           <select
