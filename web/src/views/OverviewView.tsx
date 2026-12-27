@@ -179,7 +179,7 @@ export function OverviewView({ status, config, version, hash = '', nowMs, onNavi
           <div class="empty-state">No active or queued inference requests.</div>
         ) : (
           <div class="table-wrap">
-            <table class="data table-fixed" style={{ minWidth: '860px' }}>
+            <table class="data table-fixed live-requests">
               <colgroup>
                 <col style={{ width: '15%' }} />
                 <col style={{ width: '15%' }} />

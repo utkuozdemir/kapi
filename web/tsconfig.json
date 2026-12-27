@@ -17,6 +17,7 @@
     "allowUnreachableCode": false,
     "allowUnusedLabels": false,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,

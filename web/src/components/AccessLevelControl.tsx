@@ -58,13 +58,14 @@ function AccessLevelButton({
   const [busy, setBusy] = useState(false)
   const [level, setLevel] = useState<AccessLevel>(shownLevel)
   const [chosenDuration, setDuration] = useState(DEFAULT_DURATION)
-  const [poolId, setPoolId] = useState(shownPool.id)
+  const [poolId, setPoolId] = useState(shownPool.id) // empty until a pool is chosen
 
   const pool = pools.find((g) => g.id === poolId) ?? shownPool
   const current = accessLevelOf(pool, user.id)
   const currentLevel = current?.level ?? 'normal'
   const until = current?.until
   const raised = isRaised(level)
+  const noPool = poolId === ''
   const canBeIndefinite = level === 'high' || level === 'top'
   const duration = chosenDuration === INDEFINITE && !canBeIndefinite ? DEFAULT_DURATION : chosenDuration
   const unchanged =
@@ -105,7 +106,7 @@ function AccessLevelButton({
     }
   }
 
-  const buttonName = `Access level of ${user.name}${isMultiPool ? ` in ${shownPool.name}` : ''}: ${accessLevelLabel(shownLevel)}`
+  const buttonName = `Access level of ${user.name}${isMultiPool && shown ? ` in ${shownPool.name}` : ''}: ${accessLevelLabel(shownLevel)}`
 
   return (
     <Popover
@@ -125,6 +126,9 @@ function AccessLevelButton({
             aria-expanded={open}
             onClick={() => {
               startFrom(shownPool)
+              if (isMultiPool && !shown) {
+                setPoolId('')
+              }
               setOpen((v) => !v)
             }}
           >
@@ -155,12 +159,14 @@ function AccessLevelButton({
             <select
               id={`access-pool-${user.id}`}
               class="select"
-              value={pool.id}
+              value={poolId}
+              data-autofocus={noPool ? '' : undefined}
               onChange={(e) => {
                 const id = (e.currentTarget).value
                 startFrom(pools.find((g) => g.id === id) ?? shownPool)
               }}
             >
+              {noPool && <option value="">Choose a pool</option>}
               {pools.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
@@ -169,7 +175,7 @@ function AccessLevelButton({
             </select>
           </div>
         )}
-        <div class="popover-field">
+        {!noPool && <div class="popover-field">
           <div class="capacity-segmented levels" role="radiogroup" aria-label="Access level">
             {ACCESS_LEVELS.map((l) => (
               <label key={l} class={`capacity-seg-btn level-${l}${level === l ? ' selected' : ''}`}>
@@ -186,7 +192,7 @@ function AccessLevelButton({
             ))}
           </div>
           <div class="capacity-hint level-hint">{accessLevelHint(level)}</div>
-        </div>
+        </div>}
         {raised && (
           <div class="popover-field">
             <label htmlFor={`access-dur-${user.id}`}>Duration</label>

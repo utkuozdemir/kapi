@@ -141,7 +141,7 @@ export function UpstreamsView({
             const members = membersOf(pool)
             return (
               <section key={pool.id} id={`pool-${pool.id}`} class="panel upstream-card">
-                {members.length > 1 && (
+                {(members.length > 1 || pool.name !== members[0]?.name) && (
                   <div class="upstream-card-head">
                     <strong>{pool.name}</strong>
                     <span class="muted">Pool</span>
