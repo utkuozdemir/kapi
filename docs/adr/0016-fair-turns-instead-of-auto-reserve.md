@@ -116,6 +116,10 @@ A client can send many `/v1/messages/count_tokens` requests at once, and it can 
 
 The **Upstream** would load a **Model** to count tokens, and this could take the memory which other **Users** need. When the **Upstream** reports that the **Model** is not loaded, the client therefore gets a `503` with `x-should-retry: false`. Without this information the request goes to the **Upstream**.
 
+### 9. Streaming clients get a keepalive while they wait
+
+A request with `stream: true` which waits in the queue gets nothing for the first 2 minutes. After that `kapi` answers `200` with SSE headers and writes `: keepalive\n\n`, then the same comment every 10 seconds, until the request leaves the queue. The timing is fixed, and there is no config key for it. Non-streaming requests are unchanged. Once the `200` is committed, a later queue timeout or upstream failure is sent as an SSE error event with the usual error payload, while the activity and metrics record the real status and reason. Keepalives stop when the queue wait ends, so they do not continue while the admitted request waits for the upstream.
+
 ## Consequences
 
 - Requests which failed before now wait. A **User** who is in the middle of a long session waits sometimes too, because others get their turn.
@@ -135,7 +139,6 @@ The **Upstream** would load a **Model** to count tokens, and this could take the
 
 - Unloading idle **Models** through the API of the **Upstream**.
 - Several **Upstreams** which share the memory of one host. An idle **Model** of one **Upstream** still takes memory which another **Upstream** needs.
-- Sending a signal to streaming clients while they wait. `kapi` would have to answer with `200` before it knows whether the request can run.
 - Choosing between several **Groups** for the same **Model**. The existing routing stays.
 
 ## Addendum (2026-12-24, ADR 0018)

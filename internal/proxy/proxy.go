@@ -34,6 +34,12 @@ const (
 	streamBufSize          = 32 << 10 // 32 KiB
 	modelsMaxBodyBytes     = 4 << 20  // 4 MiB
 	defaultBodyReadTimeout = 30 * time.Second
+	// Queue keepalives for streaming requests: silent for the first
+	// queueKeepaliveInitial, then one SSE comment every
+	// queueKeepaliveInterval until the request leaves the queue.
+	queueKeepaliveInitial  = 2 * time.Minute
+	queueKeepaliveInterval = 10 * time.Second
+	queueKeepaliveComment  = ": keepalive\n\n"
 )
 
 type clientEntry struct {
@@ -87,6 +93,9 @@ type Server struct {
 	trustedNameHeader string
 	portal            func(http.ResponseWriter, *http.Request, TrustedIdentity)
 	bodyReadTimeout   time.Duration
+	// Test-only overrides for queue keepalive timings (see export_test.go).
+	queueKeepaliveInitial  time.Duration
+	queueKeepaliveInterval time.Duration
 }
 
 // SetPortalHandler mounts the member self-service portal on --trusted-proxy-listen
@@ -135,17 +144,19 @@ func New(
 	}
 
 	s := &Server{
-		cfg:               cfg,
-		lastModels:        make(map[string]upstreamModels),
-		failing:           make(map[string]bool),
-		engine:            engine,
-		metrics:           col,
-		activity:          store,
-		logger:            logger,
-		clients:           entries,
-		trustedHeader:     trustedHeader,
-		trustedNameHeader: trustedNameHeader,
-		bodyReadTimeout:   defaultBodyReadTimeout,
+		cfg:                    cfg,
+		lastModels:             make(map[string]upstreamModels),
+		failing:                make(map[string]bool),
+		engine:                 engine,
+		metrics:                col,
+		activity:               store,
+		logger:                 logger,
+		clients:                entries,
+		trustedHeader:          trustedHeader,
+		trustedNameHeader:      trustedNameHeader,
+		bodyReadTimeout:        defaultBodyReadTimeout,
+		queueKeepaliveInitial:  queueKeepaliveInitial,
+		queueKeepaliveInterval: queueKeepaliveInterval,
 	}
 	if err := s.SetUpstreams(engine.Config().ResolvedUpstreams()); err != nil {
 		return nil, err
@@ -173,6 +184,205 @@ func (w *statusTrackWriter) Write(p []byte) (int, error) {
 
 func (w *statusTrackWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
+}
+
+// lockedResponseWriter serializes writes after a queue keepalive has
+// committed a 200, so relay and error output cannot race each other.
+type lockedResponseWriter struct {
+	sync.Mutex
+	http.ResponseWriter
+}
+
+func (w *lockedResponseWriter) WriteHeader(code int) {
+	w.Lock()
+	defer w.Unlock()
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *lockedResponseWriter) Write(p []byte) (int, error) {
+	w.Lock()
+	defer w.Unlock()
+
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *lockedResponseWriter) Flush() {
+	w.Lock()
+	defer w.Unlock()
+	// Delegate through the Unwrap chain (e.g. statusTrackWriter) so the
+	// flush reaches the underlying writer, not just the immediate wrapper.
+	for cur := w.ResponseWriter; cur != nil; {
+		if f, ok := cur.(http.Flusher); ok {
+			f.Flush()
+
+			return
+		}
+		u, ok := cur.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		next := u.Unwrap()
+		if next == cur || next == nil {
+			return
+		}
+		cur = next
+	}
+}
+
+func (w *lockedResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// queueKeepalive sends SSE comments while a streaming request waits in
+// the queue. It writes nothing (including headers) for the first
+// initial duration; after that it commits 200 with SSE headers and
+// writes one comment every interval until stop is called.
+type queueKeepalive struct {
+	w         http.ResponseWriter
+	mu        sync.Mutex
+	committed bool
+	stopped   bool
+	stopCh    chan struct{}
+	doneCh    chan struct{}
+	initial   time.Duration
+	interval  time.Duration
+}
+
+func startQueueKeepalive(
+	w http.ResponseWriter,
+	initial, interval time.Duration,
+	alreadyCommitted bool,
+) *queueKeepalive {
+	k := &queueKeepalive{
+		w:         w,
+		stopCh:    make(chan struct{}),
+		doneCh:    make(chan struct{}),
+		initial:   initial,
+		interval:  interval,
+		committed: alreadyCommitted,
+	}
+	go k.run()
+
+	return k
+}
+
+func (k *queueKeepalive) run() {
+	defer close(k.doneCh)
+	timer := time.NewTimer(k.initial)
+	defer timer.Stop()
+
+	select {
+	case <-k.stopCh:
+		return
+	case <-timer.C:
+	}
+
+	k.writeComment()
+
+	if k.interval <= 0 {
+		<-k.stopCh
+
+		return
+	}
+	ticker := time.NewTicker(k.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-k.stopCh:
+			return
+		case <-ticker.C:
+			k.writeComment()
+		}
+	}
+}
+
+func (k *queueKeepalive) writeComment() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.stopped {
+		return
+	}
+	if !k.committed {
+		k.w.Header().Set("Content-Type", "text/event-stream")
+		k.w.Header().Set("Cache-Control", "no-cache")
+		k.w.WriteHeader(http.StatusOK)
+		k.committed = true
+	}
+	_, _ = k.w.Write([]byte(queueKeepaliveComment))
+	_ = http.NewResponseController(k.w).Flush()
+}
+
+// stop ends the helper and waits for any in-flight write to finish.
+// The stopped flag is set before stopCh is closed, under the same lock
+// writeComment holds, so no new comment can start after stop is called
+// even when a timer or ticker fires at the same moment.
+func (k *queueKeepalive) stop() bool {
+	k.mu.Lock()
+	if !k.stopped {
+		k.stopped = true
+		close(k.stopCh)
+	}
+	k.mu.Unlock()
+	<-k.doneCh
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	return k.committed
+}
+
+func (s *Server) admitWithKeepalive(
+	w http.ResponseWriter,
+	r *http.Request,
+	cl clientEntry,
+	model string,
+	cancel context.CancelFunc,
+	opts policy.AdmitOptions,
+	stream bool,
+) (policy.Decision, *policy.Lease, bool) {
+	if !stream {
+		dec, lease := s.engine.AdmitWait(r.Context(), cl.userID, cl.id, model, cancel, opts)
+
+		return dec, lease, false
+	}
+	k := startQueueKeepalive(w, s.queueKeepaliveInitial, s.queueKeepaliveInterval, false)
+	dec, lease := s.engine.AdmitWait(r.Context(), cl.userID, cl.id, model, cancel, opts)
+	committed := k.stop()
+
+	return dec, lease, committed
+}
+
+func (s *Server) requeueWithKeepalive(
+	ctx context.Context,
+	w http.ResponseWriter,
+	lease *policy.Lease,
+	stream bool,
+	alreadyCommitted bool,
+) (policy.Decision, *policy.Lease, bool) {
+	if !stream {
+		dec, l := lease.Requeue(ctx)
+
+		return dec, l, false
+	}
+	k := startQueueKeepalive(w, s.queueKeepaliveInitial, s.queueKeepaliveInterval, alreadyCommitted)
+	dec, l := lease.Requeue(ctx)
+	committed := k.stop()
+
+	return dec, l, committed
+}
+
+// writeCommittedError writes an error as an SSE event on an already
+// committed 200 stream, using the same payload as writeError.
+func writeCommittedError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	var payload any
+	if isAnthropicPath(canonicalProxyPath(r.URL.Path)) {
+		payload = anthropicError(status, code, msg)
+	} else {
+		payload = openAIError(status, code, msg)
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_, _ = w.Write([]byte("data: " + string(data) + "\n\n"))
+	_ = http.NewResponseController(w).Flush()
 }
 
 // Handler returns the HTTP handler for --proxy-listen with panic recovery.
@@ -1057,6 +1267,20 @@ func rewriteInferenceBody(
 	return body
 }
 
+// waitRetryBackoff waits before a requeued request runs again, because
+// the upstream can still count the last finished request for a moment.
+func waitRetryBackoff(ctx context.Context, lease *policy.Lease, dec policy.Decision) policy.Decision {
+	select {
+	case <-ctx.Done():
+		lease.ReleaseUnserved()
+
+		return policy.ClientCanceled()
+	case <-time.After(retryBackoff):
+	}
+
+	return dec
+}
+
 func (s *Server) runInference(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -1080,14 +1304,19 @@ func (s *Server) runInference(
 		BodyBytes:         len(rawBody),
 	}
 	var (
-		dec   policy.Decision
-		lease *policy.Lease
+		dec       policy.Decision
+		lease     *policy.Lease
+		committed bool
 	)
 	if endpoint == usage.EndpointCountTokens {
 		dec = s.engine.CheckTokenCount(cl.userID, cl.id, model)
 	} else {
-		dec, lease = s.engine.AdmitWait(r.Context(), cl.userID, cl.id, model, cancel, opts)
+		dec, lease, committed = s.admitWithKeepalive(w, r, cl, model, cancel, opts, stream)
 		defer func() { lease.Release() }() // the lease changes when the request goes back into the queue
+	}
+	outWriter := w
+	if committed {
+		outWriter = &lockedResponseWriter{ResponseWriter: w}
 	}
 
 	var forwardBody []byte
@@ -1104,7 +1333,7 @@ func (s *Server) runInference(
 		resp, upErr := s.doUpstream(reqCtx, r, target, endpoint, forwardBody, forwardContentType)
 		if upErr != nil {
 			s.handleUpstreamError(
-				w,
+				outWriter,
 				r,
 				target,
 				cl,
@@ -1116,6 +1345,7 @@ func (s *Server) runInference(
 				startedAt,
 				admittedAt,
 				upErr,
+				committed,
 			)
 
 			return
@@ -1129,15 +1359,14 @@ func (s *Server) runInference(
 				"model", model,
 				"upstream_status", resp.StatusCode,
 			)
-			dec, lease = lease.Requeue(r.Context())
+			var requeued bool
+			dec, lease, requeued = s.requeueWithKeepalive(r.Context(), w, lease, stream, committed)
+			if requeued {
+				committed = true
+				outWriter = &lockedResponseWriter{ResponseWriter: w}
+			}
 			if dec.Allowed {
-				// The upstream can still count the last finished request for a moment.
-				select {
-				case <-r.Context().Done():
-					lease.ReleaseUnserved()
-					dec = policy.ClientCanceled()
-				case <-time.After(retryBackoff):
-				}
+				dec = waitRetryBackoff(r.Context(), lease, dec)
 			}
 
 			continue
@@ -1146,14 +1375,27 @@ func (s *Server) runInference(
 		if problem := findUpstreamProblem(target, resp); problem != nil {
 			_ = resp.Body.Close()
 			s.handleUpstreamProblem(
-				w, r, resp, problem, target, cl, listener, spec, model, stream, runtimeState, startedAt, admittedAt,
+				outWriter,
+				r,
+				resp,
+				problem,
+				target,
+				cl,
+				listener,
+				spec,
+				model,
+				stream,
+				runtimeState,
+				startedAt,
+				admittedAt,
+				committed,
 			)
 
 			return
 		}
 
 		s.relayResponse(
-			w,
+			outWriter,
 			r,
 			resp,
 			target,
@@ -1166,6 +1408,7 @@ func (s *Server) runInference(
 			startedAt,
 			dec.ConcurrencyLimit,
 			dec.ConcurrencyAvailable,
+			committed,
 		)
 
 		return
@@ -1178,6 +1421,11 @@ func (s *Server) runInference(
 	if dec.Reason == policy.ReasonModelNotFound { // an admin has changed the access while the request waited
 		denied := errors.New(reasonDetail)
 		s.recordUnknownModel(cl, listener, spec, *meta, denied)
+		if committed {
+			writeCommittedError(outWriter, r, dec.HTTPStatus, dec.Reason, policy.ModelNotFoundMessage(meta.Model))
+
+			return
+		}
 		writeLookupError(w, r, meta.Model, denied)
 
 		return
@@ -1213,6 +1461,11 @@ func (s *Server) runInference(
 	if dec.Reason == "client_canceled" {
 		return
 	}
+	if committed {
+		writeCommittedError(outWriter, r, dec.HTTPStatus, dec.Reason, dec.Message)
+
+		return
+	}
 	writeRateLimitHeaders(w, dec.ConcurrencyLimit, dec.ConcurrencyAvailable)
 	if dec.RetryAfterSeconds > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(dec.RetryAfterSeconds))
@@ -1241,6 +1494,7 @@ func (s *Server) handleUpstreamError(
 	startedAt time.Time,
 	admittedAt time.Time,
 	upErr error,
+	committed bool,
 ) {
 	endpoint := spec.Endpoint
 	status := http.StatusBadGateway
@@ -1285,7 +1539,11 @@ func (s *Server) handleUpstreamError(
 		LeaseDuration: leaseDur,
 	})
 	if writeResp {
-		writeError(w, r, status, code, msg, code == "request_canceled")
+		if committed {
+			writeCommittedError(w, r, status, code, msg)
+		} else {
+			writeError(w, r, status, code, msg, code == "request_canceled")
+		}
 	}
 }
 
@@ -1305,6 +1563,7 @@ func (s *Server) handleUpstreamProblem(
 	runtimeState string,
 	startedAt time.Time,
 	admittedAt time.Time,
+	committed bool,
 ) {
 	s.logger.Warn("upstream refused a request",
 		"upstream", target.id,
@@ -1336,6 +1595,11 @@ func (s *Server) handleUpstreamProblem(
 		Duration:      now.Sub(startedAt),
 		LeaseDuration: leaseDur,
 	})
+	if committed {
+		writeCommittedError(w, r, problem.status, problem.code, problem.client)
+
+		return
+	}
 	if problem.status == http.StatusTooManyRequests {
 		copySelectedHeaders(w.Header(), resp.Header, []string{"Retry-After", "Retry-After-Ms"})
 	}
@@ -1374,6 +1638,94 @@ func (s *Server) doUpstream(
 	return up.httpClient.Do(req)
 }
 
+// relayCommittedUpstreamError handles an upstream HTTP error after a
+// queue keepalive has committed a 200: the client gets an SSE error
+// event instead of the raw upstream body, while activity still
+// records the real upstream status and reason.
+func (s *Server) relayCommittedUpstreamError(
+	w http.ResponseWriter,
+	r *http.Request,
+	resp *http.Response,
+	target *upstreamTarget,
+	cl clientEntry,
+	listener activity.Listener,
+	spec routeSpec,
+	model string,
+	runtimeState string,
+	lease *policy.Lease,
+	startedAt time.Time,
+) {
+	reason := activity.ClassifyHTTPStatusReason(resp.StatusCode)
+	now := time.Now()
+	s.recordRequest(cl, activity.Record{
+		Upstream:      target.id,
+		Listener:      listener,
+		UserID:        cl.userID,
+		UserName:      cl.userName,
+		ClientID:      cl.id,
+		Model:         model,
+		Endpoint:      string(spec.Endpoint),
+		Kind:          spec.Kind,
+		Stream:        true,
+		Status:        resp.StatusCode,
+		Reason:        reason,
+		RuntimeState:  runtimeState,
+		Duration:      now.Sub(startedAt),
+		LeaseDuration: leaseDurationSince(lease, now),
+	})
+	if resp.StatusCode >= http.StatusInternalServerError {
+		s.logger.Error("upstream returned 5xx response",
+			"user", cl.userName,
+			"client", cl.id,
+			"model", model,
+			"endpoint", string(spec.Endpoint),
+			"status", resp.StatusCode,
+		)
+	}
+	writeCommittedError(w, r, resp.StatusCode, reason,
+		fmt.Sprintf("upstream returned status %d", resp.StatusCode))
+}
+
+func classifyReadError(
+	r *http.Request,
+	readErr error,
+	logger *slog.Logger,
+	cl clientEntry,
+	model string,
+	endpoint usage.Endpoint,
+) (int, string, string, bool) {
+	status := http.StatusBadGateway
+	reason := "upstream_error"
+	msg := "failed reading upstream response"
+	writeResp := true
+	switch {
+	case errors.Is(readErr, context.Canceled) && r.Context().Err() != nil:
+		status = 499
+		reason = "client_canceled"
+		writeResp = false
+	case errors.Is(readErr, context.Canceled):
+		status = http.StatusServiceUnavailable
+		reason = "request_canceled"
+		msg = "an admin canceled the request"
+	default:
+		logger.Error("failed reading upstream response body",
+			"user", cl.userName,
+			"client", cl.id,
+			"model", model,
+			"endpoint", string(endpoint),
+			"error", readErr,
+		)
+	}
+
+	return status, reason, msg, writeResp
+}
+
+func relayUncommittedHeaders(w http.ResponseWriter, resp *http.Response, concLimit, concAvail int) {
+	copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
+	writeRateLimitHeaders(w, concLimit, concAvail)
+	w.WriteHeader(resp.StatusCode)
+}
+
 func (s *Server) relayResponse(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -1388,6 +1740,7 @@ func (s *Server) relayResponse(
 	startedAt time.Time,
 	concLimit int,
 	concAvail int,
+	committed bool,
 ) {
 	endpoint := spec.Endpoint
 	defer func() { _ = resp.Body.Close() }()
@@ -1395,51 +1748,36 @@ func (s *Server) relayResponse(
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	isSSE := strings.Contains(ct, "text/event-stream")
 
+	if committed && resp.StatusCode >= http.StatusBadRequest {
+		s.relayCommittedUpstreamError(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
+
+		return
+	}
+
 	if isSSE {
-		copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
-		writeRateLimitHeaders(w, concLimit, concAvail)
-		w.WriteHeader(resp.StatusCode)
-		s.relaySSE(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
+		if !committed {
+			relayUncommittedHeaders(w, resp, concLimit, concAvail)
+		}
+		s.relaySSE(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt, committed)
 
 		return
 	}
 
 	if !strings.Contains(ct, "json") {
-		copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
-		writeRateLimitHeaders(w, concLimit, concAvail)
-		w.WriteHeader(resp.StatusCode)
-		s.relayPassthrough(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt)
+		if !committed {
+			relayUncommittedHeaders(w, resp, concLimit, concAvail)
+		}
+		s.relayPassthrough(w, r, resp, target, cl, listener, spec, model, runtimeState, lease, startedAt, committed)
 
 		return
 	}
 
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, s.cfg.MaxBodyBytes+1))
 	if readErr != nil {
+		status, reason, msg, writeResp := classifyReadError(r, readErr, s.logger, cl, model, endpoint)
 		now := time.Now()
 		dur := now.Sub(startedAt)
 		leaseDur := leaseDurationSince(lease, now)
-		status := http.StatusBadGateway
-		reason := "upstream_error"
-		msg := "failed reading upstream response"
-		writeResp := true
-		switch {
-		case errors.Is(readErr, context.Canceled) && r.Context().Err() != nil:
-			status = 499
-			reason = "client_canceled"
-			writeResp = false
-		case errors.Is(readErr, context.Canceled):
-			status = http.StatusServiceUnavailable
-			reason = "request_canceled"
-			msg = "an admin canceled the request"
-		default:
-			s.logger.Error("failed reading upstream response body",
-				"user", cl.userName,
-				"client", cl.id,
-				"model", model,
-				"endpoint", string(endpoint),
-				"error", readErr,
-			)
-		}
 		s.recordRequest(cl, activity.Record{
 			Upstream:      target.id,
 			Listener:      listener,
@@ -1449,6 +1787,7 @@ func (s *Server) relayResponse(
 			Model:         model,
 			Endpoint:      string(endpoint),
 			Kind:          spec.Kind,
+			Stream:        committed,
 			Status:        status,
 			Reason:        reason,
 			RuntimeState:  runtimeState,
@@ -1456,7 +1795,11 @@ func (s *Server) relayResponse(
 			LeaseDuration: leaseDur,
 		})
 		if writeResp {
-			writeError(w, r, status, reason, msg, reason == "request_canceled")
+			if committed {
+				writeCommittedError(w, r, status, reason, msg)
+			} else {
+				writeError(w, r, status, reason, msg, reason == "request_canceled")
+			}
 		}
 
 		return
@@ -1482,27 +1825,42 @@ func (s *Server) relayResponse(
 			Model:         model,
 			Endpoint:      string(endpoint),
 			Kind:          spec.Kind,
+			Stream:        committed,
 			Status:        http.StatusBadGateway,
 			Reason:        "upstream_response_too_large",
 			RuntimeState:  runtimeState,
 			Duration:      dur,
 			LeaseDuration: leaseDur,
 		})
-		writeError(w, r, http.StatusBadGateway, "upstream_response_too_large", "upstream response too large", false)
+		if committed {
+			writeCommittedError(
+				w,
+				r,
+				http.StatusBadGateway,
+				"upstream_response_too_large",
+				"upstream response too large",
+			)
+		} else {
+			writeError(w, r, http.StatusBadGateway, "upstream_response_too_large", "upstream response too large", false)
+		}
 
 		return
 	}
 
 	// OpenRouter can fail after it has sent the status.
 	failedLate := resp.StatusCode == http.StatusOK && usage.HasError(respBody)
-	if target.hasAccount() && (failedLate || resp.StatusCode >= http.StatusBadRequest) {
-		respBody = withoutAccountID(respBody)
+	if committed && failedLate {
+		s.recordCommittedFailedLate(
+			w, r, cl, target, listener, spec, model, runtimeState, lease, startedAt, endpoint, respBody,
+		)
+
+		return
 	}
-	copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
-	w.Header().Del("Content-Length")
-	writeRateLimitHeaders(w, concLimit, concAvail)
+	respBody = scrubFailedLateBody(target, resp, failedLate, respBody)
+	if !committed {
+		relayBufferedHeaders(w, resp, concLimit, concAvail)
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
-	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(respBody)
 
 	status := resp.StatusCode
@@ -1527,6 +1885,7 @@ func (s *Server) relayResponse(
 		Model:           model,
 		Endpoint:        string(endpoint),
 		Kind:            spec.Kind,
+		Stream:          committed,
 		Status:          status,
 		Reason:          recReason,
 		RuntimeState:    runtimeState,
@@ -1566,6 +1925,24 @@ func (s *Server) relayResponse(
 		"output_tokens", sum.OutputTokens,
 		"duration_ms", int64(durSec*1000),
 	)
+}
+
+// scrubFailedLateBody removes account identifiers from a buffered
+// upstream body when the upstream has an account.
+func scrubFailedLateBody(target *upstreamTarget, resp *http.Response, failedLate bool, respBody []byte) []byte {
+	if target.hasAccount() && (failedLate || resp.StatusCode >= http.StatusBadRequest) {
+		return withoutAccountID(respBody)
+	}
+	return respBody
+}
+
+// relayBufferedHeaders copies headers for a buffered (non-streaming)
+// upstream response and commits its status.
+func relayBufferedHeaders(w http.ResponseWriter, resp *http.Response, concLimit, concAvail int) {
+	copySelectedHeaders(w.Header(), resp.Header, responseHeaders)
+	w.Header().Del("Content-Length")
+	writeRateLimitHeaders(w, concLimit, concAvail)
+	w.WriteHeader(resp.StatusCode)
 }
 
 // logLevel is lower for token counts, because clients send many of them at once.
@@ -1692,6 +2069,7 @@ func (s *Server) relayPassthrough(
 	runtimeState string,
 	lease *policy.Lease,
 	startedAt time.Time,
+	committed bool,
 ) {
 	rc := http.NewResponseController(w)
 	buf := make([]byte, streamBufSize)
@@ -1739,6 +2117,7 @@ func (s *Server) relayPassthrough(
 		Model:         model,
 		Endpoint:      string(spec.Endpoint),
 		Kind:          spec.Kind,
+		Stream:        committed,
 		Status:        status,
 		Reason:        errReason,
 		RuntimeState:  runtimeState,
@@ -1746,6 +2125,11 @@ func (s *Server) relayPassthrough(
 		LeaseDuration: leaseDurationSince(lease, now),
 	})
 	if upstreamErr != nil {
+		if committed {
+			writeCommittedUpstreamReadError(w, r, status, errReason)
+
+			return
+		}
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -1762,6 +2146,7 @@ func (s *Server) relaySSE(
 	runtimeState string,
 	lease *policy.Lease,
 	startedAt time.Time,
+	committed bool,
 ) {
 	endpoint := spec.Endpoint
 	rc := http.NewResponseController(w)
@@ -1845,6 +2230,11 @@ func (s *Server) relaySSE(
 		OutputTokens:    sum.OutputTokens,
 	})
 	if upstreamErr != nil {
+		if committed {
+			writeCommittedUpstreamReadError(w, r, status, errReason)
+
+			return
+		}
 		if errReason == "stream_interrupted" {
 			s.logger.Error("upstream SSE stream interrupted",
 				"user", cl.userName,
@@ -1887,6 +2277,56 @@ func (s *Server) relaySSE(
 		"ttft_ms", int64(ttftSec*1000),
 		"duration_ms", int64(durSec*1000),
 	)
+}
+
+// recordCommittedFailedLate records a late upstream HTTP-200 JSON error
+// and reports it as an SSE error event on an already committed 200.
+func (s *Server) recordCommittedFailedLate(
+	w http.ResponseWriter, r *http.Request, cl clientEntry, target *upstreamTarget,
+	listener activity.Listener, spec routeSpec, model, runtimeState string,
+	lease *policy.Lease, startedAt time.Time, endpoint usage.Endpoint, respBody []byte,
+) {
+	sum := usage.ParseJSONUsage(endpoint, respBody)
+	now := time.Now()
+	s.recordRequest(cl, activity.Record{
+		Upstream:        target.id,
+		Listener:        listener,
+		UserID:          cl.userID,
+		UserName:        cl.userName,
+		ClientID:        cl.id,
+		Model:           model,
+		Endpoint:        string(endpoint),
+		Kind:            spec.Kind,
+		Stream:          true,
+		Status:          http.StatusBadGateway,
+		Reason:          activity.ClassifyHTTPStatusReason(http.StatusBadGateway),
+		RuntimeState:    runtimeState,
+		Duration:        now.Sub(startedAt),
+		LeaseDuration:   leaseDurationSince(lease, now),
+		HasUsage:        sum.HasUsage,
+		InputTokens:     sum.InputTokens,
+		CacheReadTokens: sum.CacheReadTokens,
+		OutputTokens:    sum.OutputTokens,
+	})
+	writeCommittedError(w, r, http.StatusBadGateway,
+		activity.ClassifyHTTPStatusReason(http.StatusBadGateway), "upstream reported an error")
+}
+
+// writeCommittedUpstreamReadError reports an interrupted upstream body
+// as an SSE error event on an already committed 200. A client cancel
+// (499) writes nothing, as with the other committed error paths.
+func writeCommittedUpstreamReadError(w http.ResponseWriter, r *http.Request, status int, reason string) {
+	if status == 499 {
+		return
+	}
+	msg := "failed reading upstream response"
+	switch reason {
+	case "request_canceled":
+		msg = "an admin canceled the request"
+	case "stream_interrupted":
+		msg = "upstream stream interrupted"
+	}
+	writeCommittedError(w, r, status, reason, msg)
 }
 
 func classifySSEOutcome(respStatus int, reqCtxErr, writeErr, upstreamErr error, streamErr bool) (int, string) {
