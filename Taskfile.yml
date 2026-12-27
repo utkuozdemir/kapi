@@ -119,10 +119,30 @@ tasks:
     cmds:
       - |
         set -euo pipefail
+        # kubeconform downloads the schemas from the network. Cache them across
+        # fixtures and retry a failed run, so one transient download failure
+        # (for example a CRD schema) does not fail the check. A manifest which
+        # does not validate still fails after the last attempt.
+        work=$(mktemp -d)
+        mkdir -p "$work/cache"
+        trap 'rm -rf "$work"' EXIT
         for f in charts/kapi/ci/*.yaml examples/helm-values.yaml; do
           echo "==> helm lint/template $f"
           helm lint --strict charts/kapi -f "$f"
-          helm template kapi charts/kapi -f "$f" | kubeconform -strict -summary \
-            -schema-location default \
-            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{`{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}`}}.json'
+          helm template kapi charts/kapi -f "$f" > "$work/rendered.yaml"
+          attempt=1
+          while :; do
+            if kubeconform -strict -summary -cache "$work/cache" \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{`{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}`}}.json' \
+              "$work/rendered.yaml"; then
+              break
+            fi
+            if (( attempt >= 3 )); then
+              exit 1
+            fi
+            echo "==> kubeconform failed for $f, retry $((attempt + 1))/3"
+            sleep $((attempt * 5))
+            attempt=$((attempt + 1))
+          done
         done
