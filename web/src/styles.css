@@ -613,6 +613,25 @@ table.data tbody tr.row-focused td {
   color: var(--text);
 }
 
+.status-link {
+  margin-right: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.status-link:hover {
+  text-decoration: underline;
+}
+
+.status-access {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .status-reason {
   font-size: 12px;
   color: var(--muted);
@@ -1569,22 +1588,31 @@ table.users-table tbody td {
   min-width: 800px;
 }
 
+.live-requests {
+  min-width: 860px;
+}
+
 @media (max-width: 640px) {
-  table.my-requests {
+  table.my-requests,
+  table.live-requests {
     display: block;
     min-width: 0;
   }
 
   table.my-requests thead,
-  table.my-requests colgroup {
+  table.live-requests thead,
+  table.my-requests colgroup,
+  table.live-requests colgroup {
     display: none;
   }
 
-  table.my-requests tbody {
+  table.my-requests tbody,
+  table.live-requests tbody {
     display: block;
   }
 
-  table.my-requests tr {
+  table.my-requests tr,
+  table.live-requests tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
@@ -1592,7 +1620,8 @@ table.users-table tbody td {
     border-bottom: 1px solid var(--line-subtle);
   }
 
-  table.data.my-requests td {
+  table.data.my-requests td,
+  table.data.live-requests td {
     padding: 2px 12px;
     border: 0;
   }
@@ -1609,6 +1638,27 @@ table.users-table tbody td {
   table.my-requests td:nth-child(5) {
     grid-column: 2;
     grid-row: 3;
+  }
+
+  table.live-requests td:nth-child(2),
+  table.live-requests td:nth-child(3),
+  table.live-requests td:nth-child(4) {
+    grid-column: 1;
+  }
+
+  table.live-requests td:nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  table.live-requests td:nth-child(5) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  table.live-requests td:nth-child(6) {
+    grid-column: 2;
+    grid-row: 3 / span 2;
   }
 }
 
@@ -2880,36 +2930,6 @@ table.data tbody tr.upstream-detail-row:hover td {
   border-color: rgba(210, 153, 34, 0.35);
 }
 
-.capacity-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--bg-soft);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.2;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 120ms ease, background 120ms ease;
-}
-
-.capacity-trigger:hover {
-  border-color: var(--muted);
-}
-
-.capacity-trigger.active {
-  border-color: rgba(88, 166, 255, 0.45);
-}
-
-.capacity-trigger.queued {
-  border-color: rgba(210, 153, 34, 0.45);
-}
-
 .capacity-chevron {
   font-size: 11px;
   color: var(--muted);
@@ -2922,17 +2942,6 @@ table.data tbody tr.upstream-detail-row:hover td {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.capacity-head {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.capacity-now {
-  font-size: 11.5px;
-  color: var(--muted);
 }
 
 .capacity-label-row {
@@ -2974,42 +2983,11 @@ table.data tbody tr.upstream-detail-row:hover td {
   font-weight: 600;
 }
 
-.capacity-stepper {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-.capacity-num-input {
-  width: 72px;
-  text-align: center;
-}
-
-.capacity-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .capacity-hint {
   font-size: 11.5px;
   line-height: 1.4;
   color: var(--muted);
   margin-top: 2px;
-}
-
-.capacity-queue-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.capacity-queue-grid label {
-  display: block;
-  margin-bottom: 4px;
 }
 
 .capacity-note {
@@ -3025,21 +3003,6 @@ table.data tbody tr.upstream-detail-row:hover td {
 
 .capacity-note p {
   margin: 0;
-}
-
-.capacity-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.capacity-actions-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
 }
 
 /* Live hover cards */

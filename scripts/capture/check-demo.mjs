@@ -30,10 +30,13 @@ try {
   })
   await page.goto(`http://127.0.0.1:${server.address().port}/kapi/users`)
   await page.getByRole('cell', { name: 'Carol' }).first().waitFor({ timeout: 60_000 })
-  await page.getByRole('link', { name: 'Overview' }).or(page.getByRole('button', { name: 'Overview' })).first().click()
+  const open = (tab) =>
+    page.getByRole('link', { name: tab }).or(page.getByRole('button', { name: tab })).first().click()
+  await open('Overview')
   await page.getByText('Live requests').first().waitFor({ timeout: 10_000 })
-  for (const pool of ['Mac Studio', 'DGX Spark', 'OpenRouter']) {
-    await page.getByText(pool, { exact: true }).first().waitFor({ timeout: 10_000 })
+  await open(/^Upstreams/)
+  for (const pool of ['mac_studio', 'dgx_spark', 'openrouter']) {
+    await page.locator(`#pool-${pool}`).waitFor({ timeout: 10_000 })
   }
   if (!process.exitCode) console.log('the demo works')
 } finally {

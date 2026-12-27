@@ -157,7 +157,10 @@ export function PortalOverviewView({
   const showUpstreamCol = status.upstreams.length > 1
   const { access: ownAccess } = overallAccess({ pause: status.me.pause, pools: status.pools })
   const heldPools = status.pools.filter((p) => p.access === 'waiting').map((p) => p.name)
-  // Several pools can have different levels, and the pool cards show them.
+  const levels = status.pools.flatMap((p) =>
+    p.access_level ? [`${accessLevelLabel(p.access_level.level)} on ${p.name}`] : [],
+  )
+  // Several pools can have different levels, so the badge has the level only when there is one pool.
   const onlyPool = status.pools.length === 1 ? status.pools[0] : undefined
   const shownAccess = ownAccess === 'allowed' && onlyPool ? onlyPool.access : ownAccess
   const noModels = status.models.length === 0
@@ -344,8 +347,8 @@ export function PortalOverviewView({
                   ? 'An admin can turn models on for you'
                 : heldPools.length > 0
                   ? `On hold in ${heldPools.join(', ')}`
-                  : status.pools.some((p) => p.access_level)
-                  ? 'Level set by an admin'
+                  : levels.length > 0
+                  ? onlyPool ? 'Level set by an admin' : levels.join(', ')
                   : 'Users share kapi equally'}
           </div>
         </div>

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 
-import { accessLevelLabel, accessLevelTone, isRaised, type AccessLevel } from '../accessLevels'
 import { formatClockWithRemaining, formatTokens, waitReasonLabel } from '../format'
 import { overallAccess, runningRequests, slotsLabel } from '../pools'
 import { READ_ONLY_TITLE, usePortal } from '../portal'
 import type { MemberStatus } from '../portalApi'
+import { memberAccessText } from '../statusLine'
 import { InfoTip } from './InfoTip'
 import { exhaustedBudgetSummary } from '../budgets'
 
@@ -13,19 +13,6 @@ interface PortalStatusStripProps {
   nowMs: number
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
   onNavigate: (to: string) => void
-}
-
-function ownLevelEffect(level: AccessLevel): string {
-  switch (level) {
-    case 'low':
-      return 'Your requests can wait longer while others use kapi.'
-    case 'exclusive':
-      return 'Only you can start requests.'
-    case 'top':
-      return 'Your requests have priority.'
-    default:
-      return 'Your model stays loaded between requests, even when memory is short.'
-  }
 }
 
 export function PortalStatusStrip({ status, nowMs, onNotify, onNavigate }: PortalStatusStripProps) {
@@ -44,9 +31,11 @@ export function PortalStatusStrip({ status, nowMs, onNotify, onNavigate }: Porta
   const { pools } = status
   const running = runningRequests(pools)
   const own = overallAccess({ pause: status.me.pause, pools })
+  const someHeld = pools.some((p) => p.access === 'waiting')
   const isBlockedNow =
     status.maintenance.enabled ||
     own.access !== 'allowed' ||
+    someHeld ||
     Boolean(exhaustedBudgetSummary(status.me.budgets))
 
   const prevBlockedRef = useRef(isBlockedNow)
@@ -129,7 +118,6 @@ export function PortalStatusStrip({ status, nowMs, onNotify, onNavigate }: Porta
   }
 
   const isMultiPool = pools.length > 1
-  const access = isMultiPool ? undefined : pools[0]?.access_level
   const maint = status.maintenance
   const me = status.me
   const exhaustedBudget = exhaustedBudgetSummary(me.budgets)
@@ -174,16 +162,12 @@ export function PortalStatusStrip({ status, nowMs, onNotify, onNavigate }: Porta
     badgeTone = 'warn'
     badgeText = 'NO MODELS'
     detail = 'You cannot use a model yet. An admin can turn models on for you.'
-  } else if (isMultiPool) {
-    const openPools = pools.filter((p) => p.available).length
-    badgeText = `${openPools}/${pools.length} POOLS OPEN`
-    detail = openPools === pools.length ? detail : 'Models in the other pools have to wait.'
-  } else if (access) {
-    stateClass = access.level === 'exclusive' ? 'state-exclusive' : isRaised(access.level) ? 'state-auto' : 'state-open'
-    badgeTone = accessLevelTone(access.level)
-    badgeText = `${accessLevelLabel(access.level).toUpperCase()} ACCESS`
-    const until = access.until ? ` Until ${formatClockWithRemaining(access.until, nowMs)} at the latest.` : ''
-    detail = `${ownLevelEffect(access.level)}${until}`
+  } else {
+    detail = memberAccessText(pools, nowMs)
+    if (someHeld) {
+      badgeTone = 'warn'
+      badgeText = 'PARTLY ON HOLD'
+    }
   }
 
   const waiting = status.queue ?? []
@@ -199,61 +183,6 @@ export function PortalStatusStrip({ status, nowMs, onNotify, onNavigate }: Porta
       : 'Requests which are running now.'
 
   return (
-    <>
-    {isMultiPool && (
-      <section class="panel" aria-label="Resource pools" style={{ marginBottom: '0.75rem' }}>
-        <div class="panel-head">
-          <h2 class="panel-title">Pools <span class="tab-count num">{pools.length}</span></h2>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.6rem', padding: '0.75rem' }}>
-          {pools.map((g) => {
-            const gLevel = g.access_level?.level
-            let gTone = 'ok'
-            let gBadge = 'OPEN'
-            if (!g.available) {
-              gTone = g.access === 'paused' ? 'fail' : 'warn'
-              gBadge =
-                g.status === 'maintenance'
-                  ? 'MAINTENANCE'
-                  : g.access === 'paused'
-                    ? 'PAUSED'
-                    : g.status === 'budget_exhausted'
-                      ? 'BUDGET EXCEEDED'
-                      : 'ON HOLD'
-            } else if (gLevel) {
-              gTone = accessLevelTone(gLevel)
-              gBadge = accessLevelLabel(gLevel).toUpperCase()
-            }
-            const gSlotsBase = slotsLabel(g.concurrency)
-            const gSlots =
-              (g.queued_requests ?? 0) > 0 ? `${gSlotsBase} · ${g.queued_requests} queued` : gSlotsBase
-            return (
-              <div
-                key={g.id}
-                style={{
-                  border: '1px solid var(--border)',
-                  borderRadius: '6px',
-                  padding: '0.55rem 0.7rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.35rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
-                  <strong style={{ fontSize: '0.88rem' }}>{g.name}</strong>
-                  <span class={`badge ${gTone}`}>{gBadge}</span>
-                </div>
-                <div class="muted num" style={{ fontSize: '0.78rem' }}>
-                  {gSlots}
-                  {g.access_level?.until ? ` · until ${formatClockWithRemaining(g.access_level.until, nowMs)}` : ''}
-                </div>
-                {g.reason && <div class="muted" style={{ fontSize: '0.76rem' }}>{g.reason}</div>}
-              </div>
-            )
-          })}
-        </div>
-      </section>
-    )}
     <section class={`status-strip ${stateClass}`} aria-label="Operational status">
       <div class="status-main">
         <span class={`badge ${badgeTone}`}>{badgeText}</span>
@@ -312,6 +241,5 @@ export function PortalStatusStrip({ status, nowMs, onNotify, onNavigate }: Porta
         )}
       </div>
     </section>
-    </>
   )
 }

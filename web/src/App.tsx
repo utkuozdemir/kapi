@@ -303,7 +303,7 @@ function AdminApp() {
         onViewAs={viewAs}
       />
       {status.upstreams.length > 0 && (
-        <StatusStrip status={status} config={config} nowMs={nowMs} onRefresh={refresh} onNotify={notify} onNavigate={navigate} />
+        <StatusStrip status={status} nowMs={nowMs} onRefresh={refresh} onNotify={notify} onNavigate={navigate} />
       )}
       <Tabs
         active={route.path}
