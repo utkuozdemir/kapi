@@ -1,3 +1,7 @@
+[files]
+# hex code ranges in the font unicode-range declarations, not words
+extend-exclude = ["web/src/fonts.css"]
+
 [default.extend-words]
 # short for usage error and URL error
 ue = "ue"
