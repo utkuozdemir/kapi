@@ -41,6 +41,7 @@ function toPalette(from, to) {
 async function open(page, path) {
   await page.goto(`http://${admin}${path}`)
   await page.waitForLoadState('networkidle')
+  await page.evaluate(() => document.fonts.ready) // bundled fonts, so pictures do not use the fallback font
   await page.addStyleTag({ content: '.footer { display: none }' }) // it shows the version of a local build
   await sleep(1500) // chart animations
 }

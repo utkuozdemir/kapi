@@ -78,11 +78,25 @@ interface ChartProps {
   ariaLabel?: string
 }
 
+const FONT_FAMILY = '"Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+
+function applyOption(instance: echarts.ECharts, option: ECOption): void {
+  // Canvas text does not inherit the page font, so set the same stack explicitly.
+  // ECOption does not declare the global textStyle, so read it through a narrow view.
+  const ownTextStyle = (option as ECOption & { textStyle?: Record<string, string | number> }).textStyle
+  instance.setOption(
+    { ...option, textStyle: { fontFamily: FONT_FAMILY, ...ownTextStyle } },
+    { notMerge: true, lazyUpdate: true },
+  )
+}
+
 export function Chart({ option, height = 240, onClick, ariaLabel }: ChartProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
   const clickRef = useRef(onClick)
   clickRef.current = onClick
+  const optionRef = useRef(option)
+  optionRef.current = option
 
   useEffect(() => {
     const el = hostRef.current
@@ -90,49 +104,53 @@ export function Chart({ option, height = 240, onClick, ariaLabel }: ChartProps) 
       return
     }
 
-    const instance = echarts.init(el, undefined, { renderer: 'canvas' })
-    chartRef.current = instance
+    let disposed = false
+    let instance: echarts.ECharts | null = null
+    let ro: ResizeObserver | null = null
 
-    instance.on('click', (raw) => {
-      if (clickRef.current) {
-        clickRef.current({
-          name: raw.name,
-          seriesName: raw.seriesName ?? '',
-          dataIndex: typeof raw.dataIndex === 'number' ? raw.dataIndex : -1,
-          value: raw.value,
+    // Canvas text does not inherit the page font, so wait for Inter before the
+    // first draw, otherwise labels render in the fallback font and stay that way.
+    void document.fonts
+      .load('12px "Inter Variable"')
+      .catch(() => undefined)
+      .then(() => {
+        if (disposed || !el.isConnected) {
+          return
+        }
+        instance = echarts.init(el, undefined, { renderer: 'canvas' })
+        chartRef.current = instance
+
+        instance.on('click', (raw) => {
+          if (clickRef.current) {
+            clickRef.current({
+              name: raw.name,
+              seriesName: raw.seriesName ?? '',
+              dataIndex: typeof raw.dataIndex === 'number' ? raw.dataIndex : -1,
+              value: raw.value,
+            })
+          }
         })
-      }
-    })
 
-    const ro = new ResizeObserver(() => {
-      instance.resize()
-    })
-    ro.observe(el)
+        ro = new ResizeObserver(() => {
+          instance?.resize()
+        })
+        ro.observe(el)
+
+        applyOption(instance, optionRef.current)
+      })
 
     return () => {
-      ro.disconnect()
-      instance.dispose()
+      disposed = true
+      ro?.disconnect()
+      instance?.dispose()
       chartRef.current = null
     }
   }, [])
 
   useEffect(() => {
-    const instance = chartRef.current
-    if (!instance) {
-      return
+    if (chartRef.current) {
+      applyOption(chartRef.current, option)
     }
-    // Canvas text does not inherit the page font, so set the same stack explicitly.
-    const ownTextStyle = (option as unknown as { textStyle?: Record<string, string | number> }).textStyle
-    instance.setOption(
-      {
-        ...option,
-        textStyle: {
-          fontFamily: '"Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-          ...ownTextStyle,
-        },
-      },
-      { notMerge: true, lazyUpdate: true },
-    )
   }, [option])
 
   return (
