@@ -66,6 +66,30 @@ func (e ActivityEventListener) Valid() bool {
 	}
 }
 
+// Defines values for BlockerState.
+const (
+	Kept    BlockerState = "kept"
+	Next    BlockerState = "next"
+	Recent  BlockerState = "recent"
+	Running BlockerState = "running"
+)
+
+// Valid indicates whether the value is a known member of the BlockerState enum.
+func (e BlockerState) Valid() bool {
+	switch e {
+	case Kept:
+		return true
+	case Next:
+		return true
+	case Recent:
+		return true
+	case Running:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConfigMCPRole.
 const (
 	ConfigMCPRoleAdmin    ConfigMCPRole = "admin"
@@ -544,6 +568,23 @@ type ActivityPage struct {
 	// Total Total events retained.
 	Total int `json:"total"`
 }
+
+// Blocker defines model for Blocker.
+type Blocker struct {
+	Model string `json:"model"`
+
+	// State `running` means that a request for the model is running, `recent` that the last one ended less than 10
+	// seconds ago, `kept` that the model is idle but stays in memory because the user has a higher access level,
+	// `next` that the request of this user goes first.
+	State    BlockerState `json:"state"`
+	User     ID           `json:"user"`
+	UserName string       `json:"user_name"`
+}
+
+// BlockerState `running` means that a request for the model is running, `recent` that the last one ended less than 10
+// seconds ago, `kept` that the model is idle but stays in memory because the user has a higher access level,
+// `next` that the request of this user goes first.
+type BlockerState string
 
 // BudgetEnforcementRequest defines model for BudgetEnforcementRequest.
 type BudgetEnforcementRequest struct {
@@ -1059,11 +1100,17 @@ type PoolStatus struct {
 
 // QueuedRequest defines model for QueuedRequest.
 type QueuedRequest struct {
-	Client   string    `json:"client"`
-	Id       int64     `json:"id"`
-	Model    string    `json:"model"`
-	Pool     ID        `json:"pool"`
-	QueuedAt time.Time `json:"queued_at"`
+	// Blockers The users and models for which the request waits. Only with the reason `memory`.
+	Blockers *[]Blocker `json:"blockers,omitempty"`
+	Client   string     `json:"client"`
+
+	// GoesFirstAt When the request goes before those of higher access levels, after half of the longest wait. Omitted while it
+	// waits for the end of exclusive access, and when `timeout_at` is earlier.
+	GoesFirstAt *time.Time `json:"goes_first_at,omitempty"`
+	Id          int64      `json:"id"`
+	Model       string     `json:"model"`
+	Pool        ID         `json:"pool"`
+	QueuedAt    time.Time  `json:"queued_at"`
 
 	// Reason `memory` means that the model does not fit into memory beside the models in use, `slot` that all slots for
 	// parallel requests of the user or of the pool are taken, `exclusive` that another user has exclusive access.

@@ -44,7 +44,10 @@ type queueWaiter struct {
 	canWait   bool
 	runAlone  bool // the upstream rejected the first attempt, so nothing else can run beside this one
 	reason    WaitReason
+	blockers  []Blocker // only while it waits for memory
 	ch        chan admitResult
+
+	goesFirstAt time.Time // see overdueAt, zero while it waits for the end of exclusive access
 }
 
 func (e *Engine) recordPoolDurationLocked(poolID string, elapsed float64) {

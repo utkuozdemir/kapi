@@ -109,6 +109,33 @@ func (e MemberPoolStatusAccess) Valid() bool {
 	}
 }
 
+// Defines values for MemberQueuedRequestBlockedBy.
+const (
+	Kept    MemberQueuedRequestBlockedBy = "kept"
+	Next    MemberQueuedRequestBlockedBy = "next"
+	Own     MemberQueuedRequestBlockedBy = "own"
+	Recent  MemberQueuedRequestBlockedBy = "recent"
+	Running MemberQueuedRequestBlockedBy = "running"
+)
+
+// Valid indicates whether the value is a known member of the MemberQueuedRequestBlockedBy enum.
+func (e MemberQueuedRequestBlockedBy) Valid() bool {
+	switch e {
+	case Kept:
+		return true
+	case Next:
+		return true
+	case Own:
+		return true
+	case Recent:
+		return true
+	case Running:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MemberQueuedRequestReason.
 const (
 	MemberQueuedRequestReasonExclusive MemberQueuedRequestReason = "exclusive"
@@ -557,11 +584,20 @@ type MemberPoolStatusAccess string
 
 // MemberQueuedRequest defines model for MemberQueuedRequest.
 type MemberQueuedRequest struct {
-	Client   string    `json:"client"`
-	Id       int64     `json:"id"`
-	Model    string    `json:"model"`
-	Pool     ID        `json:"pool"`
-	QueuedAt time.Time `json:"queued_at"`
+	// BlockedBy For what the request waits, only with the reason `memory`. `own` means other requests of the caller. All
+	// others are about another user, who stays anonymous: `running` means that their model is in use, `recent`
+	// that it was in use a few seconds ago, `kept` that it is idle but stays in memory because of their higher
+	// access level, `next` that their request goes first.
+	BlockedBy *MemberQueuedRequestBlockedBy `json:"blocked_by,omitempty"`
+	Client    string                        `json:"client"`
+
+	// GoesFirstAt When the request goes before those of higher access levels, after half of the longest wait. Omitted while it
+	// waits for the end of exclusive access, and when `timeout_at` is earlier.
+	GoesFirstAt *time.Time `json:"goes_first_at,omitempty"`
+	Id          int64      `json:"id"`
+	Model       string     `json:"model"`
+	Pool        ID         `json:"pool"`
+	QueuedAt    time.Time  `json:"queued_at"`
 
 	// Reason `memory` means that the model does not fit into memory beside the models in use, `slot` that all slots for
 	// parallel requests are taken, `exclusive` that another user has exclusive access.
@@ -570,6 +606,12 @@ type MemberQueuedRequest struct {
 	// TimeoutAt When the request is rejected if it could not start until then.
 	TimeoutAt time.Time `json:"timeout_at"`
 }
+
+// MemberQueuedRequestBlockedBy For what the request waits, only with the reason `memory`. `own` means other requests of the caller. All
+// others are about another user, who stays anonymous: `running` means that their model is in use, `recent`
+// that it was in use a few seconds ago, `kept` that it is idle but stays in memory because of their higher
+// access level, `next` that their request goes first.
+type MemberQueuedRequestBlockedBy string
 
 // MemberQueuedRequestReason `memory` means that the model does not fit into memory beside the models in use, `slot` that all slots for
 // parallel requests are taken, `exclusive` that another user has exclusive access.

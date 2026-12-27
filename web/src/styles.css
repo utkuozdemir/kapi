@@ -1398,6 +1398,11 @@ table.users-table tbody td {
   cursor: help;
 }
 
+.wait-blocker {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Holds & alerts strip */
 .holds-strip {
   display: flex;

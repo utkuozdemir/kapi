@@ -1006,6 +1006,60 @@ func TestPortalShowsOnlyOwnWaitingRequests(t *testing.T) {
 	require.Equal(t, "request_canceled", (<-denied).Reason)
 }
 
+func TestPortalTellsWhyARequestWaitsWithoutNames(t *testing.T) {
+	t.Parallel()
+
+	const otherModel = "mac/other-model-canary"
+	f := newPortalFixture(t)
+	require.NoError(t, f.eng.SetPoolCapacity("mac", 0, new(time.Minute)))
+	limit := int64(100)
+	f.eng.UpdateDiscoveredModels([]string{portalMemberModelID, otherModel})
+	_, memberModel, _ := strings.Cut(portalMemberModelID, "/")
+	f.eng.RecordUpstreamRuntime("mac", policy.UpstreamRuntime{
+		MemoryLimitBytes: &limit,
+		Models: map[string]policy.ModelRuntime{
+			memberModel:          {SizeBytes: new(int64(60))},
+			"other-model-canary": {SizeBytes: new(int64(60))},
+		},
+	})
+	require.NoError(t, f.eng.SetAccessLevel("mac", "alice", policy.AccessLevelHigh, time.Hour))
+	dec, lease := f.eng.Admit("alice", portalAliceClientCanary, otherModel, func() {})
+	require.True(t, dec.Allowed, dec.Message)
+
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	wg.Go(func() {
+		_, _ = f.eng.AdmitWait(ctx, "bob", "bob_cli", portalMemberModelID, func() {}, policy.AdmitOptions{})
+	})
+	require.Eventually(
+		t,
+		func() bool { return len(f.eng.Snapshot().QueuedRequests) == 1 },
+		time.Second,
+		time.Millisecond,
+	)
+
+	check := func(want portalapi.MemberQueuedRequestBlockedBy) {
+		t.Helper()
+		rec := doReq(f.trustedH, http.MethodGet, "/api/v1/me/status", portalBobIdentity, "", nil)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var st portalapi.MemberStatus
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &st))
+		require.NotNil(t, st.Queue)
+		require.Equal(t, want, *(*st.Queue)[0].BlockedBy)
+		var raw struct {
+			Queue json.RawMessage `json:"queue"` // with fields which the type does not know
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+		require.NotContains(t, strings.ToLower(string(raw.Queue)), "alice")
+		require.NotContains(t, rec.Body.String(), "other-model-canary")
+	}
+	check(portalapi.Running)
+	lease.Release()
+	check(portalapi.Kept)
+}
+
 func TestViewAsClientOfProvisionedUser(t *testing.T) {
 	cfg := config.Default()
 	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:1"}}

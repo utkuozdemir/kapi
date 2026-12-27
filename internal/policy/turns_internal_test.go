@@ -133,6 +133,82 @@ func (t *turnsTest) reason(r *testRequest) WaitReason {
 	return ""
 }
 
+func (t *turnsTest) blockers(r *testRequest) []Blocker {
+	t.Helper()
+	for _, q := range t.eng.Snapshot().QueuedRequests {
+		if q.UserID == r.user && q.Model == r.model && q.QueuedAt.Equal(r.sentAt) {
+			return q.Blockers
+		}
+	}
+	t.Fatalf("the request of %s for %s does not wait", r.user, r.model)
+
+	return nil
+}
+
+func TestBlockersOfAWaitingRequest(t *testing.T) {
+	runTurnsTest(t, 0, func(t *turnsTest) {
+		t.setLevel("alice", AccessLevelHigh)
+		current := t.send("alice", "mac/big-a")
+		waiting := t.send("bob", "mac/big-b")
+		blocker := Blocker{UserID: "alice", UserName: "alice", Model: "mac/big-a", State: BlockerRunning}
+		require.Equal(t, []Blocker{blocker}, t.blockers(waiting))
+
+		t.finish(current)
+		t.wait(time.Minute)
+		blocker.State = BlockerKept
+		require.Equal(t, []Blocker{blocker}, t.blockers(waiting))
+		require.Equal(t, waiting.sentAt.Add(2*time.Minute), t.eng.Snapshot().QueuedRequests[0].GoesFirstAt)
+
+		t.wait(time.Minute)
+		require.True(t, waiting.running())
+		t.finish(waiting)
+		again := t.send("carol", "mac/mid-a")
+		blocker = Blocker{UserID: "bob", UserName: "bob", Model: "mac/big-b", State: BlockerRecent}
+		require.Equal(t, []Blocker{blocker}, t.blockers(again))
+	})
+}
+
+func TestShortPauseOfANormalUserIsNotKeptAgainstLow(t *testing.T) {
+	runTurnsTest(t, 0, func(t *turnsTest) {
+		t.setLevel("bob", AccessLevelLow)
+		t.finish(t.send("alice", "mac/big-a"))
+		waiting := t.send("bob", "mac/big-b")
+		require.Equal(t, BlockerRecent, t.blockers(waiting)[0].State)
+		t.wait(recentUse)
+		require.True(t, waiting.running())
+	})
+}
+
+func TestBlockerIsTheNextRequest(t *testing.T) {
+	runTurnsTest(t, 0, func(t *turnsTest) {
+		running := t.send("alice", "mac/small")
+		next := t.send("bob", "mac/huge")
+		require.Equal(t, BlockerRunning, t.blockers(next)[0].State)
+
+		// After the turn of alice, the memory is for bob. The model of carol fits beside the running one, but not
+		// beside the next one.
+		t.wait(31 * time.Second)
+		behind := t.send("carol", "mac/tiny")
+		blocker := Blocker{UserID: "bob", UserName: "bob", Model: "mac/huge", State: BlockerNext}
+		require.Equal(t, []Blocker{blocker}, t.blockers(behind))
+		t.finish(running)
+	})
+}
+
+func TestBlockersAreTheRunningAndTheNextRequest(t *testing.T) {
+	runTurnsTest(t, 0, func(t *turnsTest) {
+		running := t.send("alice", "mac/big-a")
+		t.send("bob", "mac/big-b")
+		t.wait(31 * time.Second)
+		behind := t.send("carol", "mac/mid-a")
+		require.Equal(t, []Blocker{
+			{UserID: "alice", UserName: "alice", Model: "mac/big-a", State: BlockerRunning},
+			{UserID: "bob", UserName: "bob", Model: "mac/big-b", State: BlockerNext},
+		}, t.blockers(behind))
+		t.finish(running)
+	})
+}
+
 func TestRequestsStartWhenTheirModelsFit(t *testing.T) {
 	runTurnsTest(t, 0, func(t *turnsTest) {
 		require.True(t, t.send("alice", "mac/big-a").running())
@@ -1075,6 +1151,22 @@ func (t *turnsTest) requireSaneState() {
 		require.LessOrEqual(t, counted, max(limit, t.counted), "a lower limit does not end running requests")
 	}
 	t.counted = counted
+	for _, q := range snap.QueuedRequests {
+		require.Equal(t, q.Reason == WaitForMemory, len(q.Blockers) > 0, "%s: %v", q.Reason, q.Blockers)
+		require.True(t, q.GoesFirstAt.IsZero() || q.GoesFirstAt.Before(q.TimeoutAt))
+		for _, b := range q.Blockers {
+			if b.State == BlockerKept {
+				t.eng.mu.Lock()
+				level := t.eng.userLevelLocked("mac", b.UserID)
+				t.eng.mu.Unlock()
+				require.True(t, level.aboveNormal(), "%v", b)
+			}
+			running := slices.ContainsFunc(snap.ActiveRequestList, func(r ActiveRequestSnapshot) bool {
+				return r.UserID == b.UserID && r.Model == b.Model
+			})
+			require.Equal(t, b.State == BlockerRunning, running && b.State != BlockerNext, "%v", b)
+		}
+	}
 	waitsForOthers := slices.ContainsFunc(snap.QueuedRequests, func(q QueuedRequestSnapshot) bool {
 		return q.Reason != WaitForExclusive
 	})

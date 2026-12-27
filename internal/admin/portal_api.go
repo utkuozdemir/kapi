@@ -493,7 +493,7 @@ func memberQueue(list []policy.QueuedRequestSnapshot, callerID string) *[]portal
 		if q.UserID != callerID {
 			continue
 		}
-		out = append(out, portalapi.MemberQueuedRequest{
+		item := portalapi.MemberQueuedRequest{
 			Id:        int64(q.ID), //nolint:gosec // request IDs are a counter that never reaches 2^63
 			Client:    q.ClientID,
 			Model:     q.Model,
@@ -501,13 +501,37 @@ func memberQueue(list []policy.QueuedRequestSnapshot, callerID string) *[]portal
 			QueuedAt:  q.QueuedAt,
 			TimeoutAt: q.TimeoutAt,
 			Reason:    portalapi.MemberQueuedRequestReason(q.Reason),
-		})
+			BlockedBy: memberBlockedBy(q.Blockers, callerID),
+		}
+		if !q.GoesFirstAt.IsZero() {
+			item.GoesFirstAt = &q.GoesFirstAt
+		}
+		out = append(out, item)
 	}
 	if len(out) == 0 {
 		return nil
 	}
 
 	return &out
+}
+
+// memberBlockedBy tells the caller for what their request waits, without the names, the models or the number of the
+// other users.
+func memberBlockedBy(blockers []policy.Blocker, callerID string) *portalapi.MemberQueuedRequestBlockedBy {
+	if len(blockers) == 0 {
+		return nil
+	}
+	for _, state := range []policy.BlockerState{
+		policy.BlockerKept, policy.BlockerRunning, policy.BlockerRecent, policy.BlockerNext,
+	} {
+		if slices.ContainsFunc(blockers, func(b policy.Blocker) bool {
+			return b.UserID != callerID && b.State == state
+		}) {
+			return new(portalapi.MemberQueuedRequestBlockedBy(state))
+		}
+	}
+
+	return new(portalapi.Own)
 }
 
 func applyMemberPoolAccess(

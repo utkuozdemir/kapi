@@ -141,3 +141,18 @@ The **Upstream** would load a **Model** to count tokens, and this could take the
 ## Addendum (2026-12-24, ADR 0018)
 
 [ADR 0018](0018-pools-upstreams-models-and-names.md) replaces the **Group** with the **Pool**, so `groups.<id>` in this document is now `pools.<id>`. Both memory limits apply when both are known: `pools.<id>.memory` to all **Models** of the **Pool**, and the reported one to the **Models** of the **Upstream**. `kapi_user_access_state` is removed, `kapi_pool_user_access_state` has the values for each **Pool**.
+
+## Addendum (2026-12-27): what a waiting request waits for
+
+"Waiting for memory" alone did not explain a wait, above all when an idle **Model** stays in memory because its **User** has a higher **Access Level**. The scheduler now also records the **Blockers** of each request which waits for memory: the **Users** and their **Models** which are in the way, and why.
+
+| State | Meaning |
+|---|---|
+| `running` | A request for the **Model** is running |
+| `recent` | The last request ended less than 10 seconds ago |
+| `kept` | The **Model** is idle, but its **User** has a higher **Access Level** |
+| `next` | The request of the **User** goes first |
+
+The Control API returns the **Blockers** in `queue[].blockers`. The **Member Portal** gets only one word in `blocked_by`: `own` for the other requests of the caller, or one of the states above. It never gets the names, the **Models** or the number of the other **Users**. Both APIs also return `goes_first_at`, when half of `queue_timeout` is over.
+
+This changes nothing about the order of the requests.

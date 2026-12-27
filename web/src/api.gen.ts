@@ -790,6 +790,26 @@ export interface components {
             /** Format: date-time */
             timeout_at: string;
             reason: components["schemas"]["WaitReason"];
+            /** @description The users and models for which the request waits. Only with the reason `memory`. */
+            blockers?: components["schemas"]["Blocker"][];
+            /**
+             * Format: date-time
+             * @description When the request goes before those of higher access levels, after half of the longest wait. Omitted while it
+             *     waits for the end of exclusive access, and when `timeout_at` is earlier.
+             */
+            goes_first_at?: string;
+        };
+        Blocker: {
+            user: components["schemas"]["ID"];
+            user_name: string;
+            model: string;
+            /**
+             * @description `running` means that a request for the model is running, `recent` that the last one ended less than 10
+             *     seconds ago, `kept` that the model is idle but stays in memory because the user has a higher access level,
+             *     `next` that the request of this user goes first.
+             * @enum {string}
+             */
+            state: "running" | "recent" | "kept" | "next";
         };
         CancelRunningRequestsResponse: {
             canceled: number;
