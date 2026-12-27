@@ -518,6 +518,7 @@ table.data tbody tr.row-focused td {
   gap: 5px;
   height: 26px;
   font-size: 12px;
+  line-height: 1;
   font-weight: 500;
   color: var(--text);
   white-space: nowrap;
