@@ -1,6 +1,7 @@
 // The demo on GitHub Pages: kapi itself runs in the page as WebAssembly, and fetch() calls go to it.
 
 import { basePath } from './base'
+import { REPOSITORY_URL } from './repository'
 
 type KapiFetch = (method: string, path: string, contentType: string, body: string) => Promise<[number, string, string]>
 
@@ -16,7 +17,6 @@ declare global {
   }
 }
 
-const repository = 'https://github.com/utkuozdemir/kapi'
 const kapiPath = /^\/(api\/|metrics$|healthz$)/
 
 export async function startDemo(): Promise<void> {
@@ -43,7 +43,7 @@ export async function startDemo(): Promise<void> {
   bar.innerHTML =
     '<strong>Demo</strong> kapi runs inside this page. The users and the AI server are simulated, ' +
     'so change whatever you like. Reload to start again. ' +
-    `<a href="${repository}">GitHub</a>`
+    `<a href="${REPOSITORY_URL}">GitHub</a>`
 }
 
 function loadScript(src: string): Promise<void> {

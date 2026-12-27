@@ -38,6 +38,7 @@ try {
   for (const pool of ['mac_studio', 'dgx_spark', 'openrouter']) {
     await page.locator(`#pool-${pool}`).waitFor({ timeout: 10_000 })
   }
+  await page.locator('a.github-link[href="https://github.com/utkuozdemir/kapi"]').first().waitFor({ timeout: 10_000 })
   if (!process.exitCode) console.log('the demo works')
 } finally {
   await browser.close()
