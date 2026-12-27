@@ -121,7 +121,18 @@ export function Chart({ option, height = 240, onClick, ariaLabel }: ChartProps) 
     if (!instance) {
       return
     }
-    instance.setOption(option, { notMerge: true, lazyUpdate: true })
+    // Canvas text does not inherit the page font, so set the same stack explicitly.
+    const ownTextStyle = (option as unknown as { textStyle?: Record<string, string | number> }).textStyle
+    instance.setOption(
+      {
+        ...option,
+        textStyle: {
+          fontFamily: '"Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+          ...ownTextStyle,
+        },
+      },
+      { notMerge: true, lazyUpdate: true },
+    )
   }, [option])
 
   return (

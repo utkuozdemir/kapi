@@ -11,6 +11,8 @@
     "generate": "openapi-typescript ../api/openapi.yaml -o src/api.gen.ts && openapi-typescript ../api/portal/openapi.yaml -o src/portal.api.gen.ts"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
     "echarts": "^6.1.0",
     "preact": "^11.3.0"
   },

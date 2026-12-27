@@ -1,5 +1,8 @@
 import { render } from 'preact'
 
+import '@fontsource-variable/inter/wght.css'
+import '@fontsource-variable/jetbrains-mono/wght.css'
+
 import { App } from './App'
 import { openLinksInNewTabs } from './router'
 import './styles.css'
