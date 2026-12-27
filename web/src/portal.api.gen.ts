@@ -192,6 +192,20 @@ export interface components {
              * @enum {string}
              */
             reason: "memory" | "slot" | "exclusive";
+            /**
+             * @description For what the request waits, only with the reason `memory`. `own` means other requests of the caller. All
+             *     others are about another user, who stays anonymous: `running` means that their model is in use, `recent`
+             *     that it was in use a few seconds ago, `kept` that it is idle but stays in memory because of their higher
+             *     access level, `next` that their request goes first.
+             * @enum {string}
+             */
+            blocked_by?: "own" | "running" | "recent" | "kept" | "next";
+            /**
+             * Format: date-time
+             * @description When the request goes before those of higher access levels, after half of the longest wait. Omitted while it
+             *     waits for the end of exclusive access, and when `timeout_at` is earlier.
+             */
+            goes_first_at?: string;
         };
         MemberCaller: {
             id: components["schemas"]["ID"];

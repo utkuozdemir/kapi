@@ -1302,6 +1302,34 @@ components:
           format: date-time
         reason:
           $ref: "#/components/schemas/WaitReason"
+        blockers:
+          type: array
+          description: The users and models for which the request waits. Only with the reason `memory`.
+          items:
+            $ref: "#/components/schemas/Blocker"
+        goes_first_at:
+          type: string
+          format: date-time
+          description: |
+            When the request goes before those of higher access levels, after half of the longest wait. Omitted while it
+            waits for the end of exclusive access, and when `timeout_at` is earlier.
+    Blocker:
+      type: object
+      required: [user, user_name, model, state]
+      properties:
+        user:
+          $ref: "#/components/schemas/ID"
+        user_name:
+          type: string
+        model:
+          type: string
+        state:
+          type: string
+          enum: [running, recent, kept, next]
+          description: |
+            `running` means that a request for the model is running, `recent` that the last one ended less than 10
+            seconds ago, `kept` that the model is idle but stays in memory because the user has a higher access level,
+            `next` that the request of this user goes first.
     CancelRunningRequestsResponse:
       type: object
       required: [canceled]

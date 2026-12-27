@@ -1,4 +1,4 @@
-import type { ActiveRequest, PoolStatus, Status, UserAccessLevel } from './api'
+import type { ActiveRequest, PoolStatus, QueuedRequest, Status, UserAccessLevel } from './api'
 
 export type AccessLevel = UserAccessLevel['level']
 
@@ -47,6 +47,28 @@ export function accessLevelOf(pool: PoolStatus | undefined, userId: string): Use
 // Highest level first, as the API returns them.
 export function raisedAccessLevels(pool: PoolStatus | undefined): UserAccessLevel[] {
   return (pool?.access_levels ?? []).filter((l) => isRaised(l.level))
+}
+
+// One line for each user and model for which a request waits. Only for admins, as it has the names of the users.
+export function waitBlockers(q: QueuedRequest, pool: PoolStatus | undefined): string[] {
+  if (q.reason === 'exclusive') {
+    const holder = pool?.access_levels?.find((l) => l.level === 'exclusive')
+    return holder ? [`${holder.user_name} has exclusive access`] : []
+  }
+  return (q.blockers ?? []).map((b) => {
+    const who = b.user === q.user ? 'the same user' : b.user_name
+    const level = accessLevelOf(pool, b.user)?.level
+    switch (b.state) {
+      case 'running':
+        return `${b.model} is in use by ${who}`
+      case 'recent':
+        return `${b.model} was just used by ${who}`
+      case 'kept':
+        return `${b.model} is idle, but kept for ${who}${level ? ` (${accessLevelLabel(level)})` : ''}`
+      default:
+        return b.user === q.user ? `Another request of the same user is next, with ${b.model}` : `${who} is next, with ${b.model}`
+    }
+  })
 }
 
 // The requests which "Cancel requests" stops. The same rule is in CancelRunningRequestsInPool in internal/policy.

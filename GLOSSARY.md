@@ -42,6 +42,10 @@ _Avoid_: job, task
 The time in which a **User**'s **Models** stay in memory while a request of another **User** waits for that memory (`pools.<id>.turn_duration`). A **Turn** never interrupts a running request, and it has no effect while no request waits for memory.
 _Avoid_: slot, time slice, quantum
 
+**Blocker**:
+A **User** and their **Model** for which a waiting request does not get memory, with the reason: the **Model** is running, was used a moment ago, is kept because of a higher **Access Level**, or the request of that **User** is next. Admins see the **Blockers**. A member sees only the reason.
+_Avoid_: Culprit, holder
+
 **Access Level**:
 Whose requests go first in a **Pool**: Low, Normal, High, Top, or Exclusive (requests of others do not start). Several **Users** can have the same level, except Exclusive. High, Top, and Exclusive end on their own, unless an admin sets High or Top indefinitely.
 _Avoid_: priority, reservation, Auto-Reserve, lock, role

@@ -326,6 +326,11 @@ type QueuedRequestSnapshot struct {
 	QueuedAt  time.Time
 	TimeoutAt time.Time
 	Reason    WaitReason
+	Blockers  []Blocker // for what it waits, only with WaitForMemory
+
+	// GoesFirstAt is when the request goes before higher access levels. It is zero with WaitForExclusive, and when
+	// the request reaches its timeout before.
+	GoesFirstAt time.Time
 }
 
 // PoolSnapshot is the point-in-time state of one pool.
@@ -1885,6 +1890,9 @@ func (e *Engine) populateActiveLocked(snap *Snapshot, now time.Time) map[string]
 				QueuedAt:  w.queuedAt,
 				TimeoutAt: w.timeoutAt,
 				Reason:    w.reason,
+				Blockers:  slices.Clone(w.blockers),
+
+				GoesFirstAt: w.goesFirstAt,
 			})
 		}
 	}

@@ -268,12 +268,34 @@ export function waitReasonLabel(reason: 'memory' | 'slot' | 'exclusive'): string
 export function waitReasonDescription(reason: 'memory' | 'slot' | 'exclusive', own = false): string {
   switch (reason) {
     case 'memory':
-      return 'This model does not fit into memory beside the models in use, or the model of another user is next. Users take turns, and a higher access level goes first. A request which cannot start within the longest wait fails with a "pool busy" error.'
+      return 'The memory for this model is in use, or another request gets it first. Users take turns.'
     case 'exclusive':
       return 'Another user has exclusive access. The request starts after it ends.'
     default:
       return `All slots are taken, or ${own ? 'you already run as many requests as your share allows' : 'this user already runs as many requests as their share allows'}. Active users share the slots.`
   }
+}
+
+// Only for members: the API does not tell them who the other user is.
+export function blockedByText(blockedBy: 'own' | 'running' | 'recent' | 'kept' | 'next'): string {
+  switch (blockedBy) {
+    case 'own':
+      return 'Your other requests use the memory'
+    case 'running':
+      return 'The model of another user is in use'
+    case 'recent':
+      return 'Another user has just used their model'
+    case 'kept':
+      return 'Kept for a user with a higher access level'
+    case 'next':
+      return 'Another user is next'
+  }
+}
+
+// Empty when the time is over or unknown.
+export function timeUntil(iso: string | undefined, nowMs: number): string {
+  const left = iso ? Date.parse(iso) - nowMs : 0
+  return left > 0 ? `in ${formatElapsedMs(left)}` : ''
 }
 
 export function denialReasonLabel(reason: string | undefined): string {

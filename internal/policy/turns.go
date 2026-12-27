@@ -31,6 +31,24 @@ const (
 	WaitForExclusive WaitReason = "exclusive"
 )
 
+// BlockerState tells why the model of a Blocker keeps a request waiting.
+type BlockerState string
+
+const (
+	BlockerRunning BlockerState = "running" // a request for the model is running
+	BlockerRecent  BlockerState = "recent"  // the last request ended a short time ago, and another one can follow
+	BlockerKept    BlockerState = "kept"    // idle, but the user has a higher access level
+	BlockerNext    BlockerState = "next"    // the request of the user is before this one, and needs the memory
+)
+
+// Blocker is a user and their model for which a request waits for memory.
+type Blocker struct {
+	UserID   string
+	UserName string
+	Model    string
+	State    BlockerState
+}
+
 type userModel struct {
 	user  string
 	model string
@@ -261,17 +279,90 @@ func (s *schedule) inUseFor(userID string) map[string]int {
 			add(user, m)
 		}
 	}
-	for k, at := range s.turns.recentModels {
-		pause := recentUse
-		if k.user == userID {
-			pause = ownRecentUse
-		}
-		if s.now.Sub(at) < pause || s.level(k.user) > s.level(userID) {
+	for k := range s.turns.recentModels {
+		if s.recentAgainst(k, userID) != "" {
 			add(k.user, k.model)
 		}
 	}
 
 	return inUse
+}
+
+// recentAgainst returns why a model without a running request still counts as in use for another request, or
+// nothing when it does not.
+func (s *schedule) recentAgainst(k userModel, userID string) BlockerState {
+	pause := recentUse
+	if k.user == userID {
+		pause = ownRecentUse
+	}
+	switch {
+	case s.level(k.user) > s.level(userID) && s.e.userLevelLocked(s.pool, k.user).aboveNormal():
+		return BlockerKept
+	case s.now.Sub(s.turns.recentModels[k]) < pause:
+		return BlockerRecent
+	default:
+		return ""
+	}
+}
+
+// explainWaits records for what the requests wait which stay in the queue.
+func (s *schedule) explainWaits(first *head) {
+	for _, w := range s.e.waiters[s.pool] {
+		w.blockers, w.goesFirstAt = nil, time.Time{}
+		switch w.reason {
+		case WaitForMemory:
+			w.blockers = s.explain(w, first)
+			w.goesFirstAt = w.overdueAt(s.turns.users[w.userID].turnAt)
+		case WaitForSlot:
+			w.goesFirstAt = w.overdueAt(s.turns.users[w.userID].startAt)
+		case WaitForExclusive:
+		}
+		if !w.goesFirstAt.Before(w.timeoutAt) {
+			w.goesFirstAt = time.Time{} // the request fails before
+		}
+	}
+}
+
+// explain returns for what a request waits which does not get memory now.
+func (s *schedule) explain(w *queueWaiter, first *head) []Blocker {
+	var leave map[string]bool
+	switch {
+	case s.aloneRuns:
+		leave = s.running
+	case first != nil && w == first.queueWaiter:
+		leave = first.leave
+	default:
+		if inUse := s.inUseFor(w.userID); !s.fitsNow(w, inUse) {
+			leave = s.blockers(w, inUse)
+		}
+	}
+
+	var out []Blocker
+	add := func(userID, model string, state BlockerState) {
+		out = append(out, Blocker{
+			UserID: userID, UserName: s.e.cfg.Users[userID].Name, Model: model, State: state,
+		})
+	}
+	for user, models := range s.runningBy {
+		for m := range models {
+			if leave[m] {
+				add(user, m, BlockerRunning)
+			}
+		}
+	}
+	for k := range s.turns.recentModels {
+		if state := s.recentAgainst(k, w.userID); state != "" && leave[k.model] && !s.running[k.model] {
+			add(k.user, k.model, state)
+		}
+	}
+	slices.SortFunc(out, func(a, b Blocker) int {
+		return cmp.Or(cmp.Compare(a.Model, b.Model), cmp.Compare(a.UserID, b.UserID))
+	})
+	if first != nil && w != first.queueWaiter && !s.fitsBesideHead(w, first) {
+		add(first.userID, first.model, BlockerNext)
+	}
+
+	return out
 }
 
 func keys[V any](models map[string]V) map[string]bool {
@@ -624,6 +715,8 @@ func (e *Engine) dispatchLocked(poolID string, now time.Time) {
 		s := e.newScheduleLocked(poolID, now)
 		w, first := s.pick()
 		if w == nil {
+			s.explainWaits(first)
+
 			break
 		}
 

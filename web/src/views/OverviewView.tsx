@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 
-import { cancelableRequests, raisedAccessLevels } from '../accessLevels'
+import { cancelableRequests, raisedAccessLevels, waitBlockers } from '../accessLevels'
 import { APIError, apiRequest, listActivity, type ActivityEvent, type ConfigSummary, type Status } from '../api'
 import { appURL } from '../base'
 import { InfoTip } from '../components/InfoTip'
@@ -9,7 +9,7 @@ import { OverviewPulse } from '../components/OverviewPulse'
 import { ReasonPill } from '../components/ReasonPill'
 import { SetupChecklist } from '../components/SetupChecklist'
 import { UpstreamRuntimePanel } from '../components/UpstreamRuntimePanel'
-import { formatAge, formatElapsedMs, formatElapsedSince, formatTokens, waitReasonDescription, waitReasonLabel } from '../format'
+import { formatAge, formatElapsedMs, formatElapsedSince, formatTokens, timeUntil, waitReasonDescription, waitReasonLabel } from '../format'
 import { useHashScroll } from '../router'
 import { rowKeys } from '../components/rowKeys'
 
@@ -184,7 +184,7 @@ export function OverviewView({ status, config, version, hash = '', nowMs, onNavi
                 <col style={{ width: '15%' }} />
                 <col style={{ width: '15%' }} />
                 <col />
-                <col style={{ width: '200px' }} />
+                <col style={{ width: '260px' }} />
                 <col style={{ width: '136px' }} />
                 <col style={{ width: '84px' }} />
               </colgroup>
@@ -289,6 +289,8 @@ export function OverviewView({ status, config, version, hash = '', nowMs, onNavi
                 })}
                 {queue.map((q) => {
                   const budget = formatWaitBudget(q.queued_at, q.timeout_at)
+                  const blockers = waitBlockers(q, pools.find((p) => p.id === q.pool))
+                  const goesFirst = timeUntil(q.goes_first_at, nowMs)
                   return (
                     <tr key={q.id} class="queued-row">
                       <td class="cell-main cell-ellipsis">{q.user_name}</td>
@@ -312,25 +314,30 @@ export function OverviewView({ status, config, version, hash = '', nowMs, onNavi
                           content={
                             <div class="live-hover-rows">
                               <div class="live-hover-title">{waitReasonLabel(q.reason)}</div>
-                              <div class="live-hover-row">
-                                <span class="muted">Waiting</span>
-                                <span class="num">
-                                  {formatElapsedSince(q.queued_at, nowMs)}
-                                  {budget ? ` of ${budget}` : ''}
-                                </span>
-                              </div>
-                              {q.pool && (
+                              {blockers.length > 0 ? (
+                                blockers.map((b) => <div key={b} class="wait-blocker">{b}</div>)
+                              ) : (
+                                <div>{waitReasonDescription(q.reason)}</div>
+                              )}
+                              {goesFirst && (
                                 <div class="live-hover-row">
-                                  <span class="muted">Pool</span>
-                                  <span>{poolNames[q.pool] ?? q.pool}</span>
+                                  <span class="muted">Moves up in line</span>
+                                  <span class="num">{goesFirst}</span>
                                 </div>
                               )}
-                              <div class="live-hover-foot muted">
-                                {waitReasonDescription(q.reason)}
+                              <div class="live-hover-row">
+                                <span class="muted">Gives up</span>
+                                <span class="num">{timeUntil(q.timeout_at, nowMs)}</span>
                               </div>
                             </div>
                           }
                         />
+                        {blockers[0] && (
+                          <div class="cell-sub wait-blocker">
+                            {blockers[0]}
+                            {blockers.length > 1 && ` (+${blockers.length - 1} more)`}
+                          </div>
+                        )}
                       </td>
                       <td class="right mono num muted">
                         {formatElapsedSince(q.queued_at, nowMs)}

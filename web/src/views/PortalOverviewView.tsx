@@ -19,6 +19,8 @@ import {
   scoreTone,
   scoreTooltip,
   upstreamDisplayName,
+  blockedByText,
+  timeUntil,
   waitReasonDescription,
   waitReasonLabel,
 } from '../format'
@@ -508,24 +510,31 @@ export function PortalOverviewView({
                     </tr>
                   )
                 })}
-                {queue.map((q) => (
-                  <tr key={q.id} class="queued-row">
-                    <td class="mono cell-ellipsis" title={q.model}>{q.model}</td>
-                    <td class="mono muted cell-ellipsis">{q.client}</td>
-                    <td>
-                      <span class="live-stage num">
-                        <span class="live-pulse-dot queued" aria-hidden="true" />
-                        <span class="muted">{waitReasonLabel(q.reason)}</span>
-                        <InfoTip text={waitReasonDescription(q.reason, true)} label="About the wait" />
-                      </span>
-                    </td>
-                    <td class="right mono num muted">
-                      {formatElapsedMs(Math.max(0, nowMs - Date.parse(q.queued_at)))} /{' '}
-                      {formatElapsedMs(Date.parse(q.timeout_at) - Date.parse(q.queued_at))}
-                    </td>
-                    <td class="right">{cancelButtons(q)}</td>
-                  </tr>
-                ))}
+                {queue.map((q) => {
+                  const goesFirst = timeUntil(q.goes_first_at, nowMs)
+                  return (
+                    <tr key={q.id} class="queued-row">
+                      <td class="mono cell-ellipsis" title={q.model}>{q.model}</td>
+                      <td class="mono muted cell-ellipsis">{q.client}</td>
+                      <td>
+                        <span class="live-stage num">
+                          <span class="live-pulse-dot queued" aria-hidden="true" />
+                          <span class="muted">{waitReasonLabel(q.reason)}</span>
+                          <InfoTip
+                            text={`${waitReasonDescription(q.reason, true)}${goesFirst ? ` Your request moves up in line ${goesFirst}.` : ''}`}
+                            label="About the wait"
+                          />
+                        </span>
+                        {q.blocked_by && <div class="cell-sub wait-blocker">{blockedByText(q.blocked_by)}</div>}
+                      </td>
+                      <td class="right mono num muted">
+                        {formatElapsedMs(Math.max(0, nowMs - Date.parse(q.queued_at)))} /{' '}
+                        {formatElapsedMs(Date.parse(q.timeout_at) - Date.parse(q.queued_at))}
+                      </td>
+                      <td class="right">{cancelButtons(q)}</td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>

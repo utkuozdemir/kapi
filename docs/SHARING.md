@@ -38,6 +38,8 @@ A request waits for 4 minutes at most (`queue_timeout`). After that, the caller 
 
 Some tools give up after 5 minutes without an answer, so keep `queue_timeout` below that. With less than 2 minutes, some requests fail before their turn comes.
 
+The overview of the admin UI shows for each waiting request who and what is in the way, for example "mac/NemoChonk is in use by Alice" or "mac/Qwen4 is idle, but kept for Bob (High)". A member sees the reason for their own requests too, but not the names or the models of the others.
+
 Up to 32 requests can wait per pool. `queue_timeout: 0s` turns the queue off.
 
 ## Requests at the same time

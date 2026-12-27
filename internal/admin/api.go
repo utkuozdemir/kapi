@@ -827,7 +827,7 @@ func buildAdminQueuedRequests(list []policy.QueuedRequestSnapshot) []api.QueuedR
 	out := make([]api.QueuedRequest, 0, len(list))
 	for _, q := range list {
 		upstreamID, _ := config.SplitModelID(q.Model)
-		out = append(out, api.QueuedRequest{
+		item := api.QueuedRequest{
 			Id:        int64(q.ID), //nolint:gosec // request IDs are a counter that never reaches 2^63
 			User:      q.UserID,
 			UserName:  q.UserName,
@@ -838,7 +838,20 @@ func buildAdminQueuedRequests(list []policy.QueuedRequestSnapshot) []api.QueuedR
 			QueuedAt:  q.QueuedAt,
 			TimeoutAt: q.TimeoutAt,
 			Reason:    api.WaitReason(q.Reason),
-		})
+		}
+		if !q.GoesFirstAt.IsZero() {
+			item.GoesFirstAt = &q.GoesFirstAt
+		}
+		if len(q.Blockers) > 0 {
+			blockers := make([]api.Blocker, 0, len(q.Blockers))
+			for _, b := range q.Blockers {
+				blockers = append(blockers, api.Blocker{
+					User: b.UserID, UserName: b.UserName, Model: b.Model, State: api.BlockerState(b.State),
+				})
+			}
+			item.Blockers = &blockers
+		}
+		out = append(out, item)
 	}
 
 	return out
