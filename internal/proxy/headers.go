@@ -125,15 +125,52 @@ func withoutAccountID(body []byte) []byte {
 	return jsonOf(fields)
 }
 
+// memoryErrors are the codes with which oMLX refuses a request that can work when no other model is in use. A model
+// which does not fit gets a 507 without a code.
+var memoryErrors = []string{"prefill_memory_exceeded", "prefill_memory_aborted", "decode_memory_exceeded"}
+
+// isMemoryFull leaves the response as it was.
+func isMemoryFull(t *upstreamTarget, resp *http.Response) bool {
+	if slices.Contains(t.cfg.RetryOnStatus, resp.StatusCode) {
+		return true
+	}
+	if resp.StatusCode < http.StatusBadRequest {
+		return false
+	}
+
+	return slices.Contains(memoryErrors, errorCode(peekBody(resp)))
+}
+
+// errorCode returns the code of an error in the OpenAI format. oMLX sends it in the Anthropic format too.
+func errorCode(body []byte) string {
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return ""
+	}
+
+	return parsed.Error.Code
+}
+
+// peekBody returns the start of the body, which can still be read in full afterwards.
+func peekBody(resp *http.Response) []byte {
+	start, _ := io.ReadAll(io.LimitReader(resp.Body, maxProblemBytes))
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(start), resp.Body), resp.Body}
+
+	return start
+}
+
 // findUpstreamProblem leaves the response as it was when it returns nil.
 func findUpstreamProblem(t *upstreamTarget, resp *http.Response) *upstreamProblem {
 	var start []byte
 	if t.hasAccount() && resp.StatusCode >= http.StatusBadRequest {
-		start, _ = io.ReadAll(io.LimitReader(resp.Body, maxProblemBytes))
-		resp.Body = struct {
-			io.Reader
-			io.Closer
-		}{io.MultiReader(bytes.NewReader(start), resp.Body), resp.Body}
+		start = peekBody(resp)
 	}
 
 	return problemOf(t, resp, start)

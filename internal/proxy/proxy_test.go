@@ -142,6 +142,34 @@ func TestProxyAllowlistAuthModelsAndStreaming(t *testing.T) {
 }
 
 func TestRequestRejectedForMemoryRunsAgainAlone(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		status   int
+		body     string
+		attempts int32
+	}{
+		{"model does not fit", http.StatusInsufficientStorage, "", 2},
+		{
+			"conversation does not fit", http.StatusBadRequest,
+			`{"error":{"message":"rejected","type":"invalid_request_error","code":"prefill_memory_exceeded"}}`, 2,
+		},
+		{
+			"conversation is too long for the model", http.StatusBadRequest,
+			`{"error":{"message":"rejected","type":"invalid_request_error","code":"context_length_exceeded"}}`, 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testRequestRejectedForMemory(t, tc.status, tc.body, tc.attempts)
+		})
+	}
+}
+
+func testRequestRejectedForMemory(t *testing.T, status int, errBody string, wantAttempts int32) {
+	t.Helper()
+
 	var attempts atomic.Int32
 	bobStarted := make(chan struct{})
 	releaseBob := make(chan struct{})
@@ -158,7 +186,9 @@ func TestRequestRejectedForMemoryRunsAgainAlone(t *testing.T) {
 		}
 
 		if attempts.Add(1) == 1 {
-			w.WriteHeader(http.StatusInsufficientStorage)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(errBody))
 
 			return
 		}
@@ -190,7 +220,7 @@ func TestRequestRejectedForMemoryRunsAgainAlone(t *testing.T) {
 
 	<-bobStarted
 
-	// Release Bob shortly after Alice hits 507.
+	// Release Bob shortly after Alice is rejected.
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		close(releaseBob)
@@ -207,8 +237,38 @@ func TestRequestRejectedForMemoryRunsAgainAlone(t *testing.T) {
 	h.ServeHTTP(rec, req)
 
 	<-bobDone
+	require.Equal(t, wantAttempts, attempts.Load())
+	if wantAttempts == 1 {
+		require.Equal(t, status, rec.Code)
+		require.JSONEq(t, errBody, rec.Body.String())
+
+		return
+	}
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, int32(2), attempts.Load())
+}
+
+func TestSecondMemoryErrorGoesToTheClient(t *testing.T) {
+	t.Parallel()
+
+	const errBody = `{"error":{"message":"rejected","code":"prefill_memory_exceeded"}}`
+	var attempts atomic.Int32
+	srv, eng := setupProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(errBody))
+	}))
+	eng.UpdateDiscoveredModels([]string{"mac/m1"})
+
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m1"}`),
+	)
+	req.Header.Set("Authorization", "Bearer sk-alice")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	require.EqualValues(t, 2, attempts.Load())
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.JSONEq(t, errBody, rec.Body.String())
 }
 
 func FuzzProxyHTTP(f *testing.F) {

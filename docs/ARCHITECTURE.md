@@ -56,7 +56,7 @@ A request which passes these checks starts when its **Model** fits into memory a
 
 A request which waits longer than `queue_timeout` gets `503` (`pool_busy`) with `Retry-After` (`< 60s`) and IETF `RateLimit` headers. The other policy `503` responses include `x-should-retry: false` and omit `Retry-After`.
 
-When the upstream answers with a status from `retry_on_status` (default `[507]`), the request goes back into the queue with its original position and deadline, and starts when no other request is running in the pool. The second rejection goes to the client.
+When the upstream answers with a status from `retry_on_status` (default `[507]`) or with a memory error code of oMLX (`isMemoryFull`), the request goes back into the queue with its original position and deadline, and starts when no other request is running in the pool. The second rejection goes to the client.
 
 ## 5. Prometheus Metrics & Monitoring Templates
 

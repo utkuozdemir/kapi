@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	retryBackoff           = 250 * time.Millisecond
+	retryBackoff           = 3 * time.Second
 	streamBufSize          = 32 << 10 // 32 KiB
 	modelsMaxBodyBytes     = 4 << 20  // 4 MiB
 	defaultBodyReadTimeout = 30 * time.Second
@@ -1121,7 +1121,7 @@ func (s *Server) runInference(
 			return
 		}
 
-		if slices.Contains(target.cfg.RetryOnStatus, resp.StatusCode) && lease.CanRequeue() {
+		if lease.CanRequeue() && isMemoryFull(target, resp) {
 			_ = resp.Body.Close()
 			s.logger.Info("request goes back into the queue",
 				"user", cl.userName,
@@ -1131,7 +1131,8 @@ func (s *Server) runInference(
 			)
 			dec, lease = lease.Requeue(r.Context())
 			if dec.Allowed {
-				// The upstream can still count the last finished request for a moment.
+				// oMLX unloads the other model only when it has saved the cache of the last request, or has noticed
+				// that its client is gone, which it checks every 2 seconds. There is no second retry.
 				select {
 				case <-r.Context().Done():
 					lease.ReleaseUnserved()

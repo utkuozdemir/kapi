@@ -147,7 +147,7 @@ The ID is part of the [names of the models](#model-names), so name the place or 
 | `default_model_kind` | empty | [Kind](#kinds) of the models when the upstream does not report it. |
 | `header_timeout` | `5m` | How long the upstream can take until it starts to answer. This includes loading the model and reading the prompt. |
 | `stream_write_timeout` | `15m` | How long `kapi` waits for a caller who does not read the answer. After that, the request is canceled. |
-| `retry_on_status` | `[507]` | Errors which mean that the memory is full. The request goes back into the queue and runs again alone. After a second error, the caller gets it. |
+| `retry_on_status` | `[507]` | Errors which mean that the memory is full. The request goes back into the queue and runs again alone. After a second error, the caller gets it. The memory errors which oMLX sends with a `400` or `503` are always recognized by their code, so do not add these two here. |
 | `inject_stream_usage` | `true` | Asks the upstream to include the token usage in streaming answers. Without it, tokens may be missing in the statistics. |
 
 ### Types

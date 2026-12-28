@@ -69,9 +69,18 @@ A free slot goes to the active **User** with the highest **Access Level**, then 
 
 `/v1/embeddings` requests do not count for the cap or for the number of active **Users**, but their **Models** need memory like all others.
 
-### 4. A 507 puts the request back into the queue
+### 4. A memory error puts the request back into the queue
 
-When the **Upstream** answers with a status from `retry_on_status`, the request goes back into the queue with its original position and deadline. It then starts only when no **Model** is in use in the **Group**, and no other request starts beside it. The rejected attempt does not count for the **Budget**. The request goes before the other requests of the same **Access Level**, so the **User** does not lose their turn. If the **Upstream** rejects it again, the client gets the error. The same rule applies to every **User**, also when their own requests compete with each other.
+When the **Upstream** has no memory left for a request, the request goes back into the queue with its original position and deadline. It then starts only when no **Model** is in use in the **Group**, and no other request starts beside it. The rejected attempt does not count for the **Budget**. The request goes before the other requests of the same **Access Level**, so the **User** does not lose their turn. If the **Upstream** rejects it again, the client gets the error. The same rule applies to every **User**, also when their own requests compete with each other.
+
+Two kinds of answers mean that there is no memory left:
+
+- A status from `retry_on_status`, by default `507`. `oMLX` sends it when the **Model** does not fit.
+- An error with the code `prefill_memory_exceeded`, `prefill_memory_aborted` or `decode_memory_exceeded`. `oMLX` sends these with a `400` or `503` when the **Model** fits, but the conversation does not. The status alone is not enough, because a `400` can also mean that the request is wrong. Clients do not try again after a `400`.
+
+The other known **Upstreams** have no such rule. They wait or make room themselves, or their error has no code which says that the memory is full. An error inside an answer which has started goes to the client.
+
+`kapi` waits 3 seconds before the second attempt. `oMLX` unloads the other **Model** only after it has saved the cache of the last request.
 
 ### 5. Waiting has a limit
 
@@ -123,7 +132,7 @@ The **Upstream** would load a **Model** to count tokens, and this could take the
 - The longest wait grows with the number of **Users** who compete. With many of them, some requests can reach `queue_timeout`. A short `queue_timeout` makes this much more likely, and it also shortens the time in which a higher level goes first.
 - A **User** with High or Top who pauses keeps memory which nobody uses, for up to 15 minutes. **Users** with a lower level get past it only after half of `queue_timeout`.
 - Active requests are never interrupted, so one very long answer can delay everyone who waits for memory.
-- Memory sizes are estimates. Long contexts can still cause a `507`, which is why decision 4 is needed.
+- Memory sizes are estimates. The memory for a long conversation is not known before the request, so `oMLX` can still reject it, which is why decision 4 is needed.
 - Backend telemetry now affects when a request starts, which [ADR 0012](0012-optional-backend-adapters.md) excluded before. The telemetry stays read-only.
 - Only `oMLX` reports a memory limit. With other **Upstreams**, no request waits for memory until `groups.<id>.memory` is set and the sizes are known.
 - In `PUT /api/v1/groups/{group}/capacity`, `queue_timeout: 0s` turns the queue off, and leaving it out keeps the current value.
