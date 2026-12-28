@@ -207,7 +207,7 @@ func TestMCPAdminRole(t *testing.T) {
 
 	tools, err := json.Marshal(send("tools/list", map[string]any{}))
 	require.NoError(t, err)
-	require.Equal(t, 32, strings.Count(string(tools), `"inputSchema"`))
+	require.Equal(t, 35, strings.Count(string(tools), `"inputSchema"`))
 	require.NotContains(t, string(tools), `"api_key"`, "the API key of a server must not get into a chat")
 
 	call("create_user", map[string]any{"name": "Bob"})
@@ -224,6 +224,16 @@ func TestMCPAdminRole(t *testing.T) {
 	})
 	call("set_budget", map[string]any{"budget": "day", "window": "24h", "max_active_time": "1h", "enforce": true})
 	call("set_model_details", map[string]any{"model": "mac/m1", "details": map[string]any{"tags": []string{"fast"}}})
+
+	call("create_announcement", map[string]any{"title": "Maintenance", "until": "2999-01-01T12:00:00Z"})
+	call("update_announcement", map[string]any{"announcement": "maintenance", "title": "Done", "text": "**Thanks**"})
+	announcements := eng.Snapshot().Announcements
+	require.Len(t, announcements, 1)
+	require.Equal(t, "Done", announcements[0].Title)
+	require.Equal(t, "**Thanks**", announcements[0].Text)
+	require.Nil(t, announcements[0].Until)
+	call("delete_announcement", map[string]any{"announcement": "maintenance"})
+	require.Empty(t, eng.Snapshot().Announcements)
 
 	cfg := eng.Config()
 	require.Equal(t, config.RoleAdmin, cfg.Users["bob"].Role)

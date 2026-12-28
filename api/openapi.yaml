@@ -31,6 +31,7 @@ tags:
   - name: pools
   - name: budgets
   - name: users
+  - name: announcements
   - name: models
   - name: requests
   - name: activity
@@ -495,6 +496,66 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+  /announcements:
+    post:
+      operationId: createAnnouncement
+      summary: Add an announcement.
+      description: |
+        Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+        `GET /status` returns the current ones.
+      tags: [announcements]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnouncementRequest"
+      responses:
+        "201":
+          description: The announcement is added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedObject"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /announcements/{announcement}:
+    parameters:
+      - name: announcement
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ID"
+    put:
+      operationId: updateAnnouncement
+      summary: Replace the content of an announcement.
+      description: |
+        Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+      tags: [announcements]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnouncementRequest"
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteAnnouncement
+      summary: Remove an announcement.
+      tags: [announcements]
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /models:
     patch:
       operationId: setModelAccess
@@ -942,6 +1003,41 @@ components:
       type: string
       minLength: 1
       maxLength: 64
+    AnnouncementRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        text:
+          type: string
+          maxLength: 5000
+          description: Markdown with headings, bold, italic, code, links and lists. HTML is shown as text.
+        until:
+          type: string
+          format: date-time
+          description: When it ends. Without it, the announcement stays until an admin removes it.
+    Announcement:
+      type: object
+      required: [id, title, text, created_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/ID"
+        title:
+          type: string
+        text:
+          type: string
+          description: Markdown. It can be empty.
+        created_at:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+          description: When it ends. Without it, the announcement stays until an admin removes it.
     CreatedObject:
       type: object
       required: [id]
@@ -1338,7 +1434,7 @@ components:
           type: integer
     Status:
       type: object
-      required: [version, now, maintenance, upstreams, pools, users, models, user_model_access, stale_models, requests]
+      required: [version, now, maintenance, announcements, upstreams, pools, users, models, user_model_access, stale_models, requests]
       properties:
         version:
           type: string
@@ -1349,6 +1445,11 @@ components:
           $ref: "#/components/schemas/StatusUI"
         maintenance:
           $ref: "#/components/schemas/Maintenance"
+        announcements:
+          type: array
+          description: The current announcements, the newest first.
+          items:
+            $ref: "#/components/schemas/Announcement"
         upstreams:
           type: array
           items:

@@ -204,6 +204,7 @@ func (st *PersistedState) clone() PersistedState {
 	next.RuntimeUsers = cloneMap(st.RuntimeUsers)
 	next.RuntimeClients = cloneMap(st.RuntimeClients)
 	next.RemovedUsers = slices.Clone(st.RemovedUsers)
+	next.Announcements = cloneMap(st.Announcements)
 	next.Upstreams = cloneMap(st.Upstreams)
 	next.DefaultUpstreams = slices.Clone(st.DefaultUpstreams)
 	next.Pools = cloneMap(st.Pools)

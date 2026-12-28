@@ -335,6 +335,46 @@ func BuildConfig(proxyListen, adminListen string, servers *Servers) config.Confi
 	return cfg
 }
 
+// announcements returns what Alice has written for the other users.
+func announcements(now time.Time) map[string]policy.Announcement {
+	saturday := now.AddDate(0, 0, 2) // at least two days away, so that it never ends while somebody looks at it
+	for saturday.Weekday() != time.Saturday {
+		saturday = saturday.AddDate(0, 0, 1)
+	}
+	end := time.Date(saturday.Year(), saturday.Month(), saturday.Day(), 12, 0, 0, 0, now.Location())
+
+	return map[string]policy.Announcement{
+		"large_models": {
+			Title:     "Large models on the Mac Studio take turns",
+			CreatedAt: now.Add(-2 * time.Hour),
+			Text: "NemoChonk and Qwen4 do not fit into memory **together**, so your requests can wait a moment.\n" +
+				"### What to use instead\n" +
+				"- `" + modelByID(inkling).fullName() + "` for *short* questions\n" +
+				"- `" + modelByID(gptOSS).fullName() + "` for longer tasks, it runs on another machine\n\n" +
+				"[Connect](/connect) has the config for your tools.",
+		},
+		"maintenance": {
+			Title:     "Maintenance on Saturday",
+			CreatedAt: now.Add(-26 * time.Hour),
+			Until:     &end,
+			Text: "The Mac Studio gets an update on **Saturday from 10:00 to 12:00**. If you have a long task:\n" +
+				"1. Let it finish *before* 10:00\n" +
+				"2. Or use a model on `" + sparkUpstream + "`, which keeps working",
+		},
+		"openrouter": {
+			Title:     "You can use a model of OpenRouter",
+			CreatedAt: now.Add(-5 * 24 * time.Hour),
+			Text: "`" + modelByID(mistralFlash).fullName() + "` is on for everyone. " +
+				"It runs on the internet, so do not send private documents to it.",
+		},
+		"nemotron": {
+			Title:     "New on the DGX Spark: Nemotron 3 Super",
+			CreatedAt: now.Add(-13 * 24 * time.Hour),
+			Text:      "Try `" + modelByID(nemotron).fullName() + "` for agents which work for a long time.",
+		},
+	}
+}
+
 // BuildState returns the objects of the demo which can be changed in the UI. The passed simulated servers are the
 // upstreams.
 func BuildState(servers *Servers, now time.Time) policy.PersistedState {
@@ -374,6 +414,7 @@ func BuildState(servers *Servers, now time.Time) policy.PersistedState {
 		RuntimeUsers:   map[string]policy.RuntimeUser{},
 		RuntimeClients: map[string]policy.RuntimeClient{},
 		Models:         map[string]config.ModelConfig{},
+		Announcements:  announcements(now),
 	}
 
 	added := now.Add(-historyDays * 24 * time.Hour)

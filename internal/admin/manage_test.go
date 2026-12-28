@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/utkuozdemir/kapi/api"
+	portalapi "github.com/utkuozdemir/kapi/api/portal"
 	"github.com/utkuozdemir/kapi/internal/config"
 )
 
@@ -168,6 +169,8 @@ func FuzzManageAPI(f *testing.F) {
 		{http.MethodPut, "/pools/mac", `{"name":"a","max_concurrent_requests":1,"queue_timeout":"1m","turn_duration":"1m","memory_bytes":1}`},
 		{http.MethodPut, "/budgets/day", `{"window":"24h","max_active_time":"1h","enforce":false}`},
 		{http.MethodPut, "/models/details", `{"model":"mac/m1","details":{"kind":"chat","scores":{}}}`},
+		{http.MethodPost, "/announcements", `{"title":"a","text":"b","until":"2999-01-01T00:00:00Z"}`},
+		{http.MethodPut, "/announcements/a", `{"title":"b"}`},
 	} {
 		f.Add(seed[0], seed[1], seed[2])
 	}
@@ -197,4 +200,34 @@ func FuzzManageAPI(f *testing.F) {
 		h.ServeHTTP(rec, req)
 		require.NotEqual(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	})
+}
+
+func TestAPIManagesAnnouncements(t *testing.T) {
+	t.Parallel()
+
+	f := newAPIFixture(t)
+	const path = "/api/v1/announcements"
+	require.Empty(t, f.status(t).Announcements)
+	created := decode[api.CreatedObject](t, f.do(t, http.MethodPost, path,
+		`{"title":"Maintenance","text":"**Saturday**","until":"2999-01-01T12:00:00Z"}`, http.StatusCreated))
+	require.Equal(t, "maintenance", created.Id)
+	f.do(t, http.MethodPost, path, `{"text":"x"}`, http.StatusBadRequest)
+	f.do(t, http.MethodPost, path, `{"title":" "}`, http.StatusBadRequest)
+	f.do(t, http.MethodPost, path, `{"title":"x","until":"2001-01-01T12:00:00Z"}`, http.StatusBadRequest)
+
+	require.Len(t, f.status(t).Announcements, 1)
+	require.Equal(t, "**Saturday**", f.status(t).Announcements[0].Text)
+	portal := decode[portalapi.MemberStatus](t,
+		f.do(t, http.MethodGet, "/api/v1/users/alice/portal/me/status", "", http.StatusOK))
+	require.Len(t, portal.Announcements, 1)
+	require.Equal(t, "Maintenance", portal.Announcements[0].Title)
+	require.NotNil(t, portal.Announcements[0].Until)
+
+	f.do(t, http.MethodPut, path+"/maintenance", `{"title":"Done"}`, http.StatusNoContent)
+	require.Equal(t, "Done", f.status(t).Announcements[0].Title)
+	require.Nil(t, f.status(t).Announcements[0].Until)
+	f.do(t, http.MethodPut, path+"/none", `{"title":"Done"}`, http.StatusNotFound)
+	f.do(t, http.MethodDelete, path+"/maintenance", "", http.StatusNoContent)
+	f.do(t, http.MethodDelete, path+"/maintenance", "", http.StatusNotFound)
+	require.Empty(t, f.status(t).Announcements)
 }

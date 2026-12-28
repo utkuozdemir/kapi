@@ -160,6 +160,8 @@ export interface components {
             now: string;
             me: components["schemas"]["MemberCaller"];
             maintenance: components["schemas"]["Maintenance"];
+            /** @description The current announcements, the newest first. */
+            announcements: components["schemas"]["Announcement"][];
             upstreams: components["schemas"]["MemberUpstream"][];
             /** @description The pools in which the caller can use a model, each with the caller's access. Admins get all pools. */
             pools: components["schemas"]["MemberPoolStatus"][];
@@ -172,6 +174,19 @@ export interface components {
             /** @description The caller's own requests which wait in the queue. */
             queue?: components["schemas"]["MemberQueuedRequest"][];
             active_users: string[];
+        };
+        Announcement: {
+            id: components["schemas"]["ID"];
+            title: string;
+            /** @description Markdown. It can be empty. */
+            text: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When it ends. Without it, the announcement stays until an admin removes it.
+             */
+            until?: string;
         };
         MemberQueuedRequest: {
             /** Format: int64 */

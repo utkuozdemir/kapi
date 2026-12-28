@@ -206,6 +206,41 @@ func (c controlAPI) DeleteBudget(
 	return api.DeleteBudget204Response{}, nil
 }
 
+func (c controlAPI) CreateAnnouncement(
+	_ context.Context, req api.CreateAnnouncementRequestObject,
+) (api.CreateAnnouncementResponseObject, error) {
+	id, err := c.s.engine.AddAnnouncement(announcementEdit(req.Body))
+	if err != nil {
+		return nil, err
+	}
+
+	return api.CreateAnnouncement201JSONResponse{Id: id}, nil
+}
+
+func (c controlAPI) UpdateAnnouncement(
+	_ context.Context, req api.UpdateAnnouncementRequestObject,
+) (api.UpdateAnnouncementResponseObject, error) {
+	if err := c.s.engine.UpdateAnnouncement(req.Announcement, announcementEdit(req.Body)); err != nil {
+		return nil, err
+	}
+
+	return api.UpdateAnnouncement204Response{}, nil
+}
+
+func (c controlAPI) DeleteAnnouncement(
+	_ context.Context, req api.DeleteAnnouncementRequestObject,
+) (api.DeleteAnnouncementResponseObject, error) {
+	if err := c.s.engine.DeleteAnnouncement(req.Announcement); err != nil {
+		return nil, err
+	}
+
+	return api.DeleteAnnouncement204Response{}, nil
+}
+
+func announcementEdit(in *api.AnnouncementRequest) policy.AnnouncementEdit {
+	return policy.AnnouncementEdit{Title: in.Title, Text: deref(in.Text), Until: in.Until}
+}
+
 func (c controlAPI) SetModelDetails(
 	_ context.Context, req api.SetModelDetailsRequestObject,
 ) (api.SetModelDetailsResponseObject, error) {

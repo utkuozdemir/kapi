@@ -325,6 +325,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an announcement.
+         * @description Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+         *     `GET /status` returns the current ones.
+         */
+        post: operations["createAnnouncement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements/{announcement}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                announcement: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the content of an announcement.
+         * @description Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+         */
+        put: operations["updateAnnouncement"];
+        post?: never;
+        /** Remove an announcement. */
+        delete: operations["deleteAnnouncement"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/models": {
         parameters: {
             query?: never;
@@ -615,6 +659,29 @@ export interface components {
          */
         WaitReason: "memory" | "slot" | "exclusive";
         DisplayName: string;
+        AnnouncementRequest: {
+            title: string;
+            /** @description Markdown with headings, bold, italic, code, links and lists. HTML is shown as text. */
+            text?: string;
+            /**
+             * Format: date-time
+             * @description When it ends. Without it, the announcement stays until an admin removes it.
+             */
+            until?: string;
+        };
+        Announcement: {
+            id: components["schemas"]["ID"];
+            title: string;
+            /** @description Markdown. It can be empty. */
+            text: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When it ends. Without it, the announcement stays until an admin removes it.
+             */
+            until?: string;
+        };
         CreatedObject: {
             id: components["schemas"]["ID"];
         };
@@ -820,6 +887,8 @@ export interface components {
             now: string;
             ui?: components["schemas"]["StatusUI"];
             maintenance: components["schemas"]["Maintenance"];
+            /** @description The current announcements, the newest first. */
+            announcements: components["schemas"]["Announcement"][];
             upstreams: components["schemas"]["Upstream"][];
             /** @description Capacity, queue, and access levels of each pool. */
             pools: components["schemas"]["PoolStatus"][];
@@ -2115,6 +2184,79 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The client is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementRequest"];
+            };
+        };
+        responses: {
+            /** @description The announcement is added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedObject"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    updateAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                announcement: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementRequest"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                announcement: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
             204: {
                 headers: {
                     [name: string]: unknown;

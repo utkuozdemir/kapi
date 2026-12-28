@@ -569,6 +569,29 @@ type ActivityPage struct {
 	Total int `json:"total"`
 }
 
+// Announcement defines model for Announcement.
+type Announcement struct {
+	CreatedAt time.Time `json:"created_at"`
+	Id        ID        `json:"id"`
+
+	// Text Markdown. It can be empty.
+	Text  string `json:"text"`
+	Title string `json:"title"`
+
+	// Until When it ends. Without it, the announcement stays until an admin removes it.
+	Until *time.Time `json:"until,omitempty"`
+}
+
+// AnnouncementRequest defines model for AnnouncementRequest.
+type AnnouncementRequest struct {
+	// Text Markdown with headings, bold, italic, code, links and lists. HTML is shown as text.
+	Text  *string `json:"text,omitempty"`
+	Title string  `json:"title"`
+
+	// Until When it ends. Without it, the announcement stays until an admin removes it.
+	Until *time.Time `json:"until,omitempty"`
+}
+
 // Blocker defines model for Blocker.
 type Blocker struct {
 	Model string `json:"model"`
@@ -1240,9 +1263,11 @@ type SharedUserEntry struct {
 
 // Status defines model for Status.
 type Status struct {
-	Maintenance Maintenance `json:"maintenance"`
-	Models      []Model     `json:"models"`
-	Now         time.Time   `json:"now"`
+	// Announcements The current announcements, the newest first.
+	Announcements []Announcement `json:"announcements"`
+	Maintenance   Maintenance    `json:"maintenance"`
+	Models        []Model        `json:"models"`
+	Now           time.Time      `json:"now"`
 
 	// Pools Capacity, queue, and access levels of each pool.
 	Pools []PoolStatus `json:"pools"`
@@ -1684,6 +1709,12 @@ type GetUsageParams struct {
 	TzOffsetMinutes *int          `form:"tz_offset_minutes,omitempty" json:"tz_offset_minutes,omitempty"`
 }
 
+// CreateAnnouncementJSONRequestBody defines body for CreateAnnouncement for application/json ContentType.
+type CreateAnnouncementJSONRequestBody = AnnouncementRequest
+
+// UpdateAnnouncementJSONRequestBody defines body for UpdateAnnouncement for application/json ContentType.
+type UpdateAnnouncementJSONRequestBody = AnnouncementRequest
+
 // SetBudgetJSONRequestBody defines body for SetBudget for application/json ContentType.
 type SetBudgetJSONRequestBody = BudgetRequest
 
@@ -1815,6 +1846,49 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /activity/{id} (the `GetActivity` operationId).
 	GetActivity(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAnnouncementWithBody Add an announcement.
+	//
+	// Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+	// `GET /status` returns the current ones.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /announcements (the `CreateAnnouncement` operationId).
+	CreateAnnouncementWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAnnouncement Add an announcement.
+	//
+	// Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+	// `GET /status` returns the current ones.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /announcements (the `CreateAnnouncement` operationId).
+	CreateAnnouncement(ctx context.Context, body CreateAnnouncementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteAnnouncement Remove an announcement.
+	//
+	// Corresponds with DELETE /announcements/{announcement} (the `DeleteAnnouncement` operationId).
+	DeleteAnnouncement(ctx context.Context, announcement ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAnnouncementWithBody Replace the content of an announcement.
+	//
+	// Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /announcements/{announcement} (the `UpdateAnnouncement` operationId).
+	UpdateAnnouncementWithBody(ctx context.Context, announcement ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAnnouncement Replace the content of an announcement.
+	//
+	// Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /announcements/{announcement} (the `UpdateAnnouncement` operationId).
+	UpdateAnnouncement(ctx context.Context, announcement ID, body UpdateAnnouncementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteBudget Remove a budget.
 	//
@@ -2218,6 +2292,99 @@ func (c *ControlClient) ListActivity(ctx context.Context, params *ListActivityPa
 // Corresponds with GET /activity/{id} (the `GetActivity` operationId).
 func (c *ControlClient) GetActivity(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetActivityRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAnnouncementWithBody Add an announcement.
+//
+// Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+// `GET /status` returns the current ones.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /announcements (the `CreateAnnouncement` operationId).
+func (c *ControlClient) CreateAnnouncementWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAnnouncementRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAnnouncement Add an announcement.
+//
+// Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+// `GET /status` returns the current ones.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /announcements (the `CreateAnnouncement` operationId).
+func (c *ControlClient) CreateAnnouncement(ctx context.Context, body CreateAnnouncementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAnnouncementRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteAnnouncement Remove an announcement.
+//
+// Corresponds with DELETE /announcements/{announcement} (the `DeleteAnnouncement` operationId).
+func (c *ControlClient) DeleteAnnouncement(ctx context.Context, announcement ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAnnouncementRequest(c.Server, announcement)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAnnouncementWithBody Replace the content of an announcement.
+//
+// Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /announcements/{announcement} (the `UpdateAnnouncement` operationId).
+func (c *ControlClient) UpdateAnnouncementWithBody(ctx context.Context, announcement ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAnnouncementRequestWithBody(c.Server, announcement, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAnnouncement Replace the content of an announcement.
+//
+// Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /announcements/{announcement} (the `UpdateAnnouncement` operationId).
+func (c *ControlClient) UpdateAnnouncement(ctx context.Context, announcement ID, body UpdateAnnouncementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAnnouncementRequest(c.Server, announcement, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3317,6 +3484,127 @@ func NewGetActivityRequest(server string, id int64) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewCreateAnnouncementRequest calls the generic CreateAnnouncement builder with application/json body
+func NewCreateAnnouncementRequest(server string, body CreateAnnouncementJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateAnnouncementRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateAnnouncementRequestWithBody constructs an http.Request for the CreateAnnouncement method, with any body, and a specified content type
+func NewCreateAnnouncementRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/announcements"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteAnnouncementRequest constructs an http.Request for the DeleteAnnouncement method
+func NewDeleteAnnouncementRequest(server string, announcement ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "announcement", announcement, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/announcements/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateAnnouncementRequest calls the generic UpdateAnnouncement builder with application/json body
+func NewUpdateAnnouncementRequest(server string, announcement ID, body UpdateAnnouncementJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateAnnouncementRequestWithBody(server, announcement, "application/json", bodyReader)
+}
+
+// NewUpdateAnnouncementRequestWithBody constructs an http.Request for the UpdateAnnouncement method, with any body, and a specified content type
+func NewUpdateAnnouncementRequestWithBody(server string, announcement ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "announcement", announcement, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/announcements/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -4801,6 +5089,51 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /activity/{id} (the `GetActivity` operationId).
 	GetActivityWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*GetActivityHTTPResponse, error)
 
+	// CreateAnnouncementWithBodyWithResponse Add an announcement.
+	//
+	// Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+	// `GET /status` returns the current ones.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /announcements (the `CreateAnnouncement` operationId).
+	CreateAnnouncementWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAnnouncementHTTPResponse, error)
+
+	// CreateAnnouncementWithResponse Add an announcement.
+	//
+	// Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+	// `GET /status` returns the current ones.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /announcements (the `CreateAnnouncement` operationId).
+	CreateAnnouncementWithResponse(ctx context.Context, body CreateAnnouncementJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAnnouncementHTTPResponse, error)
+
+	// DeleteAnnouncementWithResponse Remove an announcement.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /announcements/{announcement} (the `DeleteAnnouncement` operationId).
+	DeleteAnnouncementWithResponse(ctx context.Context, announcement ID, reqEditors ...RequestEditorFn) (*DeleteAnnouncementHTTPResponse, error)
+
+	// UpdateAnnouncementWithBodyWithResponse Replace the content of an announcement.
+	//
+	// Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /announcements/{announcement} (the `UpdateAnnouncement` operationId).
+	UpdateAnnouncementWithBodyWithResponse(ctx context.Context, announcement ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAnnouncementHTTPResponse, error)
+
+	// UpdateAnnouncementWithResponse Replace the content of an announcement.
+	//
+	// Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /announcements/{announcement} (the `UpdateAnnouncement` operationId).
+	UpdateAnnouncementWithResponse(ctx context.Context, announcement ID, body UpdateAnnouncementJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAnnouncementHTTPResponse, error)
+
 	// DeleteBudgetWithResponse Remove a budget.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -5312,6 +5645,150 @@ func (r GetActivityHTTPResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetActivityHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateAnnouncementHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CreatedObject
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateAnnouncementHTTPResponse) GetJSON201() *CreatedObject {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateAnnouncementHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateAnnouncementHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateAnnouncementHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateAnnouncementHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateAnnouncementHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteAnnouncementHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DeleteAnnouncementHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteAnnouncementHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteAnnouncementHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteAnnouncementHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteAnnouncementHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteAnnouncementHTTPResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateAnnouncementHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateAnnouncementHTTPResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateAnnouncementHTTPResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateAnnouncementHTTPResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateAnnouncementHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateAnnouncementHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateAnnouncementHTTPResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -6922,6 +7399,81 @@ func (c *ClientWithResponses) GetActivityWithResponse(ctx context.Context, id in
 	return ParseGetActivityHTTPResponse(rsp)
 }
 
+// CreateAnnouncementWithBodyWithResponse Add an announcement.
+//
+// Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+// `GET /status` returns the current ones.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /announcements (the `CreateAnnouncement` operationId).
+func (c *ClientWithResponses) CreateAnnouncementWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAnnouncementHTTPResponse, error) {
+	rsp, err := c.CreateAnnouncementWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAnnouncementHTTPResponse(rsp)
+}
+
+// CreateAnnouncementWithResponse Add an announcement.
+//
+// Every user sees it on the first page of the Member Portal until it ends or an admin removes it.
+// `GET /status` returns the current ones.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /announcements (the `CreateAnnouncement` operationId).
+func (c *ClientWithResponses) CreateAnnouncementWithResponse(ctx context.Context, body CreateAnnouncementJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAnnouncementHTTPResponse, error) {
+	rsp, err := c.CreateAnnouncement(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAnnouncementHTTPResponse(rsp)
+}
+
+// DeleteAnnouncementWithResponse Remove an announcement.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /announcements/{announcement} (the `DeleteAnnouncement` operationId).
+func (c *ClientWithResponses) DeleteAnnouncementWithResponse(ctx context.Context, announcement ID, reqEditors ...RequestEditorFn) (*DeleteAnnouncementHTTPResponse, error) {
+	rsp, err := c.DeleteAnnouncement(ctx, announcement, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteAnnouncementHTTPResponse(rsp)
+}
+
+// UpdateAnnouncementWithBodyWithResponse Replace the content of an announcement.
+//
+// Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /announcements/{announcement} (the `UpdateAnnouncement` operationId).
+func (c *ClientWithResponses) UpdateAnnouncementWithBodyWithResponse(ctx context.Context, announcement ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAnnouncementHTTPResponse, error) {
+	rsp, err := c.UpdateAnnouncementWithBody(ctx, announcement, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAnnouncementHTTPResponse(rsp)
+}
+
+// UpdateAnnouncementWithResponse Replace the content of an announcement.
+//
+// Its ID and its date stay the same. Without `until`, it no longer ends on its own.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /announcements/{announcement} (the `UpdateAnnouncement` operationId).
+func (c *ClientWithResponses) UpdateAnnouncementWithResponse(ctx context.Context, announcement ID, body UpdateAnnouncementJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAnnouncementHTTPResponse, error) {
+	rsp, err := c.UpdateAnnouncement(ctx, announcement, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAnnouncementHTTPResponse(rsp)
+}
+
 // DeleteBudgetWithResponse Remove a budget.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -7676,6 +8228,111 @@ func ParseGetActivityHTTPResponse(rsp *http.Response) (*GetActivityHTTPResponse,
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateAnnouncementHTTPResponse parses an HTTP response from a CreateAnnouncementWithResponse call
+func ParseCreateAnnouncementHTTPResponse(rsp *http.Response) (*CreateAnnouncementHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateAnnouncementHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CreatedObject
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteAnnouncementHTTPResponse parses an HTTP response from a DeleteAnnouncementWithResponse call
+func ParseDeleteAnnouncementHTTPResponse(rsp *http.Response) (*DeleteAnnouncementHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteAnnouncementHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateAnnouncementHTTPResponse parses an HTTP response from a UpdateAnnouncementWithResponse call
+func ParseUpdateAnnouncementHTTPResponse(rsp *http.Response) (*UpdateAnnouncementHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateAnnouncementHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest BadRequest
@@ -8862,6 +9519,15 @@ type ServerInterface interface {
 	// GetActivity Return one retained request record by ID.
 	// (GET /activity/{id})
 	GetActivity(w http.ResponseWriter, r *http.Request, id int64)
+	// CreateAnnouncement Add an announcement.
+	// (POST /announcements)
+	CreateAnnouncement(w http.ResponseWriter, r *http.Request)
+	// DeleteAnnouncement Remove an announcement.
+	// (DELETE /announcements/{announcement})
+	DeleteAnnouncement(w http.ResponseWriter, r *http.Request, announcement ID)
+	// UpdateAnnouncement Replace the content of an announcement.
+	// (PUT /announcements/{announcement})
+	UpdateAnnouncement(w http.ResponseWriter, r *http.Request, announcement ID)
 	// DeleteBudget Remove a budget.
 	// (DELETE /budgets/{budget})
 	DeleteBudget(w http.ResponseWriter, r *http.Request, budget ID)
@@ -9175,6 +9841,72 @@ func (siw *ServerInterfaceWrapper) GetActivity(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetActivity(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAnnouncement operation middleware
+func (siw *ServerInterfaceWrapper) CreateAnnouncement(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAnnouncement(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteAnnouncement operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAnnouncement(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "announcement" -------------
+	var announcement ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "announcement", r.PathValue("announcement"), &announcement, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "announcement", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAnnouncement(w, r, announcement)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAnnouncement operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAnnouncement(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "announcement" -------------
+	var announcement ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "announcement", r.PathValue("announcement"), &announcement, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "announcement", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAnnouncement(w, r, announcement)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10190,6 +10922,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users/{user}/budgets/reset", wrapper.ResetUserBudgets)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/users/{user}/budgets/{budget}", wrapper.SetBudgetEnforced)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/clients/{id}", wrapper.DeleteClient)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/announcements", wrapper.CreateAnnouncement)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/announcements/{announcement}", wrapper.DeleteAnnouncement)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/announcements/{announcement}", wrapper.UpdateAnnouncement)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/models", wrapper.PruneModel)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/models", wrapper.SetModelAccess)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/models/details", wrapper.SetModelDetails)
@@ -10290,6 +11025,131 @@ func (response GetActivity400JSONResponse) VisitGetActivityResponse(w http.Respo
 type GetActivity404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response GetActivity404JSONResponse) VisitGetActivityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAnnouncementRequestObject struct {
+	Body *CreateAnnouncementJSONRequestBody
+}
+
+type CreateAnnouncementResponseObject interface {
+	VisitCreateAnnouncementResponse(w http.ResponseWriter) error
+}
+
+type CreateAnnouncement201JSONResponse CreatedObject
+
+func (response CreateAnnouncement201JSONResponse) VisitCreateAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAnnouncement400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateAnnouncement400JSONResponse) VisitCreateAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAnnouncementRequestObject struct {
+	Announcement ID `json:"announcement"`
+}
+
+type DeleteAnnouncementResponseObject interface {
+	VisitDeleteAnnouncementResponse(w http.ResponseWriter) error
+}
+
+type DeleteAnnouncement204Response struct {
+}
+
+func (response DeleteAnnouncement204Response) VisitDeleteAnnouncementResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteAnnouncement400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeleteAnnouncement400JSONResponse) VisitDeleteAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAnnouncement404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteAnnouncement404JSONResponse) VisitDeleteAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAnnouncementRequestObject struct {
+	Announcement ID `json:"announcement"`
+	Body         *UpdateAnnouncementJSONRequestBody
+}
+
+type UpdateAnnouncementResponseObject interface {
+	VisitUpdateAnnouncementResponse(w http.ResponseWriter) error
+}
+
+type UpdateAnnouncement204Response struct {
+}
+
+func (response UpdateAnnouncement204Response) VisitUpdateAnnouncementResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UpdateAnnouncement400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateAnnouncement400JSONResponse) VisitUpdateAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAnnouncement404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateAnnouncement404JSONResponse) VisitUpdateAnnouncementResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -11733,6 +12593,15 @@ type StrictServerInterface interface {
 	// GetActivity Return one retained request record by ID.
 	// (GET /activity/{id})
 	GetActivity(ctx context.Context, request GetActivityRequestObject) (GetActivityResponseObject, error)
+	// CreateAnnouncement Add an announcement.
+	// (POST /announcements)
+	CreateAnnouncement(ctx context.Context, request CreateAnnouncementRequestObject) (CreateAnnouncementResponseObject, error)
+	// DeleteAnnouncement Remove an announcement.
+	// (DELETE /announcements/{announcement})
+	DeleteAnnouncement(ctx context.Context, request DeleteAnnouncementRequestObject) (DeleteAnnouncementResponseObject, error)
+	// UpdateAnnouncement Replace the content of an announcement.
+	// (PUT /announcements/{announcement})
+	UpdateAnnouncement(ctx context.Context, request UpdateAnnouncementRequestObject) (UpdateAnnouncementResponseObject, error)
 	// DeleteBudget Remove a budget.
 	// (DELETE /budgets/{budget})
 	DeleteBudget(ctx context.Context, request DeleteBudgetRequestObject) (DeleteBudgetResponseObject, error)
@@ -11918,6 +12787,96 @@ func (sh *strictHandler) GetActivity(w http.ResponseWriter, r *http.Request, id 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetActivityResponseObject); ok {
 		if err := validResponse.VisitGetActivityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateAnnouncement operation middleware
+func (sh *strictHandler) CreateAnnouncement(w http.ResponseWriter, r *http.Request) {
+	var request CreateAnnouncementRequestObject
+
+	var body CreateAnnouncementJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateAnnouncement(ctx, request.(CreateAnnouncementRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateAnnouncement")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateAnnouncementResponseObject); ok {
+		if err := validResponse.VisitCreateAnnouncementResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteAnnouncement operation middleware
+func (sh *strictHandler) DeleteAnnouncement(w http.ResponseWriter, r *http.Request, announcement ID) {
+	var request DeleteAnnouncementRequestObject
+
+	request.Announcement = announcement
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteAnnouncement(ctx, request.(DeleteAnnouncementRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteAnnouncement")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteAnnouncementResponseObject); ok {
+		if err := validResponse.VisitDeleteAnnouncementResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAnnouncement operation middleware
+func (sh *strictHandler) UpdateAnnouncement(w http.ResponseWriter, r *http.Request, announcement ID) {
+	var request UpdateAnnouncementRequestObject
+
+	request.Announcement = announcement
+
+	var body UpdateAnnouncementJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateAnnouncement(ctx, request.(UpdateAnnouncementRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAnnouncement")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateAnnouncementResponseObject); ok {
+		if err := validResponse.VisitUpdateAnnouncementResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

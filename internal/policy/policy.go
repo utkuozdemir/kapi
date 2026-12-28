@@ -93,6 +93,7 @@ type PersistedState struct {
 	RuntimeUsers          map[string]RuntimeUser                `yaml:"runtime_users,omitempty"`
 	RuntimeClients        map[string]RuntimeClient              `yaml:"runtime_clients,omitempty"`
 	RemovedUsers          []string                              `yaml:"removed_users,omitempty"` // their history remains
+	Announcements         map[string]Announcement               `yaml:"announcements,omitempty"`
 
 	// The objects which admins add while kapi runs, with the same keys as in the config files.
 	Upstreams        map[string]config.UpstreamConfig `yaml:"upstreams,omitempty"`
@@ -354,6 +355,7 @@ type Snapshot struct {
 	Now                  time.Time
 	Maintenance          bool
 	MaintenanceReason    string
+	Announcements        []AnnouncementSnapshot // the newest first
 	Pools                []PoolSnapshot
 	PoolUserAccess       map[string]map[string]PoolUserAccess // by pool and user
 	Users                []UserSnapshot
@@ -655,6 +657,8 @@ func (e *Engine) expireLocked(now time.Time) {
 			delete(e.state.UserPauses, id)
 		}
 	}
+
+	maps.DeleteFunc(e.state.Announcements, func(_ string, a Announcement) bool { return a.hasEnded(now) })
 
 	e.pruneBudgetResetsLocked(now)
 }
@@ -1729,6 +1733,7 @@ func (e *Engine) Snapshot() Snapshot {
 
 	snap := Snapshot{
 		Now:                  now,
+		Announcements:        e.announcementsLocked(),
 		DiscoveredModels:     slices.Clone(e.discoveredModels),
 		ModelShortNames:      maps.Clone(e.shortNames),
 		StaleModels:          e.staleModelsLocked(),

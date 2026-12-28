@@ -131,6 +131,28 @@ func TestCTLCommandsAndExitCodes(t *testing.T) {
 	code, _, _ = runCTL(t, "user", "enforce-budget", "alice", "missing", "off")
 	require.Equal(t, 1, code)
 
+	// Announcements.
+	code, out, errOut = runCTL(t, "announcement", "add", "Mac update", "--text", "**Saturday**", "--duration", "2d")
+	require.Equal(t, 0, code, errOut)
+	require.Equal(t, "mac_update\n", out)
+	code, out, errOut = runCTL(t, "announcement", "list")
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "Mac update")
+	code, _, errOut = runCTL(t, "announcement", "update", "mac_update", "Done")
+	require.Equal(t, 0, code, errOut)
+	updated := eng.Snapshot().Announcements[0]
+	require.Equal(t, "Done", updated.Title)
+	require.Equal(t, "**Saturday**", updated.Text)
+	require.NotNil(t, updated.Until)
+	code, _, errOut = runCTL(t, "announcement", "update", "mac_update", "Done", "--text", "")
+	require.Equal(t, 0, code, errOut)
+	require.Empty(t, eng.Snapshot().Announcements[0].Text)
+	code, _, _ = runCTL(t, "announcement", "add", "two", "titles")
+	require.Equal(t, 2, code)
+	code, _, errOut = runCTL(t, "announcement", "delete", "mac_update")
+	require.Equal(t, 0, code, errOut)
+	require.Empty(t, eng.Snapshot().Announcements)
+
 	// Model ID containing slash works cleanly.
 	code, _, errOut = runCTL(t, "model", "deny", "mac/org/model-a", "--clear-overrides")
 	require.Equal(t, 0, code, errOut)

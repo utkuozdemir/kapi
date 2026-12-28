@@ -60,3 +60,7 @@ _Avoid_: usage limit, quota, credit, token cap
 
 **Member Portal**:
 The self-service UI and API served on `--trusted-proxy-listen` where an authenticated **User** sees only their own running and waiting requests, activity, usage, permitted **Models**, and redacted team totals, may cancel them (`DELETE /api/v1/me/requests/{id}`), may create personal API keys for `--proxy-listen` when `policy.max_user_api_keys` is greater than `0` and the **User** is not paused, and may revoke existing ones at any time.
+
+**Announcement**:
+A message which an admin writes for all **Users**, with a title, an optional Markdown text and an optional end. It is on the first page of the **Member Portal** and of the admin UI, the newest first, and in `state.yaml` under `announcements`. A **User** can collapse an **Announcement**, but only an admin can remove it.
+_Avoid_: news, banner, notice, message of the day
