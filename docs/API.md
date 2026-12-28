@@ -53,6 +53,7 @@ kapi ctl user pause bob --duration 4h --reason "Back on Monday"
 kapi ctl user access alice high --pool mac --duration 2h
 kapi ctl usage --range 7d --group-by model
 kapi ctl maintenance on --reason "Updating models"
+kapi ctl announcement add "Update on Saturday" --text "The Mac is off from **10:00 to 12:00**." --duration 3d
 ```
 
 `kapi ctl --help` lists all commands. Set `--admin-url` or `KAPI_ADMIN_URL` when `kapi` runs on another machine. `--json` prints the raw answer.
@@ -72,6 +73,6 @@ The endpoint is `/mcp` on the admin address, for example `http://localhost:9090/
 
 - `viewer` offers status, activity, usage and config.
 - `operator` adds tools for daily work, such as pausing a user or turning a model on for members.
-- `admin` adds tools which create, change and remove users, clients, upstreams, budgets and the settings of pools. No tool accepts the API key of an upstream. Enter it in the UI.
+- `admin` adds tools which create, change and remove users, clients, upstreams, budgets, announcements and the settings of pools. No tool accepts the API key of an upstream. Enter it in the UI.
 
 `viewer` protects against mistakes of an agent. It is not a security boundary, because an agent which can reach `/mcp` can also reach the API on the same address.

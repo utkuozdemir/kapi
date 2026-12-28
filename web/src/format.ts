@@ -80,6 +80,17 @@ export function formatClockWithRemaining(iso: string | undefined, nowMs: number)
   return `${clock} (in ${formatCompactDuration(rem)})`
 }
 
+// The end of something which is not far away, so without the year.
+export function formatUntil(iso: string): string {
+  return new Date(iso).toLocaleString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 export function formatTimestamp(iso: string | undefined): string {
   if (!iso) {
     return ''

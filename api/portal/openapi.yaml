@@ -341,6 +341,7 @@ components:
         - now
         - me
         - maintenance
+        - announcements
         - upstreams
         - pools
         - max_api_keys
@@ -357,6 +358,11 @@ components:
           $ref: "#/components/schemas/MemberCaller"
         maintenance:
           $ref: "#/components/schemas/Maintenance"
+        announcements:
+          type: array
+          description: The current announcements, the newest first.
+          items:
+            $ref: "#/components/schemas/Announcement"
         upstreams:
           type: array
           items:
@@ -391,6 +397,24 @@ components:
           type: array
           items:
             type: string
+    Announcement:
+      type: object
+      required: [id, title, text, created_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/ID"
+        title:
+          type: string
+        text:
+          type: string
+          description: Markdown. It can be empty.
+        created_at:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+          description: When it ends. Without it, the announcement stays until an admin removes it.
     MemberQueuedRequest:
       type: object
       required: [id, client, model, pool, queued_at, timeout_at, reason]

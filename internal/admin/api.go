@@ -215,6 +215,7 @@ func (s *Server) writeAPIErrorFor(w http.ResponseWriter, r *http.Request, err er
 	case errors.Is(err, policy.ErrUnknownUser),
 		errors.Is(err, policy.ErrUnknownBudget),
 		errors.Is(err, policy.ErrUnknownUpstream),
+		errors.Is(err, policy.ErrUnknownAnnouncement),
 		errors.Is(err, policy.ErrPoolNotFound),
 		errors.Is(err, policy.ErrUnknownModel),
 		errors.Is(err, policy.ErrUnknownClient),
@@ -682,6 +683,7 @@ func (s *Server) buildStatus() api.Status {
 			Enabled: snap.Maintenance,
 			Reason:  optional(snap.MaintenanceReason),
 		},
+		Announcements:   make([]api.Announcement, 0, len(snap.Announcements)),
 		Upstreams:       make([]api.Upstream, 0, len(snap.Upstreams)),
 		Pools:           make([]api.PoolStatus, 0, len(snap.Pools)),
 		Users:           make([]api.User, 0, len(snap.Users)),
@@ -689,6 +691,12 @@ func (s *Server) buildStatus() api.Status {
 		UserModelAccess: make([]api.UserModelAccessRule, 0, len(snap.UserModelAccess)),
 		StaleModels:     append([]string{}, snap.StaleModels...),
 		Requests:        make([]api.ActiveRequest, 0, len(snap.ActiveRequestList)),
+	}
+
+	for _, a := range snap.Announcements {
+		st.Announcements = append(st.Announcements, api.Announcement{
+			Id: a.ID, Title: a.Title, Text: a.Text, CreatedAt: a.CreatedAt, Until: a.Until,
+		})
 	}
 
 	for _, r := range snap.UserModelAccess {

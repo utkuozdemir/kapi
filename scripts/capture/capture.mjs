@@ -112,6 +112,10 @@ try {
   }
 
   await open(page, '/')
+  // Open announcements leave no space for the live requests.
+  for (const title of await page.locator('.announcement-title').all()) {
+    await title.click()
+  }
   await sleep(12_000) // the memory use is polled every 10 seconds
   const manyLoaded = page.getByText(/[6-9] \/ \d+ loaded$/)
   do {

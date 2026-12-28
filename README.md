@@ -60,7 +60,7 @@ You can also write a config file, for example to keep the setup in git. See [CON
 
 ## Screenshots
 
-![Overview with the pools, the models in memory and the live requests](docs/screenshots/overview.png)
+![Overview with the announcements, the models in memory and the live requests](docs/screenshots/overview.png)
 
 | Usage | Users |
 |---|---|
@@ -68,7 +68,7 @@ You can also write a config file, for example to keep the setup in git. See [CON
 
 | Models | The page of a user |
 |---|---|
-| ![Models with their size, scores and access](docs/screenshots/models.png) | ![What Bob sees: his access, requests and limits](docs/screenshots/portal.png) |
+| ![Models with their size, scores and access](docs/screenshots/models.png) | ![What Bob sees: the announcements, and below them the access and the upstreams](docs/screenshots/portal.png) |
 
 ## Installation
 

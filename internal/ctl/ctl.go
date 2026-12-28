@@ -2,6 +2,7 @@ package ctl
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -171,6 +172,8 @@ func (r runner) dispatch(ctx context.Context, args []string) error {
 		return r.cmdUser(ctx, args[1:])
 	case "client":
 		return r.cmdClient(ctx, args[1:])
+	case "announcement":
+		return r.cmdAnnouncement(ctx, args[1:])
 	case "model":
 		return r.cmdModel(ctx, args[1:])
 	case "request":
@@ -429,6 +432,138 @@ func (r runner) cmdClient(ctx context.Context, args []string) error {
 	}
 
 	return r.checkStatus(resp.StatusCode(), resp.Body)
+}
+
+func (r runner) cmdAnnouncement(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errUsage("announcement requires a subcommand: list, add, update, delete")
+	}
+	switch args[0] {
+	case "list":
+		return r.cmdAnnouncementList(ctx, args[1:])
+	case "add":
+		body, _, err := parseAnnouncement("announcement add", "<title>", args[1:])
+		if err != nil {
+			return err
+		}
+		resp, err := r.client.CreateAnnouncementWithResponse(ctx, body)
+		if err != nil {
+			return err
+		}
+		if err = r.checkStatus(resp.StatusCode(), resp.Body); err != nil {
+			return err
+		}
+		if r.opts.asJSON || resp.JSON201 == nil {
+			return writeJSON(r.stdout, resp.Body)
+		}
+		_, err = fmt.Fprintln(r.stdout, resp.JSON201.Id)
+
+		return err
+	case "update":
+		body, id, err := parseAnnouncement("announcement update", "<id> <title>", args[1:])
+		if err != nil {
+			return err
+		}
+		if err = r.keepUnset(ctx, id, &body); err != nil {
+			return err
+		}
+		resp, err := r.client.UpdateAnnouncementWithResponse(ctx, id, body)
+		if err != nil {
+			return err
+		}
+
+		return r.checkStatus(resp.StatusCode(), resp.Body)
+	case "delete":
+		if len(args) != 2 {
+			return errUsage("usage: announcement delete <id>")
+		}
+		resp, err := r.client.DeleteAnnouncementWithResponse(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		return r.checkStatus(resp.StatusCode(), resp.Body)
+	default:
+		return errUsage("unknown announcement subcommand %q", args[0])
+	}
+}
+
+// parseAnnouncement returns the announcement, and its ID when the positional arguments begin with one.
+func parseAnnouncement(command, positional string, args []string) (api.AnnouncementRequest, string, error) {
+	var body api.AnnouncementRequest
+	fs := pflag.NewFlagSet(command, pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	text := fs.String("text", "", "Markdown text")
+	duration := fs.String("duration", "", "Time until it ends")
+	if err := fs.Parse(args); err != nil {
+		return body, "", errUsage("%v", err)
+	}
+	if fs.NArg() != len(strings.Fields(positional)) {
+		return body, "", errUsage("usage: %s %s [--text <markdown>] [--duration <dur>]", command, positional)
+	}
+	body.Title = fs.Arg(fs.NArg() - 1)
+	if fs.Changed("text") {
+		body.Text = text
+	}
+	if *duration != "" {
+		d, err := config.ParseDuration(*duration)
+		if err != nil || d <= 0 {
+			return body, "", errUsage("duration %q must be positive (e.g. 30m, 2h, 1d)", *duration)
+		}
+		body.Until = new(time.Now().Add(d))
+	}
+
+	return body, fs.Arg(0), nil
+}
+
+// keepUnset fills in the current text and end, because the API replaces the whole announcement.
+func (r runner) keepUnset(ctx context.Context, id string, body *api.AnnouncementRequest) error {
+	resp, err := r.client.GetStatusWithResponse(ctx)
+	if err != nil {
+		return err
+	}
+	if err = r.checkStatus(resp.StatusCode(), resp.Body); err != nil || resp.JSON200 == nil {
+		return err
+	}
+	for _, a := range resp.JSON200.Announcements {
+		if a.Id != id {
+			continue
+		}
+		if body.Text == nil {
+			body.Text = &a.Text
+		}
+		if body.Until == nil {
+			body.Until = a.Until
+		}
+	}
+
+	return nil
+}
+
+func (r runner) cmdAnnouncementList(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return errUsage("usage: announcement list")
+	}
+	resp, err := r.client.GetStatusWithResponse(ctx)
+	if err != nil {
+		return err
+	}
+	if err = r.checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return err
+	}
+	if resp.JSON200 == nil {
+		return writeJSON(r.stdout, resp.Body)
+	}
+	if r.opts.asJSON {
+		raw, err := json.Marshal(resp.JSON200.Announcements)
+		if err != nil {
+			return err
+		}
+
+		return writeJSON(r.stdout, raw)
+	}
+
+	return writeAnnouncements(r.stdout, resp.JSON200.Announcements)
 }
 
 func (r runner) cmdModel(ctx context.Context, args []string) error {
@@ -735,6 +870,10 @@ Commands:
   user rename <user> <name>
   user delete <user>
   client delete <id>
+  announcement list
+  announcement add <title> [--text <markdown>] [--duration <dur>]
+  announcement update <id> <title> [--text <markdown>] [--duration <dur>]
+  announcement delete <id>
   model allow|deny (<model> | --all) [--clear-overrides]
   model access <user> <model> <allow|deny|inherit>
   model prune <model>

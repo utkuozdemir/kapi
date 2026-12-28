@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -78,6 +79,26 @@ type budgetIDInput struct {
 	Budget string `json:"budget" jsonschema:"Budget ID"`
 }
 
+type announcementFields struct {
+	Title string     `json:"title"           jsonschema:"Title, at most 120 characters"`
+	Text  *string    `json:"text,omitempty"  jsonschema:"Markdown with headings, bold, italic, code, links and lists"`
+	Until *time.Time `json:"until,omitempty" jsonschema:"When it ends, in RFC 3339. It stays until somebody removes it when omitted"`
+}
+
+func (f announcementFields) request() api.AnnouncementRequest {
+	return api.AnnouncementRequest{Title: f.Title, Text: f.Text, Until: f.Until}
+}
+
+type updateAnnouncementInput struct {
+	announcementFields
+
+	Announcement string `json:"announcement" jsonschema:"Announcement ID"`
+}
+
+type announcementIDInput struct {
+	Announcement string `json:"announcement" jsonschema:"Announcement ID"`
+}
+
 type modelDetailsInput struct {
 	Model   string           `json:"model"   jsonschema:"Full model name, <upstream>/<model>"`
 	Details api.ModelDetails `json:"details" jsonschema:"Replaces all saved details. An empty object removes them"`
@@ -108,6 +129,7 @@ func registerAdminTools(srv *mcp.Server, client *api.ClientWithResponses) {
 	registerUserTools(srv, client)
 	registerUpstreamTools(srv, client)
 	registerLimitTools(srv, client)
+	registerAnnouncementTools(srv, client)
 }
 
 func registerUserTools(srv *mcp.Server, client *api.ClientWithResponses) {
@@ -285,6 +307,48 @@ func registerLimitTools(srv *mcp.Server, client *api.ClientWithResponses) {
 			resp, err := client.SetModelDetailsWithResponse(ctx, api.SetModelDetailsJSONRequestBody{
 				Model: in.Model, Details: in.Details,
 			})
+			if err != nil {
+				return 0, nil, err
+			}
+
+			return resp.StatusCode(), resp.Body, nil
+		})
+}
+
+func registerAnnouncementTools(srv *mcp.Server, client *api.ClientWithResponses) {
+	addAPITool(
+		srv,
+		"create_announcement",
+		"Add an announcement. Every user sees it in the Member Portal, also the names of models which they may not use.",
+		false,
+		func(ctx context.Context, in announcementFields) (int, []byte, error) {
+			resp, err := client.CreateAnnouncementWithResponse(ctx, in.request())
+			if err != nil {
+				return 0, nil, err
+			}
+
+			return resp.StatusCode(), resp.Body, nil
+		},
+	)
+
+	addAPITool(
+		srv,
+		"update_announcement",
+		"Replace the title, the text and the end of an announcement. get_status has the current ones.",
+		false,
+		func(ctx context.Context, in updateAnnouncementInput) (int, []byte, error) {
+			resp, err := client.UpdateAnnouncementWithResponse(ctx, in.Announcement, in.request())
+			if err != nil {
+				return 0, nil, err
+			}
+
+			return resp.StatusCode(), resp.Body, nil
+		},
+	)
+
+	addAPITool(srv, "delete_announcement", "Remove an announcement.", true,
+		func(ctx context.Context, in announcementIDInput) (int, []byte, error) {
+			resp, err := client.DeleteAnnouncementWithResponse(ctx, in.Announcement)
 			if err != nil {
 				return 0, nil, err
 			}

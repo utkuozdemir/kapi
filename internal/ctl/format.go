@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/utkuozdemir/kapi/api"
 )
@@ -196,4 +197,18 @@ func formatUpstreamMem(rt *api.UpstreamRuntime) string {
 	default:
 		return "-"
 	}
+}
+
+func writeAnnouncements(w io.Writer, announcements []api.Announcement) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "ID\tCREATED\tUNTIL\tTITLE")
+	for _, a := range announcements {
+		until := "-"
+		if a.Until != nil {
+			until = a.Until.Local().Format(time.DateTime)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.Id, a.CreatedAt.Local().Format(time.DateTime), until, a.Title)
+	}
+
+	return tw.Flush()
 }

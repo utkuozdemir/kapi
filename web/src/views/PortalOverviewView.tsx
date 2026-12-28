@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 
 import { accessLevelLabel, accessLevelTone } from '../accessLevels'
+import { Announcements } from '../components/Announcements'
 import { InfoTip } from '../components/InfoTip'
 import { KindPill } from '../components/KindPill'
 import { ModelDetailDrawer, type ModelPerfSummary } from '../components/ModelDetailDrawer'
@@ -326,6 +327,14 @@ export function PortalOverviewView({
 
   return (
     <div>
+      <Announcements
+        announcements={status.announcements}
+        nowMs={nowMs}
+        search={routeSearch}
+        hash={hash}
+        onNavigate={onNavigate}
+      />
+
       <div class="kpi-grid cols-4">
         <div class="kpi-card">
           <div class="kpi-label">

@@ -21,7 +21,7 @@ The models and their scores are real, and the sizes and speeds are close to the 
 
 | User | What happens |
 |---|---|
-| Alice | Admin. A coding agent works with a large model, and she uses a model of OpenRouter which members cannot see. |
+| Alice | Admin. Has written four announcements. A coding agent works with a large model, and she uses a model of OpenRouter which members cannot see. |
 | Bob | Chats with another large model. The two models do not fit into memory together, so Alice or Bob often waits. |
 | Carol | Used up her 5-hour budget, so her requests are refused. |
 | David | Has high access to the Mac Studio for 2 hours. |

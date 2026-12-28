@@ -314,6 +314,7 @@ Everyone who can open the UI sees these addresses, so do not put secrets into th
 `state_file` (default `state.yaml`) contains everything which was changed at runtime:
 
 - maintenance, pauses and access levels
+- announcements
 - access to models, and changes to a budget for single users
 - changed limits of pools
 - users, upstreams, pools, budgets and model details which were added in the UI, and users who were added automatically

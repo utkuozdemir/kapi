@@ -396,6 +396,19 @@ type ActivityPage struct {
 	Total      int             `json:"total"`
 }
 
+// Announcement defines model for Announcement.
+type Announcement struct {
+	CreatedAt time.Time `json:"created_at"`
+	Id        ID        `json:"id"`
+
+	// Text Markdown. It can be empty.
+	Text  string `json:"text"`
+	Title string `json:"title"`
+
+	// Until When it ends. Without it, the announcement stays until an admin removes it.
+	Until *time.Time `json:"until,omitempty"`
+}
+
 // BudgetRelease defines model for BudgetRelease.
 type BudgetRelease struct {
 	// At UTC timestamp when this budget capacity becomes free again.
@@ -619,8 +632,11 @@ type MemberQueuedRequestReason string
 
 // MemberStatus defines model for MemberStatus.
 type MemberStatus struct {
-	ActiveUsers []string    `json:"active_users"`
-	Maintenance Maintenance `json:"maintenance"`
+	ActiveUsers []string `json:"active_users"`
+
+	// Announcements The current announcements, the newest first.
+	Announcements []Announcement `json:"announcements"`
+	Maintenance   Maintenance    `json:"maintenance"`
 
 	// MaxApiKeys Maximum number of self-service API keys a user may hold. Zero disables creating new keys.
 	MaxApiKeys int           `json:"max_api_keys"`

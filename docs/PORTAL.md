@@ -2,6 +2,7 @@
 
 The portal is the page for your users. There, they see:
 
+- the announcements of the admins
 - their access, their running and waiting requests, and their budgets
 - the memory of the upstreams which report it, and which of their models are loaded
 - their own activity and usage, and the total usage of everyone without names
@@ -49,6 +50,16 @@ By default, an unknown user gets a `401`. `trusted_auto_provision` changes this:
 The users are saved in the state file, so `state_file` must not be empty. Up to 64 users can be created this way. An admin can rename or delete them. A deleted user can come back if the proxy still lets them in.
 
 Set `trusted_name_header` to the header with the display name, for example `Tailscale-User-Name`.
+
+## Announcements
+
+Use an announcement to tell your users about changes, such as a new model or an update of the machine. Click **New announcement** on the **Overview** page of the admin UI. It then appears at the top of the first page of the portal, for everyone.
+
+An announcement has a title and a text. The text can contain Markdown: headings, bold, italic, code, links and lists. HTML does not work. A link such as `[Connect](/connect)` opens a page of the portal.
+
+Without an end, an announcement stays until you remove it. The page shows the newest three, and the older ones after a click. Users can collapse an announcement, and their browser remembers it, but they cannot remove it.
+
+Everyone sees the whole text, also the names of models which they cannot use.
 
 ## API keys created by users
 

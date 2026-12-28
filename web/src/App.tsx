@@ -330,6 +330,7 @@ function AdminApp() {
           status={status}
           config={config}
           version={version}
+          search={route.search}
           hash={route.hash}
           nowMs={nowMs}
           onNavigate={navigate}

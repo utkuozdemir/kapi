@@ -48,6 +48,8 @@ export type UpstreamTest = components['schemas']['UpstreamTest']
 export type UpstreamTestResult = components['schemas']['UpstreamTestResult']
 export type PoolRequest = components['schemas']['PoolRequest']
 export type BudgetRequest = components['schemas']['BudgetRequest']
+export type Announcement = components['schemas']['Announcement']
+export type AnnouncementRequest = components['schemas']['AnnouncementRequest']
 
 type Created = components['schemas']['CreatedObject']
 
@@ -174,6 +176,18 @@ export function setBudget(id: string, body: BudgetRequest): Promise<void> {
 
 export function deleteBudget(id: string): Promise<void> {
   return apiRequest('DELETE', path('budgets', id))
+}
+
+export function createAnnouncement(announcement: AnnouncementRequest): Promise<{ id: string }> {
+  return apiRequest('POST', '/announcements', announcement)
+}
+
+export function updateAnnouncement(id: string, announcement: AnnouncementRequest): Promise<void> {
+  return apiRequest('PUT', path('announcements', id), announcement)
+}
+
+export function deleteAnnouncement(id: string): Promise<void> {
+  return apiRequest('DELETE', path('announcements', id))
 }
 
 export function setModelDetails(model: string, details: ModelDetails): Promise<void> {

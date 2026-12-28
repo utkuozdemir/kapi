@@ -413,6 +413,13 @@ func (s *Server) buildMemberStatus(caller PortalCaller) portalapi.MemberStatus {
 	)
 	models := s.buildMemberModels(snap, allowedModels, me.Role == portalapi.Admin)
 
+	announcements := make([]portalapi.Announcement, 0, len(snap.Announcements))
+	for _, a := range snap.Announcements {
+		announcements = append(announcements, portalapi.Announcement{
+			Id: a.ID, Title: a.Title, Text: a.Text, CreatedAt: a.CreatedAt, Until: a.Until,
+		})
+	}
+
 	maxAPIKeys := s.engine.MaxUserAPIKeys()
 	var proxyURL *string
 	if maxAPIKeys > 0 || slices.ContainsFunc(me.Clients, func(c portalapi.Client) bool { return c.Key != nil }) {
@@ -427,14 +434,15 @@ func (s *Server) buildMemberStatus(caller PortalCaller) portalapi.MemberStatus {
 			Enabled: snap.Maintenance,
 			Reason:  optional(snap.MaintenanceReason),
 		},
-		Upstreams:   s.buildMemberUpstreams(snap, allowedModels, me.Role == portalapi.Admin),
-		Pools:       memberPools,
-		MaxApiKeys:  maxAPIKeys,
-		ProxyUrl:    proxyURL,
-		Models:      models,
-		Requests:    myReqs,
-		Queue:       memberQueue(snap.QueuedRequests, caller.UserID),
-		ActiveUsers: activeUsers,
+		Announcements: announcements,
+		Upstreams:     s.buildMemberUpstreams(snap, allowedModels, me.Role == portalapi.Admin),
+		Pools:         memberPools,
+		MaxApiKeys:    maxAPIKeys,
+		ProxyUrl:      proxyURL,
+		Models:        models,
+		Requests:      myReqs,
+		Queue:         memberQueue(snap.QueuedRequests, caller.UserID),
+		ActiveUsers:   activeUsers,
 	}
 }
 

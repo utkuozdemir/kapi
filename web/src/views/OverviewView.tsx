@@ -3,6 +3,8 @@ import { useEffect, useState } from 'preact/hooks'
 import { cancelableRequests, raisedAccessLevels, waitBlockers } from '../accessLevels'
 import { APIError, apiRequest, listActivity, type ActivityEvent, type ConfigSummary, type Status } from '../api'
 import { appURL } from '../base'
+import { Announcements } from '../components/Announcements'
+import { AnnouncementSheet } from '../components/AnnouncementSheet'
 import { InfoTip } from '../components/InfoTip'
 import { LiveHoverCard } from '../components/LiveHoverCard'
 import { OverviewPulse } from '../components/OverviewPulse'
@@ -11,20 +13,22 @@ import { SetupChecklist } from '../components/SetupChecklist'
 import { UpstreamRuntimePanel } from '../components/UpstreamRuntimePanel'
 import { formatAge, formatElapsedMs, formatElapsedSince, formatTokens, timeUntil, waitReasonDescription, waitReasonLabel } from '../format'
 import { useHashScroll } from '../router'
+import { patchURL } from '../urlState'
 import { rowKeys } from '../components/rowKeys'
 
 interface OverviewViewProps {
   status: Status
   config: ConfigSummary | null
   version: number
+  search?: string
   hash?: string
   nowMs: number
-  onNavigate: (to: string) => void
+  onNavigate: (to: string, replace?: boolean) => void
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
 }
 
-export function OverviewView({ status, config, version, hash = '', nowMs, onNavigate, onRefresh, onNotify }: OverviewViewProps) {
+export function OverviewView({ status, config, version, search = '', hash = '', nowMs, onNavigate, onRefresh, onNotify }: OverviewViewProps) {
   useHashScroll(hash)
   const [recent, setRecent] = useState<ActivityEvent[]>([])
   const [totalRetained, setTotalRetained] = useState(0)
@@ -83,6 +87,12 @@ export function OverviewView({ status, config, version, hash = '', nowMs, onNavi
       onNotify('err', err instanceof Error ? err.message : String(err))
     }
   }
+
+  const urlParams = new URLSearchParams(search)
+  const isAddingAnnouncement = urlParams.get('add') === 'announcement'
+  const editedAnnouncement = status.announcements.find((a) => a.id === urlParams.get('announcement'))
+  const openAnnouncement = (patch: { add?: string; announcement?: string }) =>
+    onNavigate(patchURL('/', search, { add: null, announcement: null, ...patch }, hash))
 
   const pausedUsers = status.users.filter((u) => Boolean(u.pause))
   const showHolds = pausedUsers.length > 0 || status.stale_models.length > 0
@@ -144,6 +154,29 @@ export function OverviewView({ status, config, version, hash = '', nowMs, onNavi
             </div>
           )}
         </div>
+      )}
+
+      <Announcements
+        announcements={status.announcements}
+        nowMs={nowMs}
+        search={search}
+        hash={hash}
+        onNavigate={onNavigate}
+        onAdd={() => openAnnouncement({ add: 'announcement' })}
+        onEdit={(id) => openAnnouncement({ announcement: id })}
+      />
+      {(isAddingAnnouncement || editedAnnouncement) && (
+        <AnnouncementSheet
+          key={editedAnnouncement?.id}
+          announcement={editedAnnouncement}
+          nowMs={nowMs}
+          onDone={async (message) => {
+            await onRefresh()
+            onNotify('ok', message)
+            openAnnouncement({})
+          }}
+          onClose={() => openAnnouncement({})}
+        />
       )}
 
       {config && <SetupChecklist status={status} config={config} onNavigate={onNavigate} />}

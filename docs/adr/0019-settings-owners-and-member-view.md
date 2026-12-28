@@ -88,7 +88,9 @@ For a member, a **Model** which they may not use does not exist, and the same is
 
 `TestMemberSeesOnlyWhatTheyCanUse` calls every address in the spec of the portal, so a new one is checked automatically.
 
-One thing is not hidden. A member keeps their own history, also for a **Model** which they could use before. What clients see of the headers and errors of an **Upstream** is in [ADR 0020](0020-providers-as-upstreams.md).
+Two things are not hidden. A member keeps their own history, also for a **Model** which they could use before. What clients see of the headers and errors of an **Upstream** is in [ADR 0020](0020-providers-as-upstreams.md).
+
+And everyone sees every **Announcement**. An admin writes its text, so it can contain the name of a **Model** which some **Users** may not use. `kapi` does not search the text for names, but the form in the UI tells the admin who sees it.
 
 ## Consequences
 
