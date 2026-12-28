@@ -73,6 +73,7 @@ func (s *Server) buildPortalMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle(apiPrefix+"/", s.portalAPI)
 	mux.Handle("GET /static/", http.FileServerFS(assets))
+	mux.HandleFunc("GET /manifest.webmanifest", serveManifest)
 	mux.HandleFunc("GET /apple-touch-icon.png", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "static/apple-touch-icon.png")
 	})

@@ -9,7 +9,7 @@ import { extname, join } from 'node:path'
 import { chromium } from 'playwright-core'
 
 const site = process.argv[2]
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' }
 
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname.replace(/^\/kapi\//, '')

@@ -15,6 +15,7 @@ export default defineConfig({
       '/static': devAPI,
       '/metrics': devAPI,
       '/healthz': devAPI,
+      '/manifest.webmanifest': devAPI,
       '/favicon.ico': devAPI,
       '/apple-touch-icon.png': devAPI,
     },

@@ -251,7 +251,7 @@ func TestPortalStructuralIsolation(t *testing.T) {
 
 	// API-key proxy listener must never serve portal or admin routes even with valid key and identity header.
 	proxyHeaders := map[string]string{"Authorization": "Bearer sk-bob"}
-	for _, p := range []string{"/", "/connect", "/api/v1/me/status", "/api/v1/shared/usage", "/metrics"} {
+	for _, p := range []string{"/", "/connect", "/manifest.webmanifest", "/api/v1/me/status", "/api/v1/shared/usage", "/metrics"} {
 		rec := doReq(f.proxyH, http.MethodGet, p, portalBobIdentity, "", proxyHeaders)
 		require.Equal(t, http.StatusNotFound, rec.Code, "path %s must not be exposed on API-key proxy listener", p)
 	}
@@ -263,6 +263,13 @@ func TestPortalStructuralIsolation(t *testing.T) {
 		require.Equal(t, "no-store", portalHTML.Header().Get("Cache-Control"), "path %s", p)
 		require.Equal(t, "DENY", portalHTML.Header().Get("X-Frame-Options"), "path %s", p)
 		require.Contains(t, portalHTML.Body.String(), `<meta name="kapi-scope" content="portal">`, "path %s", p)
+	}
+
+	// The install manifest and its icons are static UI assets on the portal listener.
+	for _, p := range []string{"/manifest.webmanifest", "/static/icon-192.png", "/static/icon-512.png"} {
+		rec := doReq(f.trustedH, http.MethodGet, p, portalBobIdentity, "", nil)
+		require.Equal(t, http.StatusOK, rec.Code, "path %s", p)
+		require.NotEmpty(t, rec.Body.Bytes(), "path %s", p)
 	}
 
 	// /api/v1/users/{user}/budgets/reset must never be exposed on the trusted listener.
@@ -675,6 +682,9 @@ func FuzzPortalEndpoints(f *testing.F) {
 	f.Add(http.MethodDelete, "/api/v1/me/requests/1", portalBobIdentity, "")
 	f.Add(http.MethodGet, "/api/v1/config", portalAliceIdentity, "")
 	f.Add(http.MethodGet, "/metrics", portalAliceIdentity, "")
+	f.Add(http.MethodGet, "/manifest.webmanifest", portalBobIdentity, "")
+	f.Add(http.MethodGet, "/static/icon-192.png", portalBobIdentity, "")
+	f.Add(http.MethodGet, "/static/icon-512.png", portalBobIdentity, "")
 
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	cfg := config.Default()
