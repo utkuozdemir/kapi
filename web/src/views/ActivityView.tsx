@@ -26,13 +26,14 @@ import {
 } from '../format'
 import { usePortal } from '../portal'
 import type { MemberStatus } from '../portalApi'
+import { useServerNow } from '../state'
 import { rowKeys } from '../components/rowKeys'
 
 interface ActivityViewProps {
   status?: Status
   portalStatus?: MemberStatus
   search: string
-  nowMs: number
+  serverOffsetMs: number
   onNavigate: (to: string, replace?: boolean) => void
 }
 
@@ -166,7 +167,8 @@ function eventStatusTone(ev: ActivityEvent): 'ok' | 'warn' | 'fail' {
   return 'ok'
 }
 
-export function ActivityView({ status, portalStatus, search, nowMs, onNavigate }: ActivityViewProps) {
+export function ActivityView({ status, portalStatus, search, serverOffsetMs, onNavigate }: ActivityViewProps) {
+  const nowMs = useServerNow(serverOffsetMs, 30_000)
   const isPortal = Boolean(portalStatus)
   const { api } = usePortal()
   const upstreams = portalStatus?.upstreams ?? status?.upstreams
@@ -182,9 +184,13 @@ export function ActivityView({ status, portalStatus, search, nowMs, onNavigate }
   const [detailError, setDetailError] = useState<string | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const reqGenRef = useRef(0)
+  const inFlightRef = useRef(false)
+  const probeInFlightRef = useRef(false)
+  const topIdRef = useRef<number | undefined>(undefined)
+  topIdRef.current = page?.events[0]?.id
   const resolvedDetailIdRef = useRef<number | null>(null)
-  const nowMsRef = useRef(nowMs)
-  nowMsRef.current = nowMs
+  const serverOffsetRef = useRef(serverOffsetMs)
+  serverOffsetRef.current = serverOffsetMs
 
   const currentBefore = beforeStack[beforeStack.length - 1]
   const isFirstPage = beforeStack.length === 1
@@ -214,7 +220,9 @@ export function ActivityView({ status, portalStatus, search, nowMs, onNavigate }
       const rangeDef = TIME_RANGES.find((t) => t.value === filters.range)
       const since =
         filters.since ||
-        (rangeDef && rangeDef.ms > 0 ? new Date(nowMsRef.current - rangeDef.ms).toISOString() : undefined)
+        (rangeDef && rangeDef.ms > 0
+          ? new Date(Date.now() + serverOffsetRef.current - rangeDef.ms).toISOString()
+          : undefined)
       return {
         user: filters.user || undefined,
         client: filters.client || undefined,
@@ -248,7 +256,11 @@ export function ActivityView({ status, portalStatus, search, nowMs, onNavigate }
 
   const fetchPage = useCallback(
     async (silent = false) => {
+      if (silent && inFlightRef.current) {
+        return
+      }
       const gen = ++reqGenRef.current
+      inFlightRef.current = true
       if (!silent) {
         setLoading(true)
       }
@@ -273,6 +285,7 @@ export function ActivityView({ status, portalStatus, search, nowMs, onNavigate }
         setError(err instanceof Error ? err.message : String(err))
       } finally {
         if (gen === reqGenRef.current) {
+          inFlightRef.current = false
           setLoading(false)
         }
       }
@@ -306,14 +319,15 @@ export function ActivityView({ status, portalStatus, search, nowMs, onNavigate }
         return
       }
       const pausedForUX = filters.selectedId !== null || window.scrollY >= 120
-      const topId = page?.events[0]?.id
+      const topId = topIdRef.current
 
       if (!pausedForUX) {
         void fetchPage(true)
         return
       }
 
-      if (topId !== undefined) {
+      if (topId !== undefined && !probeInFlightRef.current) {
+        probeInFlightRef.current = true
         const probeQuery = buildQuery({ after: topId, before: undefined, limit: 100 })
         const { user: _ignoredUser, ...portalProbe } = probeQuery
         const probePromise = isPortal
@@ -328,11 +342,14 @@ export function ActivityView({ status, portalStatus, search, nowMs, onNavigate }
           .catch(() => {
             // Keep existing badge count on transient errors.
           })
+          .finally(() => {
+            probeInFlightRef.current = false
+          })
       }
     }, LIVE_POLL_MS)
 
     return () => window.clearInterval(id)
-  }, [canAutoLive, filters.selectedId, page, fetchPage, buildQuery, isPortal, api])
+  }, [canAutoLive, filters.selectedId, fetchPage, buildQuery, isPortal, api])
 
   // Load detail drawer event from current page or GET /api/v1/activity/{id}.
   useEffect(() => {

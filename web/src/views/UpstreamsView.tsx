@@ -21,7 +21,7 @@ import { durationWords, parseDuration } from '../durations'
 import { formatAge, formatGiB, upstreamTypeLabel } from '../format'
 import { useHashScroll } from '../router'
 import { isProvider, upstreamKind, type UpstreamType } from '../upstreams'
-import { useAction } from '../state'
+import { useAction, useServerNow } from '../state'
 import { buildURL, patchURL } from '../urlState'
 
 interface UpstreamsViewProps {
@@ -30,7 +30,7 @@ interface UpstreamsViewProps {
   configError: string | null
   search: string
   hash: string
-  nowMs: number
+  serverOffsetMs: number
   onNavigate: (to: string, replace?: boolean) => void
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
@@ -58,11 +58,12 @@ export function UpstreamsView({
   configError,
   search,
   hash,
-  nowMs,
+  serverOffsetMs,
   onNavigate,
   onRefresh,
   onNotify,
 }: UpstreamsViewProps) {
+  const nowMs = useServerNow(serverOffsetMs, 30_000)
   const params = new URLSearchParams(search)
   const adding = params.get('add')
   const selected = config?.upstreams.find((u) => u.id === params.get('upstream')) ?? null

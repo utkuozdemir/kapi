@@ -31,6 +31,7 @@ import { READ_ONLY_TITLE, usePortal } from '../portal'
 import type { MemberStatus, PortalActivityEvent } from '../portalApi'
 import { copyTextToClipboard, portalBaseURL, proxyBaseURL } from '../portalBaseUrl'
 import { useHashScroll } from '../router'
+import { useServerNow } from '../state'
 import { patchURL } from '../urlState'
 
 interface ConnectViewProps {
@@ -39,7 +40,7 @@ interface ConnectViewProps {
   proxyListen?: string // only for the admin UI
   search?: string
   hash?: string
-  nowMs?: number
+  serverOffsetMs?: number
   onRefresh?: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
   onNavigate?: (to: string, replace?: boolean) => void
@@ -193,11 +194,12 @@ export function ConnectView({
   proxyListen,
   search = '',
   hash = '',
-  nowMs,
+  serverOffsetMs = 0,
   onRefresh,
   onNotify,
   onNavigate,
 }: ConnectViewProps) {
+  const nowMs = useServerNow(serverOffsetMs, 30_000)
   const { api, readOnly } = usePortal()
   const urlParams = useMemo(() => new URLSearchParams(search), [search])
   const rawClient = urlParams.get('client')
@@ -466,7 +468,7 @@ export function ConnectView({
                   title={readOnly ? READ_ONLY_TITLE : undefined}
                   onClick={() => {
                     setDetectedEvent(null)
-                    setWatchingSince(new Date((nowMs ?? Date.now()) - 1000).toISOString())
+                    setWatchingSince(new Date(Date.now() + serverOffsetMs - 1000).toISOString())
                   }}
                 >
                   {detectedEvent ? 'Watch again' : 'Watch for test request'}
@@ -680,7 +682,7 @@ export function ConnectView({
                               title={offSince ? formatTimestamp(offSince) : undefined}
                             >
                               {offSince
-                                ? `Off for members (${formatAge(offSince, nowMs ?? Date.now())})`
+                                ? `Off for members (${formatAge(offSince, nowMs)})`
                                 : 'Off for members'}
                             </span>
                           </>

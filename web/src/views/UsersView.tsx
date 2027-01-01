@@ -23,7 +23,7 @@ import { Confirm } from '../components/Sheet'
 import { BudgetsPanel } from '../components/BudgetsPanel'
 import { ClientSheet, UserSheet } from '../components/UserSheet'
 import { proxyBaseURL } from '../portalBaseUrl'
-import { useAction } from '../state'
+import { useAction, useServerNow } from '../state'
 import { InfoTip } from '../components/InfoTip'
 import { Popover } from '../components/Popover'
 import { ReasonPill } from '../components/ReasonPill'
@@ -37,7 +37,7 @@ interface UsersViewProps {
   config: ConfigSummary | null
   search?: string
   hash?: string
-  nowMs: number
+  serverOffsetMs: number
   onNavigate: (to: string, replace?: boolean) => void
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
@@ -78,7 +78,11 @@ function clientCount(u: User): string {
   return `${n} ${n === 1 ? 'client' : 'clients'}`
 }
 
-export function UsersView({ status, config, search: routeSearch = '', hash = '', nowMs, onNavigate, onRefresh, onNotify, onViewAs }: UsersViewProps) {
+export function UsersView({ status, config, search: routeSearch = '', hash = '', serverOffsetMs, onNavigate, onRefresh, onNotify, onViewAs }: UsersViewProps) {
+  const hasCountdown =
+    status.pools.some((p) => p.access_levels?.some((l) => Boolean(l.until))) ||
+    status.users.some((u) => Boolean(u.pause?.until || exhaustedBudgetSummary(u.budgets)?.available_at))
+  const nowMs = useServerNow(serverOffsetMs, hasCountdown ? 1000 : 30_000)
   const urlParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch])
   const urlQuery = urlParams.get('q') ?? ''
   const rawFilter = urlParams.get('filter')

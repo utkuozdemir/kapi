@@ -5,20 +5,25 @@ import { apiRequest, type Status, type UserAccessLevel } from '../api'
 import { appURL } from '../base'
 import { formatTokens } from '../format'
 import { runningRequests } from '../pools'
+import { useServerNow } from '../state'
 import { raisedAccess, requestsText } from '../statusLine'
 import { InfoTip } from './InfoTip'
 import { LiveHoverCard } from './LiveHoverCard'
 
 interface StatusStripProps {
   status: Status
-  nowMs: number
+  serverOffsetMs: number
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
   onNavigate: (to: string) => void
 }
 
-export function StatusStrip({ status, nowMs, onRefresh, onNotify, onNavigate }: StatusStripProps) {
+export function StatusStrip({ status, serverOffsetMs, onRefresh, onNotify, onNavigate }: StatusStripProps) {
   const [busy, setBusy] = useState(false)
+  const hasCountdown =
+    !status.maintenance.enabled &&
+    status.pools.some((p) => p.access_levels?.some((l) => Boolean(l.until)))
+  const nowMs = useServerNow(serverOffsetMs, hasCountdown ? 1000 : 30_000)
 
   const maint = status.maintenance
   const running = runningRequests(status.pools)

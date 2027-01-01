@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
 import { accessLevelLabel, accessLevelTone } from '../accessLevels'
 import { Announcements } from '../components/Announcements'
@@ -35,14 +35,18 @@ import type {
 } from '../portalApi'
 import { overallAccess, runningRequests } from '../pools'
 import { useHashScroll } from '../router'
+import { useServerNow } from '../state'
 import { patchURL } from '../urlState'
 import { rowKeys } from '../components/rowKeys'
+
+const RECENT_ACTIVITY_POLL_MS = 60_000
+const SHARED_USAGE_POLL_MS = 300_000
 
 interface PortalOverviewViewProps {
   status: MemberStatus
   search?: string
   hash?: string
-  nowMs: number
+  serverOffsetMs: number
   onRefresh?: () => Promise<void>
   onNotify?: (kind: 'ok' | 'info' | 'err', message: string) => void
   onNavigate: (to: string, replace?: boolean) => void
@@ -101,11 +105,16 @@ export function PortalOverviewView({
   status,
   search: routeSearch = '',
   hash = '',
-  nowMs,
+  serverOffsetMs,
   onRefresh,
   onNotify,
   onNavigate,
 }: PortalOverviewViewProps) {
+  const hasLiveTimers =
+    status.requests.length > 0 ||
+    (status.queue?.length ?? 0) > 0 ||
+    Boolean(exhaustedBudgetSummary(status.me.budgets)?.available_at)
+  const nowMs = useServerNow(serverOffsetMs, hasLiveTimers ? 1000 : 30_000)
   const { api, readOnly, href } = usePortal()
   const urlParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch])
   const urlQuery = urlParams.get('q') ?? ''
@@ -185,11 +194,13 @@ export function PortalOverviewView({
     return Array.from(set)
   }, [status.models])
 
+  const lastSharedFetchRef = useRef(0)
+
   useEffect(() => {
     let active = true
     let ctrl = new AbortController()
 
-    const load = () => {
+    const loadRecent = () => {
       if (document.hidden) {
         return
       }
@@ -205,6 +216,36 @@ export function PortalOverviewView({
           }
         })
         .catch(() => {})
+    }
+
+    loadRecent()
+    const timer = window.setInterval(loadRecent, RECENT_ACTIVITY_POLL_MS)
+    document.addEventListener('visibilitychange', loadRecent)
+
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', loadRecent)
+      ctrl.abort()
+    }
+  }, [api])
+
+  useEffect(() => {
+    let active = true
+    let ctrl = new AbortController()
+    lastSharedFetchRef.current = 0
+
+    const loadShared = (force = false) => {
+      if (document.hidden) {
+        return
+      }
+      const now = Date.now()
+      if (!force && now - lastSharedFetchRef.current < SHARED_USAGE_POLL_MS) {
+        return
+      }
+      lastSharedFetchRef.current = now
+      ctrl.abort()
+      ctrl = new AbortController()
 
       api
         .getSharedUsage('7d', ctrl.signal)
@@ -216,20 +257,22 @@ export function PortalOverviewView({
         .catch(() => {})
     }
 
-    load()
-    const timer = window.setInterval(load, 60_000)
-    document.addEventListener('visibilitychange', load)
+    loadShared(true)
+    const timer = window.setInterval(() => loadShared(true), SHARED_USAGE_POLL_MS)
+    const onVis = () => loadShared(false)
+    document.addEventListener('visibilitychange', onVis)
 
     return () => {
       active = false
       window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', load)
+      document.removeEventListener('visibilitychange', onVis)
       ctrl.abort()
     }
   }, [api])
 
+  const drawerOpen = selectedModelId !== null
   useEffect(() => {
-    if (!selectedModelId) {
+    if (!drawerOpen) {
       return
     }
     let active = true
@@ -247,7 +290,7 @@ export function PortalOverviewView({
       active = false
       ctrl.abort()
     }
-  }, [selectedModelId, api])
+  }, [drawerOpen, api])
 
   const myModelPerf = useMemo(() => {
     const map = new Map<string, ModelPerfSummary>()

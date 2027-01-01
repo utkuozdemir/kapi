@@ -14,7 +14,7 @@ import { PortalContext, usePortal, type Portal } from './portal'
 import { portalAPI, type MemberStatus } from './portalApi'
 import { normalizePath, scrollToHash, useRoute, type RouteState } from './router'
 import { isPortalScope } from './scope'
-import { useConfig, useNow, usePortalStatusPoller, useStatusPoller } from './state'
+import { useConfig, usePortalStatusPoller, useStatusPoller } from './state'
 import { buildPreviewURL, forOtherUser, parsePreviewParams } from './urlState'
 import { ActivityView } from './views/ActivityView'
 import { ConnectView } from './views/ConnectView'
@@ -106,7 +106,6 @@ interface PortalPagesProps {
 
 function PortalPages({ route, navigate }: PortalPagesProps) {
   const { status, error, serverOffsetMs, refresh } = usePortalStatusPoller(usePortal())
-  const nowMs = useNow(1000) + serverOffsetMs
   const { toasts, dismissToast, notify } = useToasts()
 
   if (!status) {
@@ -122,7 +121,7 @@ function PortalPages({ route, navigate }: PortalPagesProps) {
   return (
     <Fragment key={status.me.id}>
       <PortalHeader status={status} onNavigate={navigate} onNotify={notify} />
-      <PortalStatusStrip status={status} nowMs={nowMs} onNotify={notify} onNavigate={navigate} />
+      <PortalStatusStrip status={status} serverOffsetMs={serverOffsetMs} onNotify={notify} onNavigate={navigate} />
       <PortalTabs active={route.path} onNavigate={navigate} />
 
       {error && (
@@ -139,14 +138,14 @@ function PortalPages({ route, navigate }: PortalPagesProps) {
           status={status}
           search={route.search}
           hash={route.hash}
-          nowMs={nowMs}
+          serverOffsetMs={serverOffsetMs}
           onRefresh={refresh}
           onNotify={notify}
           onNavigate={navigate}
         />
       )}
       {route.path === '/activity' && (
-        <ActivityView portalStatus={status} search={route.search} nowMs={nowMs} onNavigate={navigate} />
+        <ActivityView portalStatus={status} search={route.search} serverOffsetMs={serverOffsetMs} onNavigate={navigate} />
       )}
       {route.path === '/usage' && (
         <LazyUsageView portalStatus={status} search={route.search} onNavigate={navigate} />
@@ -156,7 +155,7 @@ function PortalPages({ route, navigate }: PortalPagesProps) {
           status={status}
           search={route.search}
           hash={route.hash}
-          nowMs={nowMs}
+          serverOffsetMs={serverOffsetMs}
           onRefresh={refresh}
           onNotify={notify}
           onNavigate={navigate}
@@ -249,16 +248,23 @@ function ViewAs({ userId, to, users, onNavigate, onExit }: ViewAsProps) {
 
 function AdminApp() {
   const { route, navigate } = useRoute(false)
-  const { status, error, version, serverOffsetMs, refresh: refreshStatus } = useStatusPoller()
+  const { previewUser, previewTo } = parsePreviewParams(route.search)
+  const { status, error, version, serverOffsetMs, refresh: refreshStatus } = useStatusPoller(Boolean(previewUser))
   // Another admin or an agent can change these at any time.
-  const objects = JSON.stringify([status?.upstreams, status?.pools, status?.users].map((l) => l?.map((o) => [o.id, o.name])))
-  const { config, configError, reloadConfig } = useConfig(`${route.path} ${objects}`)
-  const nowMs = useNow(1000) + serverOffsetMs
+  const objects = useMemo(
+    () =>
+      status
+        ? JSON.stringify([status.upstreams, status.pools, status.users].map((l) => l.map((o) => [o.id, o.name])))
+        : '',
+    [status],
+  )
+  const { config, configError, reloadConfig } = useConfig(
+    status && !previewUser ? `${route.path} ${objects}` : null,
+  )
   const { toasts, dismissToast, notify } = useToasts()
   const refresh = useCallback(async () => {
     await Promise.all([refreshStatus(), reloadConfig()])
   }, [refreshStatus, reloadConfig])
-  const { previewUser, previewTo } = parsePreviewParams(route.search)
   const adminPageRef = useRef('/')
   if (!previewUser) {
     adminPageRef.current = `${route.path}${route.search}${route.hash}`
@@ -303,7 +309,7 @@ function AdminApp() {
         onViewAs={viewAs}
       />
       {status.upstreams.length > 0 && (
-        <StatusStrip status={status} nowMs={nowMs} onRefresh={refresh} onNotify={notify} onNavigate={navigate} />
+        <StatusStrip status={status} serverOffsetMs={serverOffsetMs} onRefresh={refresh} onNotify={notify} onNavigate={navigate} />
       )}
       <Tabs
         active={route.path}
@@ -332,7 +338,7 @@ function AdminApp() {
           version={version}
           search={route.search}
           hash={route.hash}
-          nowMs={nowMs}
+          serverOffsetMs={serverOffsetMs}
           onNavigate={navigate}
           onRefresh={refresh}
           onNotify={notify}
@@ -345,7 +351,7 @@ function AdminApp() {
           configError={configError}
           search={route.search}
           hash={route.hash}
-          nowMs={nowMs}
+          serverOffsetMs={serverOffsetMs}
           onNavigate={navigate}
           onRefresh={refresh}
           onNotify={notify}
@@ -357,7 +363,7 @@ function AdminApp() {
           config={config}
           search={route.search}
           hash={route.hash}
-          nowMs={nowMs}
+          serverOffsetMs={serverOffsetMs}
           onNavigate={navigate}
           onRefresh={refresh}
           onNotify={notify}
@@ -370,14 +376,14 @@ function AdminApp() {
           config={config}
           search={route.search}
           hash={route.hash}
-          nowMs={nowMs}
+          serverOffsetMs={serverOffsetMs}
           onNavigate={navigate}
           onRefresh={refresh}
           onNotify={notify}
         />
       )}
       {route.path === '/activity' && (
-        <ActivityView status={status} search={route.search} nowMs={nowMs} onNavigate={navigate} />
+        <ActivityView status={status} search={route.search} serverOffsetMs={serverOffsetMs} onNavigate={navigate} />
       )}
       {route.path === '/usage' && (
         <LazyUsageView status={status} search={route.search} onNavigate={navigate} />
@@ -388,7 +394,7 @@ function AdminApp() {
           proxyListen={config?.proxy_listen}
           search={route.search}
           hash={route.hash}
-          nowMs={nowMs}
+          serverOffsetMs={serverOffsetMs}
           onNotify={notify}
           onNavigate={navigate}
         />

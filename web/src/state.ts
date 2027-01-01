@@ -7,21 +7,38 @@ import type { MemberStatus } from './portalApi'
 const POLL_INTERVAL_MS = 5000
 const POLL_TIMEOUT_MS = 15_000
 
-export function useNow(intervalMs = 1000): number {
-  const [now, setNow] = useState(() => Date.now())
+export function useNow(intervalMs = 1000, enabled = true): number {
+  const [, setTick] = useState(0)
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), intervalMs)
-    return () => window.clearInterval(id)
-  }, [intervalMs])
+    if (!enabled || intervalMs <= 0) {
+      return
+    }
+    const tick = () => {
+      if (!document.hidden) {
+        setTick((t) => t + 1)
+      }
+    }
+    const id = window.setInterval(tick, intervalMs)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [intervalMs, enabled])
 
-  return now
+  return Date.now()
+}
+
+export function useServerNow(serverOffsetMs: number, intervalMs = 1000, enabled = true): number {
+  return useNow(intervalMs, enabled) + serverOffsetMs
 }
 
 export function usePoller<T extends { now: string }>(
   fetcher: (signal: AbortSignal) => Promise<T>,
   clearWithoutUser = false, // the user is signed out or removed
   pollWhenHidden?: () => boolean,
+  paused = false,
 ) {
   const [status, setStatus] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -73,7 +90,13 @@ export function usePoller<T extends { now: string }>(
     }
   }, [fetcher, clearWithoutUser])
 
+  const pausePolling = paused && status !== null
   useEffect(() => {
+    if (pausePolling) {
+      inflightRef.current?.abort()
+      return
+    }
+
     void refresh()
 
     const tick = () => {
@@ -90,13 +113,13 @@ export function usePoller<T extends { now: string }>(
       document.removeEventListener('visibilitychange', tick)
       inflightRef.current?.abort()
     }
-  }, [refresh, pollWhenHidden])
+  }, [refresh, pollWhenHidden, pausePolling])
 
   return { status, error, version, serverOffsetMs, refresh }
 }
 
-export function useStatusPoller() {
-  return usePoller<Status>(getStatus, false)
+export function useStatusPoller(paused = false) {
+  return usePoller<Status>(getStatus, false, undefined, paused)
 }
 
 function isPortalAlertArmed(): boolean {
@@ -113,7 +136,7 @@ export function usePortalStatusPoller({ api, readOnly }: Portal) {
 
 // The objects with their settings and owners. They change rarely, so they are loaded for every page and after every change
 // instead of being polled.
-export function useConfig(page: string) {
+export function useConfig(page: string | null) {
   const [config, setConfig] = useState<ConfigSummary | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const latestRef = useRef(0)
@@ -134,6 +157,9 @@ export function useConfig(page: string) {
   }, [])
 
   useEffect(() => {
+    if (page === null) {
+      return
+    }
     void reloadConfig()
   }, [reloadConfig, page])
 

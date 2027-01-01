@@ -13,6 +13,7 @@ import { SetupChecklist } from '../components/SetupChecklist'
 import { UpstreamRuntimePanel } from '../components/UpstreamRuntimePanel'
 import { formatAge, formatElapsedMs, formatElapsedSince, formatTokens, timeUntil, waitReasonDescription, waitReasonLabel } from '../format'
 import { useHashScroll } from '../router'
+import { useServerNow } from '../state'
 import { patchURL } from '../urlState'
 import { rowKeys } from '../components/rowKeys'
 
@@ -22,13 +23,15 @@ interface OverviewViewProps {
   version: number
   search?: string
   hash?: string
-  nowMs: number
+  serverOffsetMs: number
   onNavigate: (to: string, replace?: boolean) => void
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
 }
 
-export function OverviewView({ status, config, version, search = '', hash = '', nowMs, onNavigate, onRefresh, onNotify }: OverviewViewProps) {
+export function OverviewView({ status, config, version, search = '', hash = '', serverOffsetMs, onNavigate, onRefresh, onNotify }: OverviewViewProps) {
+  const hasLiveTimers = status.requests.length > 0 || (status.queue?.length ?? 0) > 0
+  const nowMs = useServerNow(serverOffsetMs, hasLiveTimers ? 1000 : 30_000)
   useHashScroll(hash)
   const [recent, setRecent] = useState<ActivityEvent[]>([])
   const [totalRetained, setTotalRetained] = useState(0)

@@ -24,6 +24,7 @@ import {
   upstreamDisplayName,
 } from '../format'
 import { useHashScroll } from '../router'
+import { useServerNow } from '../state'
 import { rowKeys } from '../components/rowKeys'
 import { buildURL, patchURL } from '../urlState'
 
@@ -32,7 +33,7 @@ interface ModelsViewProps {
   config: ConfigSummary | null
   search?: string
   hash?: string
-  nowMs: number
+  serverOffsetMs: number
   onNavigate: (to: string, replace?: boolean) => void
   onRefresh: () => Promise<void>
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
@@ -41,7 +42,8 @@ interface ModelsViewProps {
 type ModelSubView = 'catalog' | 'matrix'
 type ModelFilter = 'all' | 'members' | 'admin' | 'offline'
 
-export function ModelsView({ status, config, search: routeSearch = '', hash = '', nowMs, onNavigate, onRefresh, onNotify }: ModelsViewProps) {
+export function ModelsView({ status, config, search: routeSearch = '', hash = '', serverOffsetMs, onNavigate, onRefresh, onNotify }: ModelsViewProps) {
+  const nowMs = useServerNow(serverOffsetMs, 30_000)
   const urlParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch])
   const subView: ModelSubView = urlParams.get('view') === 'matrix' ? 'matrix' : 'catalog'
   const rawFilter = urlParams.get('filter')

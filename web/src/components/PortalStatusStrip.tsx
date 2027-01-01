@@ -4,18 +4,24 @@ import { formatClockWithRemaining, formatTokens, waitReasonLabel } from '../form
 import { overallAccess, runningRequests, slotsLabel } from '../pools'
 import { READ_ONLY_TITLE, usePortal } from '../portal'
 import type { MemberStatus } from '../portalApi'
+import { useServerNow } from '../state'
 import { memberAccessText } from '../statusLine'
 import { InfoTip } from './InfoTip'
 import { exhaustedBudgetSummary } from '../budgets'
 
 interface PortalStatusStripProps {
   status: MemberStatus
-  nowMs: number
+  serverOffsetMs: number
   onNotify: (kind: 'ok' | 'info' | 'err', message: string) => void
   onNavigate: (to: string) => void
 }
 
-export function PortalStatusStrip({ status, nowMs, onNotify, onNavigate }: PortalStatusStripProps) {
+export function PortalStatusStrip({ status, serverOffsetMs, onNotify, onNavigate }: PortalStatusStripProps) {
+  const hasCountdown =
+    Boolean(status.me.pause?.until) ||
+    status.pools.some((p) => Boolean(p.available_at || p.access_level?.until)) ||
+    Boolean(exhaustedBudgetSummary(status.me.budgets)?.available_at)
+  const nowMs = useServerNow(serverOffsetMs, hasCountdown ? 1000 : 30_000)
   const { readOnly, href } = usePortal()
   const [watchOpen, setWatchOpen] = useState(() => {
     if (readOnly) {
