@@ -336,6 +336,14 @@ func (e *Engine) applySettingsLocked(old settings) []context.CancelFunc {
 			cancels = append(cancels, req.cancel)
 		}
 	}
+	for id, t := range e.turns {
+		if !hasKey(e.poolMap, id) {
+			if t.timer != nil {
+				t.timer.Stop()
+			}
+			delete(e.turns, id)
+		}
+	}
 	e.dispatchAllLocked()
 
 	return cancels

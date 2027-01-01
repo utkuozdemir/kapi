@@ -1,13 +1,16 @@
 package activity
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,8 +27,9 @@ const (
 	defaultFlushInterval = 100 * time.Millisecond
 	defaultPruneInterval = 10 * time.Minute
 	flushWaitTimeout     = 2 * time.Second
-	latestSchemaVersion  = 6
+	latestSchemaVersion  = 7
 	maxReasonDetailRunes = 256
+	readPoolMaxOpenConns = 4
 )
 
 // Listener identifies which proxy listener received an inference request.
@@ -144,6 +148,7 @@ type Options struct {
 // Writes are batched asynchronously off the inference path so storage errors never block requests.
 type Store struct {
 	db            *sql.DB
+	readDB        *sql.DB // separate read-only WAL pool on disk, equals db for :memory:
 	isDisk        bool
 	capacity      int
 	retention     time.Duration
@@ -194,13 +199,12 @@ func Open(opts Options) (*Store, error) {
 	capacity := opts.Capacity
 
 	if isDisk {
-		dir := filepath.Dir(rawPath)
-		if dir != "" && dir != "." {
-			if err := os.MkdirAll(dir, 0o750); err != nil {
-				return nil, fmt.Errorf("create storage directory %q: %w", dir, err)
-			}
+		absPath, pathErr := prepareDiskPath(rawPath)
+		if pathErr != nil {
+			return nil, pathErr
 		}
-		dsn = rawPath
+		rawPath = absPath
+		dsn = sqliteFileURI(absPath, "")
 	} else if capacity <= 0 {
 		capacity = defaultCapacity
 	}
@@ -231,8 +235,30 @@ func Open(opts Options) (*Store, error) {
 		return nil, fmt.Errorf("seed next event id: %w", err)
 	}
 
+	readDB := db
+	if isDisk {
+		readDSN := sqliteFileURI(
+			rawPath,
+			"_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)&_pragma=query_only(ON)&_pragma=foreign_keys(ON)",
+		)
+		rdb, openErr := sql.Open(driverName, readDSN)
+		if openErr != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("open sqlite reader pool: %w", openErr)
+		}
+		rdb.SetMaxOpenConns(readPoolMaxOpenConns)
+		rdb.SetMaxIdleConns(readPoolMaxOpenConns)
+		if pingErr := rdb.PingContext(ctx); pingErr != nil {
+			_ = rdb.Close()
+			_ = db.Close()
+			return nil, fmt.Errorf("ping sqlite reader pool: %w", pingErr)
+		}
+		readDB = rdb
+	}
+
 	s := &Store{
 		db:            db,
+		readDB:        readDB,
 		isDisk:        isDisk,
 		capacity:      capacity,
 		retention:     opts.Retention,
@@ -341,7 +367,35 @@ func migrate(ctx context.Context, db *sql.DB, oldUpstreamID string) error {
 		}
 	}
 
+	if version < 7 {
+		if err := applyMigrationV7(ctx, db); err != nil {
+			return fmt.Errorf("apply migration v7: %w", err)
+		}
+	}
+
 	return nil
+}
+
+// applyMigrationV7 adds indexes for user-scoped cursor pagination and fast denial summaries.
+func applyMigrationV7(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, stmt := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_request_events_user_id ON request_events (user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_request_events_user_denied ON request_events (user_id) WHERE denied = 1`,
+		`CREATE INDEX IF NOT EXISTS idx_request_events_denied ON request_events (id) WHERE denied = 1`,
+		`PRAGMA user_version = 7`,
+	} {
+		if _, err = tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 // applyMigrationV6 renames two reasons to the words of the glossary.
@@ -530,35 +584,82 @@ func (s *Store) Record(rec Record) Record {
 
 // Flush waits until all previously enqueued records have been committed to SQLite.
 func (s *Store) Flush() {
+	_ = s.FlushContext(context.Background())
+}
+
+// FlushContext waits until all previously enqueued records have been committed to SQLite,
+// or until ctx is canceled or flushWaitTimeout elapses.
+func (s *Store) FlushContext(ctx context.Context) error {
+	timer := time.NewTimer(flushWaitTimeout)
+	defer timer.Stop()
+
+	done := make(chan struct{})
+
 	s.closeMu.RLock()
 	if s.closed {
 		s.closeMu.RUnlock()
-		return
+		return nil
 	}
 
-	done := make(chan struct{})
 	select {
 	case s.flushCh <- done:
 		s.closeMu.RUnlock()
 	case <-s.doneCh:
 		s.closeMu.RUnlock()
-		return
+		return nil
+	case <-ctx.Done():
+		s.closeMu.RUnlock()
+		return ctx.Err()
+	case <-timer.C:
+		s.closeMu.RUnlock()
+		s.reportError("flush", errors.New("timed out waiting to enqueue writer flush"))
+		return context.DeadlineExceeded
 	}
-
-	timer := time.NewTimer(flushWaitTimeout)
-	defer timer.Stop()
 
 	select {
 	case <-done:
+		return nil
 	case <-s.doneCh:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-timer.C:
 		s.reportError("flush", errors.New("timed out waiting for writer flush"))
+		return context.DeadlineExceeded
 	}
 }
 
 // IsDisk reports whether the store is backed by an on-disk SQLite file.
 func (s *Store) IsDisk() bool {
 	return s.isDisk
+}
+
+func prepareDiskPath(rawPath string) (string, error) {
+	absPath, err := filepath.Abs(rawPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve storage path %q: %w", rawPath, err)
+	}
+	dir := filepath.Dir(absPath)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return "", fmt.Errorf("create storage directory %q: %w", dir, err)
+		}
+	}
+
+	return absPath, nil
+}
+
+func sqliteFileURI(absPath, rawQuery string) string {
+	slashPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(slashPath, "/") {
+		slashPath = "/" + slashPath
+	}
+
+	return (&url.URL{
+		Scheme:   "file",
+		Path:     slashPath,
+		RawQuery: rawQuery,
+	}).String()
 }
 
 // Close flushes queued writes, checkpoints WAL on disk databases, and closes SQLite.
@@ -570,6 +671,12 @@ func (s *Store) Close() error {
 		s.closeMu.Unlock()
 
 		<-s.doneCh
+
+		if s.readDB != nil && s.readDB != s.db {
+			if err := s.readDB.Close(); err != nil {
+				s.logger.Warn("sqlite reader pool close failed", "error", err)
+			}
+		}
 
 		ctx := context.Background()
 		if s.isDisk {
@@ -823,7 +930,7 @@ func (s *Store) Recent() []Record {
 	s.Flush()
 
 	ctx := context.Background()
-	rows, err := s.db.QueryContext(ctx, `SELECT `+selectColumns+` FROM request_events ORDER BY id DESC`)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT `+selectColumns+` FROM request_events ORDER BY id DESC`)
 	if err != nil {
 		s.reportError("query", err)
 		return nil
@@ -849,17 +956,23 @@ func (s *Store) Recent() []Record {
 
 // Get returns the retained record with the given ID.
 func (s *Store) Get(id uint64) (Record, bool) {
+	return s.GetContext(context.Background(), id)
+}
+
+// GetContext returns the retained record with the given ID, respecting ctx cancellation.
+func (s *Store) GetContext(ctx context.Context, id uint64) (Record, bool) {
 	if id == 0 {
 		return Record{}, false
 	}
 
-	s.Flush()
+	if err := s.FlushContext(ctx); err != nil && ctx.Err() != nil {
+		return Record{}, false
+	}
 
-	ctx := context.Background()
-	row := s.db.QueryRowContext(ctx, `SELECT `+selectColumns+` FROM request_events WHERE id = ?`, id)
+	row := s.readDB.QueryRowContext(ctx, `SELECT `+selectColumns+` FROM request_events WHERE id = ?`, id)
 	rec, err := scanRecord(row)
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
 			s.reportError("query", err)
 		}
 		return Record{}, false
@@ -873,7 +986,7 @@ func (s *Store) Count() int {
 	s.Flush()
 
 	var count int
-	err := s.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM request_events`).Scan(&count)
+	err := s.readDB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM request_events`).Scan(&count)
 	if err != nil {
 		s.reportError("query", err)
 		return 0
@@ -889,6 +1002,43 @@ func (s *Store) Capacity() int {
 
 // Query filters, sorts, and cursor-paginates retained records.
 func (s *Store) Query(q Query) Page {
+	return s.QueryContext(context.Background(), q)
+}
+
+func (s *Store) querySummary(ctx context.Context, q Query) (int, int, time.Time, error) {
+	var (
+		total       int
+		denied      int
+		oldestNs    sql.NullInt64
+		summarySQL  string
+		summaryArgs []any
+	)
+	if q.ScopeSummaryToUser && q.User != "" {
+		summarySQL = `SELECT
+			(SELECT COUNT(*) FROM request_events WHERE user_id = ?),
+			(SELECT COUNT(*) FROM request_events WHERE user_id = ? AND denied = 1),
+			(SELECT MIN(at_unix_ns) FROM request_events WHERE user_id = ?)`
+		summaryArgs = []any{q.User, q.User, q.User}
+	} else {
+		summarySQL = `SELECT
+			(SELECT COUNT(*) FROM request_events),
+			(SELECT COUNT(*) FROM request_events WHERE denied = 1),
+			(SELECT MIN(at_unix_ns) FROM request_events)`
+	}
+	if err := s.readDB.QueryRowContext(ctx, summarySQL, summaryArgs...).Scan(&total, &denied, &oldestNs); err != nil {
+		return 0, 0, time.Time{}, err
+	}
+
+	var oldest time.Time
+	if oldestNs.Valid {
+		oldest = time.Unix(0, oldestNs.Int64).UTC()
+	}
+
+	return total, denied, oldest, nil
+}
+
+// QueryContext filters, sorts, and cursor-paginates retained records, respecting ctx cancellation.
+func (s *Store) QueryContext(ctx context.Context, q Query) Page {
 	limit := q.Limit
 	if limit <= 0 {
 		limit = defaultQueryLimit
@@ -896,44 +1046,40 @@ func (s *Store) Query(q Query) Page {
 
 	limit = min(limit, maxQueryLimit)
 
-	s.Flush()
-
-	ctx := context.Background()
 	page := Page{
 		Capacity: s.capacity,
 		Events:   []Record{},
 	}
 
-	var (
-		total       int
-		denied      int
-		oldestNs    sql.NullInt64
-		summarySQL  = `SELECT COUNT(*), COALESCE(SUM(denied), 0), MIN(at_unix_ns) FROM request_events`
-		summaryArgs []any
-	)
-	if q.ScopeSummaryToUser && q.User != "" {
-		summarySQL += ` WHERE user_id = ?`
-		summaryArgs = append(summaryArgs, q.User)
+	if err := s.FlushContext(ctx); err != nil && ctx.Err() != nil {
+		return page
 	}
-	err := s.db.QueryRowContext(ctx, summarySQL, summaryArgs...).Scan(&total, &denied, &oldestNs)
+
+	total, denied, oldest, err := s.querySummary(ctx, q)
 	if err != nil {
-		s.reportError("query", err)
+		if ctx.Err() == nil {
+			s.reportError("query", err)
+		}
 		return page
 	}
 
 	page.Total = total
 	page.Denied = denied
-	if oldestNs.Valid {
-		page.OldestAt = time.Unix(0, oldestNs.Int64).UTC()
-	}
+	page.OldestAt = oldest
 
 	whereClause, args := buildWhere(q, false)
-	if err = s.db.QueryRowContext(
+	sameAsSummary := whereClause == "" ||
+		(q.ScopeSummaryToUser && q.User != "" && whereClause == " WHERE user_id = ?")
+	if sameAsSummary {
+		page.Matched = page.Total
+	} else if err = s.readDB.QueryRowContext(
 		ctx,
 		`SELECT COUNT(*) FROM request_events`+whereClause,
 		args...,
 	).Scan(&page.Matched); err != nil {
-		s.reportError("query", err)
+		if ctx.Err() == nil {
+			s.reportError("query", err)
+		}
 		return page
 	}
 
@@ -948,9 +1094,11 @@ func (s *Store) Query(q Query) Page {
 
 	//nolint:gosec // predicates and order clauses are constant strings, all values are bound parameters
 	query := `SELECT ` + selectColumns + ` FROM request_events` + pageWhere + orderClause + ` LIMIT ?`
-	rows, err := s.db.QueryContext(ctx, query, pageArgs...)
+	rows, err := s.readDB.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
-		s.reportError("query", err)
+		if ctx.Err() == nil {
+			s.reportError("query", err)
+		}
 		return page
 	}
 	defer func() { _ = rows.Close() }()
@@ -959,14 +1107,18 @@ func (s *Store) Query(q Query) Page {
 	for rows.Next() {
 		rec, scanErr := scanRecord(rows)
 		if scanErr != nil {
-			s.reportError("query", scanErr)
+			if ctx.Err() == nil {
+				s.reportError("query", scanErr)
+			}
 			return page
 		}
 		results = append(results, rec)
 	}
 
 	if err = rows.Err(); err != nil {
-		s.reportError("query", err)
+		if ctx.Err() == nil {
+			s.reportError("query", err)
+		}
 		return page
 	}
 
@@ -1116,7 +1268,9 @@ func (s *Store) LoadActiveTimeBuckets(
 	since time.Time,
 	userResets ...map[string]time.Time,
 ) ([]ActiveTimeBucket, error) {
-	s.Flush()
+	if err := s.FlushContext(ctx); err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("flush before loading active time buckets: %w", err)
+	}
 
 	var resets map[string]time.Time
 	hasResetMap := len(userResets) > 0 && userResets[0] != nil
@@ -1125,11 +1279,10 @@ func (s *Store) LoadActiveTimeBuckets(
 	}
 
 	const minuteNs = int64(time.Minute)
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT user_id, at_unix_ns, CASE WHEN lease_duration_ns > 0 THEN lease_duration_ns ELSE duration_ns END
 		FROM request_events
 		WHERE denied = 0 AND at_unix_ns >= ? AND (lease_duration_ns > 0 OR duration_ns > 0)
-		ORDER BY user_id ASC, at_unix_ns ASC
 	`, since.UTC().UnixNano())
 	if err != nil {
 		return nil, fmt.Errorf("load active time buckets: %w", err)
@@ -1141,7 +1294,6 @@ func (s *Store) LoadActiveTimeBuckets(
 		minute int64
 	}
 	sums := make(map[bucketKey]int64)
-	var order []bucketKey
 
 	for rows.Next() {
 		var (
@@ -1156,15 +1308,16 @@ func (s *Store) LoadActiveTimeBuckets(
 			continue
 		}
 		if hasResetMap {
-			if resetAt, ok := resets[userID]; ok && atUnixNs <= resetAt.UTC().UnixNano() {
-				continue
+			if resetAt, ok := resets[userID]; ok {
+				resetNs := resetAt.UTC().UnixNano()
+				if atUnixNs <= resetNs {
+					continue
+				}
+				durNs = min(durNs, atUnixNs-resetNs)
 			}
 		}
 
 		k := bucketKey{userID: userID, minute: atUnixNs / minuteNs}
-		if _, exists := sums[k]; !exists {
-			order = append(order, k)
-		}
 		sums[k] += durNs
 	}
 
@@ -1172,15 +1325,18 @@ func (s *Store) LoadActiveTimeBuckets(
 		return nil, fmt.Errorf("iterate active time buckets: %w", err)
 	}
 
-	out := make([]ActiveTimeBucket, 0, len(order))
-	for _, k := range order {
+	out := make([]ActiveTimeBucket, 0, len(sums))
+	for k, total := range sums {
 		out = append(out, ActiveTimeBucket{
 			UserID:        k.userID,
 			Minute:        k.minute,
-			DurationNs:    sums[k],
+			DurationNs:    total,
 			ResetFiltered: hasResetMap,
 		})
 	}
+	slices.SortFunc(out, func(a, b ActiveTimeBucket) int {
+		return cmp.Or(strings.Compare(a.UserID, b.UserID), cmp.Compare(a.Minute, b.Minute))
+	})
 
 	return out, nil
 }

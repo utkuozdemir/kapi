@@ -1124,3 +1124,24 @@ func TestUpstreamURLWithoutQuery(t *testing.T) {
 		require.ErrorContains(t, err, "must not contain")
 	}
 }
+
+func TestValidateUsersRejectsCaseInsensitiveDuplicateNames(t *testing.T) {
+	raw := `
+upstreams:
+  mac:
+    url: http://127.0.0.1:8000
+users:
+  alice_a:
+    name: Alice
+    role: admin
+  alice_b:
+    name: alice
+    role: member
+clients:
+  a_cli:
+    user: alice_a
+    key: sk-a
+`
+	_, err := config.LoadBytes([]byte(raw))
+	require.ErrorContains(t, err, "is duplicated by")
+}

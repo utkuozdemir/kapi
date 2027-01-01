@@ -329,7 +329,7 @@ func parseLMStudioModels(body []byte) (policy.UpstreamRuntime, error) {
 func (s *Server) publishAndEnrichOllamaRuntime(ctx context.Context, target *upstreamTarget, rt policy.UpstreamRuntime) {
 	now := time.Now()
 	discovered := s.discoveredModelNames(target.id)
-	missing := planOllamaShowFetch(target, discovered, now)
+	missing, nextCursors := planOllamaShowFetch(target, discovered, now)
 
 	// Publish live /api/ps residency merged with already-cached metadata immediately so slow /api/show calls never stall updates.
 	applyOllamaMeta(target, discovered, &rt)
@@ -339,13 +339,13 @@ func (s *Server) publishAndEnrichOllamaRuntime(ctx context.Context, target *upst
 		return
 	}
 
-	if s.fetchMissingOllamaShow(ctx, target, missing, now) && ctx.Err() == nil {
+	if s.fetchMissingOllamaShow(ctx, target, missing, nextCursors, now) && ctx.Err() == nil {
 		applyOllamaMeta(target, discovered, &rt)
 		s.engine.RecordUpstreamRuntime(target.id, rt)
 	}
 }
 
-func planOllamaShowFetch(target *upstreamTarget, discovered []string, now time.Time) []string {
+func planOllamaShowFetch(target *upstreamTarget, discovered []string, now time.Time) ([]string, []int) {
 	if target.ollamaMeta == nil {
 		target.ollamaMeta = make(map[string]ollamaCacheEntry)
 	}
@@ -364,11 +364,13 @@ func planOllamaShowFetch(target *upstreamTarget, discovered []string, now time.T
 	if n == 0 {
 		target.ollamaShowCursor = 0
 
-		return nil
+		return nil, nil
 	}
 	start := target.ollamaShowCursor % n
-	var missing []string
-	nextCursor := start
+	var (
+		missing     []string
+		nextCursors []int
+	)
 	for offset := range n {
 		idx := (start + offset) % n
 		id := discovered[idx]
@@ -377,41 +379,33 @@ func planOllamaShowFetch(target *upstreamTarget, discovered []string, now time.T
 			continue
 		}
 		missing = append(missing, id)
-		nextCursor = (idx + 1) % n
+		nextCursors = append(nextCursors, (idx+1)%n)
 		if len(missing) >= maxOllamaShowPerTick {
 			break
 		}
 	}
-	target.ollamaShowCursor = nextCursor
 
-	return missing
+	return missing, nextCursors
 }
 
 func (s *Server) fetchMissingOllamaShow(
 	ctx context.Context,
 	target *upstreamTarget,
 	missing []string,
+	nextCursors []int,
 	now time.Time,
 ) bool {
 	batchCtx, cancel := context.WithTimeout(ctx, runtimePollTimeout)
 	defer cancel()
 
 	updated := false
-	for _, id := range missing {
+	for i, id := range missing {
 		if batchCtx.Err() != nil {
-			if ctx.Err() == nil {
-				// Record short retry backoff for unfetched IDs so the next tick advances past stalled models.
-				for _, remID := range missing {
-					if _, seen := target.ollamaMeta[remID]; !seen || !now.Before(target.ollamaMeta[remID].expiresAt) {
-						prev := target.ollamaMeta[remID].meta
-						target.ollamaMeta[remID] = ollamaCacheEntry{meta: prev, expiresAt: now.Add(ollamaShowRetryTTL)}
-					}
-				}
-			}
-
+			// Leave unattempted models eligible on the next tick instead of penalizing them behind a slow model.
 			return updated
 		}
 
+		target.ollamaShowCursor = nextCursors[i]
 		meta, err := fetchOllamaShow(batchCtx, target, id)
 		if ctx.Err() != nil {
 			return updated

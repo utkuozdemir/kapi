@@ -155,13 +155,24 @@ func errorCode(body []byte) string {
 	return parsed.Error.Code
 }
 
+type peekedBody struct {
+	io.Reader
+	io.Closer
+
+	start []byte
+}
+
 // peekBody returns the start of the body, which can still be read in full afterwards.
 func peekBody(resp *http.Response) []byte {
+	if pb, ok := resp.Body.(*peekedBody); ok {
+		return pb.start
+	}
 	start, _ := io.ReadAll(io.LimitReader(resp.Body, maxProblemBytes))
-	resp.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(start), resp.Body), resp.Body}
+	resp.Body = &peekedBody{
+		Reader: io.MultiReader(bytes.NewReader(start), resp.Body),
+		Closer: resp.Body,
+		start:  start,
+	}
 
 	return start
 }

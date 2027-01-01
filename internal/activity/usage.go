@@ -176,7 +176,14 @@ type DenialUsage struct {
 
 // Usage computes aggregated analytics for the requested window and filters.
 func (s *Store) Usage(q UsageQuery) UsageReport {
-	s.Flush()
+	return s.UsageContext(context.Background(), q)
+}
+
+// UsageContext computes aggregated analytics for the requested window and filters, respecting ctx cancellation.
+func (s *Store) UsageContext(ctx context.Context, q UsageQuery) UsageReport {
+	if err := s.FlushContext(ctx); err != nil && ctx.Err() != nil {
+		return UsageReport{}
+	}
 
 	until := q.Until.UTC()
 	if until.IsZero() {
@@ -248,10 +255,11 @@ func (s *Store) Usage(q UsageQuery) UsageReport {
 		Heatmap:   make([]int64, heatmapCells),
 	}
 
-	ctx := context.Background()
 	var oldestNs sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MIN(at_unix_ns) FROM request_events`).Scan(&oldestNs); err != nil {
-		s.reportError("usage_oldest_query", err)
+	if err := s.readDB.QueryRowContext(ctx, `SELECT MIN(at_unix_ns) FROM request_events`).Scan(&oldestNs); err != nil {
+		if ctx.Err() == nil {
+			s.reportError("usage_oldest_query", err)
+		}
 	} else if oldestNs.Valid {
 		report.OldestAt = time.Unix(0, oldestNs.Int64).UTC()
 	}
@@ -393,9 +401,11 @@ func (s *Store) scanUsageEvents(
 		CASE WHEN lease_duration_ns > 0 THEN lease_duration_ns ELSE duration_ns END, ttft_ns, decode_seconds, input_tokens, cache_read_tokens, output_tokens
 		FROM request_events` + where
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.readDB.QueryContext(ctx, query, args...)
 	if err != nil {
-		s.reportError("usage_query", err)
+		if ctx.Err() == nil {
+			s.reportError("usage_query", err)
+		}
 		return false
 	}
 	defer func() { _ = rows.Close() }()
@@ -430,7 +440,9 @@ func (s *Store) scanUsageEvents(
 			&r.cacheReadTokens,
 			&r.outputTokens,
 		); scanErr != nil {
-			s.reportError("usage_query", scanErr)
+			if ctx.Err() == nil {
+				s.reportError("usage_query", scanErr)
+			}
 			return saw
 		}
 		if q.ModelFilter != nil && r.model != "" && !q.ModelFilter(r.model) {
@@ -443,7 +455,7 @@ func (s *Store) scanUsageEvents(
 		fn(r)
 	}
 
-	if err = rows.Err(); err != nil {
+	if err = rows.Err(); err != nil && ctx.Err() == nil {
 		s.reportError("usage_query", err)
 	}
 
@@ -474,9 +486,11 @@ func (s *Store) loadPrevSummary(ctx context.Context, since, until time.Time, q U
 		inToks    int64
 		cacheToks int64
 	)
-	err := s.db.QueryRowContext(ctx, query, args...).Scan(&reqs, &totalToks, &durNs, &inToks, &cacheToks)
+	err := s.readDB.QueryRowContext(ctx, query, args...).Scan(&reqs, &totalToks, &durNs, &inToks, &cacheToks)
 	if err != nil {
-		s.reportError("usage_prev_query", err)
+		if ctx.Err() == nil {
+			s.reportError("usage_prev_query", err)
+		}
 		return prevSummaryStats{}
 	}
 

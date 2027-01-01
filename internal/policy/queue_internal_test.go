@@ -632,3 +632,74 @@ func FuzzQueueTransitions(f *testing.F) {
 		eng.mu.Unlock()
 	})
 }
+
+func TestQueuedSecondaryModelRevokedReportsSecondaryModel(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	eng := newQueueTestEngine(t, 1, 5*time.Second, func() time.Time { return now })
+	eng.UpdateDiscoveredModels([]string{"mac/m1", "mac/m2"})
+
+	dec1, lease1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
+	require.True(t, dec1.Allowed)
+	defer lease1.Release()
+
+	done := make(chan Decision, 1)
+	go func() {
+		dec, l := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{
+			OtherModels: []SecondaryModel{{ID: "mac/m2", Sent: "m2"}},
+		})
+		if l != nil {
+			l.Release()
+		}
+		done <- dec
+	}()
+
+	require.Eventually(t, func() bool {
+		return eng.Snapshot().Pools[0].QueuedRequests == 1
+	}, time.Second, 2*time.Millisecond)
+
+	// Revoke the secondary model while Bob is waiting.
+	require.NoError(t, eng.SetModelMemberEnabled("mac/m2", false))
+
+	dec := <-done
+	require.False(t, dec.Allowed)
+	require.Equal(t, http.StatusNotFound, dec.HTTPStatus)
+	require.Equal(t, ReasonModelNotFound, dec.Reason)
+	require.Equal(t, "m2", dec.DeniedModel)
+}
+
+func TestQueueRejectsRequestWhenUpstreamRemoved(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	eng := newQueueTestEngine(t, 1, 5*time.Second, func() time.Time { return now })
+
+	dec1, lease1 := eng.AdmitWait(t.Context(), "alice", "alice_cli", "mac/m1", func() {}, AdmitOptions{})
+	require.True(t, dec1.Allowed)
+	defer lease1.Release()
+
+	done := make(chan Decision, 1)
+	go func() {
+		dec, l := eng.AdmitWait(t.Context(), "bob", "bob_cli", "mac/m1", func() {}, AdmitOptions{})
+		if l != nil {
+			l.Release()
+		}
+		done <- dec
+	}()
+
+	require.Eventually(t, func() bool {
+		return eng.Snapshot().Pools[0].QueuedRequests == 1
+	}, time.Second, 2*time.Millisecond)
+
+	// Simulate an empty poolID lookup on the waiter (deleted upstream) during policy re-check.
+	eng.mu.Lock()
+	delete(eng.upstreamPools, "mac")
+	eng.dispatchAllLocked()
+	eng.mu.Unlock()
+
+	dec := <-done
+	require.False(t, dec.Allowed)
+	require.Equal(t, http.StatusNotFound, dec.HTTPStatus)
+	require.Equal(t, ReasonModelNotFound, dec.Reason)
+}

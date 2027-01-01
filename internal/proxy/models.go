@@ -92,24 +92,29 @@ func (s *Server) modelItems(
 		return nil, false
 	}
 
-	configured := s.engine.Config().Models
 	items := []json.RawMessage{}
 	for _, answer := range answers {
-		for _, dm := range answer.models {
-			if id != "" && dm.ID != id {
+		models := answer.models
+		if id != "" {
+			models = nil
+			for _, dm := range answer.models {
+				if dm.ID == id {
+					models = []policy.DiscoveredModel{dm}
+
+					break
+				}
+			}
+			if len(models) == 0 {
 				continue
 			}
-			if !s.engine.IsModelAllowedForUser(cl.userID, dm.ID) {
-				continue
-			}
-			meta := s.engine.ModelMetadata(dm)
-			kind := cmp.Or(meta.Kind, string(config.ModelKindChat))
+		}
+		for _, vm := range s.engine.VisibleModels(cl.userID, models) {
+			kind := cmp.Or(vm.Meta.Kind, string(config.ModelKindChat))
 			if len(cl.modelKinds) > 0 && !slices.Contains(cl.modelKinds, kind) {
 				continue
 			}
 
-			kindIsSet := configured[dm.ID].Kind != ""
-			items = append(items, publicModelItem(answer.rawItems[dm.ID], s.engine.ModelName(dm.ID), meta, kindIsSet))
+			items = append(items, publicModelItem(answer.rawItems[vm.ID], vm.Name, vm.Meta, vm.KindIsSet))
 		}
 	}
 

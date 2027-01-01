@@ -166,18 +166,51 @@ func (s *Server) lookupModel(ctx context.Context, userID, name string) (string, 
 }
 
 func (s *Server) askAgain(ctx context.Context) {
-	s.askAgainMu.Lock() // requests which come in the meantime use the same answer
-	defer s.askAgainMu.Unlock()
-
-	if !s.askedAgainAt.IsZero() && time.Since(s.askedAgainAt) < askAgainInterval {
+	if ctx.Err() != nil {
 		return
 	}
 
-	// A request must not wait for an upstream which is off. The regular refresh finds out when it is back.
-	targets := s.targetsToAsk(func(t *upstreamTarget) bool {
-		return !s.failing[t.id] && (!t.isProvider() || time.Since(t.refreshedAt) >= time.Minute)
-	})
+	s.askAgainMu.Lock()
+	if s.askAgainDone != nil {
+		done := s.askAgainDone
+		s.askAgainMu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
 
-	_ = s.refreshUpstreams(context.WithoutCancel(ctx), targets) // the health of the upstreams has the errors
-	s.askedAgainAt = time.Now()
+		return
+	}
+
+	if !s.askedAgainAt.IsZero() && time.Since(s.askedAgainAt) < askAgainInterval {
+		s.askAgainMu.Unlock()
+
+		return
+	}
+
+	done := make(chan struct{})
+	s.askAgainDone = done
+	s.askAgainMu.Unlock()
+
+	go func() {
+		defer func() {
+			s.askAgainMu.Lock()
+			s.askedAgainAt = time.Now()
+			s.askAgainDone = nil
+			close(done)
+			s.askAgainMu.Unlock()
+		}()
+
+		// A request must not wait for an upstream which is off. The regular refresh finds out when it is back.
+		targets := s.targetsToAsk(func(t *upstreamTarget) bool {
+			return !s.failing[t.id] && (!t.isProvider() || time.Since(t.refreshedAt) >= time.Minute)
+		})
+
+		_ = s.refreshUpstreams(context.WithoutCancel(ctx), targets) // the health of the upstreams has the errors
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }

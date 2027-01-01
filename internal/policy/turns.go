@@ -755,6 +755,18 @@ func (s *schedule) forgetReplacedModels(w *queueWaiter) {
 // scheduleWakeUpLocked sets the timer for the next moment at which a waiting request can start without
 // another request starting or ending, or at which an access level ends.
 func (e *Engine) scheduleWakeUpLocked(poolID string, now time.Time) {
+	if !hasKey(e.poolMap, poolID) {
+		if t := e.turns[poolID]; t != nil {
+			if t.timer != nil {
+				t.timer.Stop()
+				t.timer = nil
+			}
+			delete(e.turns, poolID)
+		}
+
+		return
+	}
+
 	t := e.poolTurnsLocked(poolID)
 	if t.timer != nil {
 		t.timer.Stop()
@@ -767,20 +779,22 @@ func (e *Engine) scheduleWakeUpLocked(poolID string, now time.Time) {
 			at = candidate
 		}
 	}
-	if t.turn.user != "" {
-		consider(t.turn.startedAt.Add(e.poolMap[poolID].TurnDuration))
-	}
-	for _, usedAt := range t.recentModels {
-		consider(usedAt.Add(recentUse))
-		consider(usedAt.Add(ownRecentUse))
-		consider(usedAt.Add(AccessLevelIdleTimeout))
-	}
-	for _, usedAt := range t.recentSlots {
-		consider(usedAt.Add(recentUse))
-	}
-	for _, w := range e.waiters[poolID] {
-		consider(w.overdueAt(t.users[w.userID].turnAt))
-		consider(w.overdueAt(t.users[w.userID].startAt))
+	if len(e.waiters[poolID]) > 0 {
+		if t.turn.user != "" {
+			consider(t.turn.startedAt.Add(e.poolMap[poolID].TurnDuration))
+		}
+		for _, usedAt := range t.recentModels {
+			consider(usedAt.Add(recentUse))
+			consider(usedAt.Add(ownRecentUse))
+			consider(usedAt.Add(AccessLevelIdleTimeout))
+		}
+		for _, usedAt := range t.recentSlots {
+			consider(usedAt.Add(recentUse))
+		}
+		for _, w := range e.waiters[poolID] {
+			consider(w.overdueAt(t.users[w.userID].turnAt))
+			consider(w.overdueAt(t.users[w.userID].startAt))
+		}
 	}
 	for uid, al := range e.state.AccessLevels[poolID] {
 		consider(e.accessLevelEndLocked(poolID, uid, al))

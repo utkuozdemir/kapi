@@ -96,7 +96,7 @@ func (c portalControlAPI) ListMyActivity(
 
 	var page activity.Page
 	if c.s.activity != nil {
-		page = c.s.activity.Query(q)
+		page = c.s.activity.QueryContext(ctx, q)
 	} else {
 		page.Events = []activity.Record{}
 	}
@@ -130,7 +130,7 @@ func (c portalControlAPI) GetMyActivity(
 		return nil, &apiError{status: http.StatusNotFound, code: "not_found", msg: "activity event not found"}
 	}
 
-	rec, ok := c.s.activity.Get(uint64(req.Id)) //nolint:gosec // schema requires id >= 1
+	rec, ok := c.s.activity.GetContext(ctx, uint64(req.Id)) //nolint:gosec // schema requires id >= 1
 	if !ok || rec.UserID != caller.UserID {
 		return nil, &apiError{status: http.StatusNotFound, code: "not_found", msg: "activity event not found"}
 	}
@@ -152,7 +152,7 @@ func (c portalControlAPI) GetMyUsage(
 		rawRange = &r
 	}
 	rangeLabel, span := parseUsageRange(rawRange)
-	now := c.s.engine.Snapshot().Now
+	now := c.s.engine.Now()
 
 	groupBy := activity.GroupByModel
 	if req.Params.GroupBy != nil {
@@ -186,7 +186,7 @@ func (c portalControlAPI) GetMyUsage(
 
 	var rep activity.UsageReport
 	if c.s.activity != nil {
-		rep = c.s.activity.Usage(q)
+		rep = c.s.activity.UsageContext(ctx, q)
 	}
 	if !rep.OldestAt.IsZero() && rep.Bucket > 0 {
 		rep.OldestAt = rep.OldestAt.Truncate(rep.Bucket)
@@ -219,7 +219,7 @@ func (c portalControlAPI) GetPortalSharedUsage(
 		tzOffset = *req.Params.TzOffsetMinutes
 	}
 	modelFilter := c.s.engine.ModelAccessChecker(caller.UserID)
-	shared := c.s.buildSharedUsageData(rangeLabel, span, caller.UserID, tzOffset, modelFilter)
+	shared := c.s.buildSharedUsageData(ctx, rangeLabel, span, caller.UserID, tzOffset, modelFilter)
 
 	var out portalapi.SharedUsageReport
 	if err = remarshal(shared, &out); err != nil {

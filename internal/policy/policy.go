@@ -119,10 +119,17 @@ type activeReq struct {
 	streamedTokens    atomic.Int64
 }
 
+// SecondaryModel identifies an additional provider model named in a request (fallback, tool, or plugin).
+type SecondaryModel struct {
+	ID   string // resolved full model ID
+	Sent string // name as sent by the client
+}
+
 // AdmitOptions controls per-request admission behavior.
 type AdmitOptions struct {
 	ExemptConcurrency bool
 	BodyBytes         int
+	OtherModels       []SecondaryModel
 }
 
 // ActiveKey identifies a (user, client, model) tuple for active metrics.
@@ -142,6 +149,7 @@ type Decision struct {
 	AvailableAt          int64  // 0 = now, -1 = indefinite, >0 = unix seconds
 	RetryAfterSeconds    int    // >0 only for short retryable denials (always <= 60)
 	NoRetry              bool   // true sets x-should-retry: false
+	DeniedModel          string // client-sent secondary model name when Reason is ReasonModelNotFound
 	ConcurrencyLimit     int    // >0 when upstream concurrency cap applies to this request
 	ConcurrencyAvailable int
 }
@@ -424,12 +432,20 @@ type Engine struct {
 
 // New creates a policy Engine from cfg, loading existing stateFile if present.
 func New(cfg config.Config, stateFile string, now func() time.Time) (*Engine, error) {
-	state, err := loadState(stateFile)
+	state, empty, err := loadState(stateFile)
 	if err != nil {
 		return nil, err
 	}
 
-	return newEngine(cfg, state, stateFile, now), nil
+	e := newEngine(cfg, state, stateFile, now)
+	if empty {
+		e.startupWarnings = append(
+			e.startupWarnings,
+			fmt.Sprintf("state file %s is empty, starting without runtime state", stateFile),
+		)
+	}
+
+	return e, nil
 }
 
 // NewInMemory creates an engine which starts with the given state and never saves it.
@@ -570,37 +586,37 @@ func (e *Engine) StartupWarnings() []string {
 	return slices.Clone(e.startupWarnings)
 }
 
-func loadState(stateFile string) (PersistedState, error) {
+func loadState(stateFile string) (PersistedState, bool, error) {
 	empty := PersistedState{Version: stateVersion}
 	if stateFile == "" {
-		return empty, nil
+		return empty, false, nil
 	}
 	raw, err := os.ReadFile(stateFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return empty, nil
+			return empty, false, nil
 		}
 
-		return empty, fmt.Errorf("read state file: %w", err)
+		return empty, false, fmt.Errorf("read state file: %w", err)
 	}
 
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return empty, nil
+		return empty, true, nil
 	}
 
 	var st PersistedState
 	if err := yaml.Unmarshal(raw, &st); err != nil {
-		return empty, fmt.Errorf("parse state file: %w", err)
+		return empty, false, fmt.Errorf("parse state file: %w", err)
 	}
 	if st.Version != stateVersion {
-		return empty, fmt.Errorf(
+		return empty, false, fmt.Errorf(
 			"state file %s has version %d instead of %d: remove the keys group_capacity_overrides, access_levels, "+
 				"model_member_enabled, model_member_changed_at and user_model_access, and add \"version: %d\"",
 			stateFile, st.Version, stateVersion, stateVersion,
 		)
 	}
 
-	return st, nil
+	return st, false, nil
 }
 
 func (e *Engine) saveStateLocked() error { return e.saveState(&e.state) }
@@ -632,6 +648,13 @@ func (e *Engine) saveState(st *PersistedState) error {
 		_ = os.Remove(tmpName)
 
 		return fmt.Errorf("write temp state: %w", err)
+	}
+
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+
+		return fmt.Errorf("sync temp state: %w", err)
 	}
 
 	if err := tmp.Close(); err != nil {
@@ -815,11 +838,108 @@ type ModelMetadata struct {
 	Capabilities    config.ModelCapabilities
 }
 
+// Now returns the engine's current clock time.
+func (e *Engine) Now() time.Time {
+	return e.now()
+}
+
+// UserInfo holds basic identity and client metadata for one user without building a full Snapshot.
+type UserInfo struct {
+	ID       string
+	Name     string
+	Role     config.Role
+	ClientID string // preferred client ID (trusted client if present, otherwise first sorted client)
+}
+
+// UserInfo returns basic metadata for userID without allocating a full Snapshot.
+func (e *Engine) UserInfo(userID string) (UserInfo, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	u, ok := e.cfg.Users[userID]
+	if !ok {
+		return UserInfo{}, false
+	}
+
+	trusted := config.TrustedClientID(userID)
+	var clientID string
+	for cid, cl := range e.cfg.Clients {
+		if cl.User != userID {
+			continue
+		}
+		if cid == trusted {
+			clientID = cid
+
+			break
+		}
+		if clientID == "" || cid < clientID {
+			clientID = cid
+		}
+	}
+	if clientID != trusted {
+		for cid, rc := range e.state.RuntimeClients {
+			if rc.User != userID || e.suppressedClientIDs[cid] {
+				continue
+			}
+			if clientID == "" || cid < clientID {
+				clientID = cid
+			}
+		}
+	}
+
+	return UserInfo{
+		ID:       userID,
+		Name:     u.Name,
+		Role:     u.Role,
+		ClientID: clientID,
+	}, true
+}
+
+// VisibleModel holds everything GET /v1/models needs for one model visible to a caller,
+// resolved under a single engine lock acquisition.
+type VisibleModel struct {
+	ID        string
+	Name      string
+	Meta      ModelMetadata
+	KindIsSet bool
+}
+
+// VisibleModels resolves the models from discovered that userID may access, along with their
+// effective metadata and client-facing names, under a single lock acquisition.
+func (e *Engine) VisibleModels(userID string, discovered []DiscoveredModel) []VisibleModel {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if _, ok := e.cfg.Users[userID]; !ok {
+		return nil
+	}
+
+	out := make([]VisibleModel, 0, len(discovered))
+	for _, dm := range discovered {
+		if !e.isModelAllowedForUserLocked(userID, dm.ID) {
+			continue
+		}
+
+		out = append(out, VisibleModel{
+			ID:        dm.ID,
+			Name:      e.modelNameLocked(dm.ID),
+			Meta:      e.modelMetadataLocked(dm),
+			KindIsSet: e.cfg.Models[dm.ID].Kind != "",
+		})
+	}
+
+	return out
+}
+
 // ModelMetadata returns the metadata of a discovered model.
 func (e *Engine) ModelMetadata(dm DiscoveredModel) ModelMetadata {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	return e.modelMetadataLocked(dm)
+}
+
+func (e *Engine) modelMetadataLocked(dm DiscoveredModel) ModelMetadata {
 	var polled ModelRuntime
 	upstreamID, _ := config.SplitModelID(dm.ID)
 	if rt, ok := e.upstreamRuntime[upstreamID]; ok && rt.Error == "" {
@@ -884,13 +1004,13 @@ func (e *Engine) checkPolicyLocked(poolID string, w *queueWaiter, now time.Time)
 		currentPool = ""
 	}
 	switch currentPool {
-	case poolID:
 	case "":
 		return Decision{
 			HTTPStatus: http.StatusNotFound,
 			Reason:     ReasonModelNotFound,
 			Message:    ModelNotFoundMessage(w.model),
 		}, true
+	case poolID:
 	default:
 		return e.busyDecisionLocked(poolID, WaitForSlot, now), true
 	}
@@ -938,6 +1058,24 @@ func (e *Engine) checkPolicyLocked(poolID string, w *queueWaiter, now time.Time)
 			Message:      ModelNotFoundMessage(w.model),
 			AdminMessage: fmt.Sprintf("%v: %q", ErrModelNotAllowed, w.model),
 		}, true
+	}
+	for _, other := range w.opts.OtherModels {
+		offered := e.offersModel(other.ID)
+		if !offered || !e.isModelAllowedForUserLocked(w.userID, other.ID) {
+			sent := cmp.Or(other.Sent, other.ID)
+			adminMsg := fmt.Sprintf("%v: %q", ErrModelNotAllowed, other.ID)
+			if !offered {
+				adminMsg = ModelNotFoundMessage(other.ID)
+			}
+
+			return Decision{
+				HTTPStatus:   http.StatusNotFound,
+				Reason:       ReasonModelNotFound,
+				Message:      ModelNotFoundMessage(sent),
+				AdminMessage: adminMsg,
+				DeniedModel:  sent,
+			}, true
+		}
 	}
 
 	return e.budgetDenialLocked(w.userID, now)
@@ -1120,7 +1258,7 @@ func (e *Engine) cancelRequest(reqID uint64, ownerUserID string) bool {
 				continue
 			}
 			e.removeWaiterLocked(gid, w)
-			w.ch <- admitResult{dec: requestCanceledDecision(ownerUserID)}
+			w.ch <- admitResult{dec: RequestCanceled(ownerUserID)}
 			e.dispatchLocked(gid, e.now())
 
 			return true
@@ -1725,6 +1863,16 @@ func (e *Engine) earliestAvailableInPoolLocked(poolID, userID string, now time.T
 
 // Snapshot returns a consistent point-in-time view of all policy and activity state.
 func (e *Engine) Snapshot() Snapshot {
+	return e.snapshot(true)
+}
+
+// MetricsSnapshot returns a point-in-time view for Prometheus scraping, skipping budget release curves
+// and exhaustion forecasts that metrics do not export.
+func (e *Engine) MetricsSnapshot() Snapshot {
+	return e.snapshot(false)
+}
+
+func (e *Engine) snapshot(includeBudgetDetails bool) Snapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -1756,7 +1904,7 @@ func (e *Engine) Snapshot() Snapshot {
 	maps.Copy(snap.ActiveSecondsTotal, e.completedSeconds)
 	activeByUser := e.populateActiveLocked(&snap, now)
 	e.populatePoolsLocked(&snap)
-	e.populateUsersLocked(&snap, activeByUser, now)
+	e.populateUsersLocked(&snap, activeByUser, now, includeBudgetDetails)
 	e.populateUpstreamsLocked(&snap)
 	e.populateRuntimeLocked(&snap)
 	if len(e.upstreamDefaultKinds) > 0 {
@@ -1967,6 +2115,7 @@ func (e *Engine) populateUsersLocked(
 	snap *Snapshot,
 	activeByUser map[string]map[string]struct{},
 	now time.Time,
+	includeBudgetDetails bool,
 ) {
 	clientsByUser := make(map[string][]ClientSummary)
 	for cid, cl := range e.cfg.Clients {
@@ -2037,7 +2186,7 @@ func (e *Engine) populateUsersLocked(
 			LastActive:      e.userLastActive[uid],
 			SessionRequests: e.userSessionReqs[uid],
 			SessionTokens:   e.userSessionToks[uid],
-			Budgets:         e.userBudgetStatusesLocked(uid, now, true),
+			Budgets:         e.userBudgetStatusesLocked(uid, now, includeBudgetDetails),
 		})
 	}
 }

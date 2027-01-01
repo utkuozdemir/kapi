@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -643,4 +644,83 @@ clients:
 	require.Equal(t, 512, snap.ModelContextWindows["mac/embed-9"])
 	// Unenriched models still fall back to default_model_kind: chat.
 	require.Equal(t, "chat", snap.ModelKinds["mac/fail-0"])
+}
+
+func TestOllamaShowBatchTimeoutDoesNotPenalizeUnattemptedModels(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu        sync.Mutex
+		showCalls = make(map[string]int)
+	)
+	blockFirst := make(chan struct{})
+
+	srvHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"m0"},{"id":"m1"},{"id":"m2"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/ps":
+			_, _ = w.Write([]byte(`{"models":[]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/show":
+			var req struct {
+				Model string `json:"model"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			showCalls[req.Model]++
+			count := showCalls[req.Model]
+			mu.Unlock()
+			if req.Model == "m0" && count == 1 {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-blockFirst:
+				}
+			}
+			_, _ = w.Write([]byte(`{"capabilities":["embedding"],"parameters":"num_ctx 512"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srvHTTP.Close)
+	t.Cleanup(func() { close(blockFirst) })
+
+	cfg, err := config.LoadBytes([]byte(fmt.Sprintf(`
+upstreams:
+  mac:
+    type: ollama
+    url: %s
+users:
+  alice:
+    name: Alice
+    role: admin
+clients:
+  alice_cli:
+    user: alice
+    key: sk-alice
+`, srvHTTP.URL)))
+	require.NoError(t, err)
+
+	eng, err := policy.New(cfg, filepath.Join(t.TempDir(), "state.yaml"), nil)
+	require.NoError(t, err)
+
+	proxySrv, err := New(cfg, eng, nil, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, proxySrv.RefreshModels(t.Context()))
+
+	target := proxySrv.upstreams[0]
+
+	// Tick 1 cancels mid-batch while m0 is stalled, so m1 and m2 are never attempted.
+	shortCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	proxySrv.pollRuntimeOnce(shortCtx, target, "")
+
+	// Tick 2 runs immediately (within ollamaShowRetryTTL): m1 and m2 must NOT be in retry backoff.
+	proxySrv.pollRuntimeOnce(t.Context(), target, "")
+
+	mu.Lock()
+	require.Equal(t, 1, showCalls["m1"], "unattempted model m1 must be fetched immediately on next tick")
+	require.Equal(t, 1, showCalls["m2"], "unattempted model m2 must be fetched immediately on next tick")
+	mu.Unlock()
 }

@@ -464,3 +464,26 @@ func TestBudgetExhaustionForecast(t *testing.T) {
 	require.True(t, st.Budgets[0].Exhausted)
 	require.Zero(t, st.Budgets[0].EstimatedExhaustionAt)
 }
+
+func TestSeedBudgetUsageBeforeClearsAndMergesOutOfOrder(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 21, 14, 0, 0, 0, time.UTC)
+	cfg := budgetTestConfig()
+	eng, err := policy.New(cfg, "", func() time.Time { return now })
+	require.NoError(t, err)
+
+	// Record initial live usage, then re-seed with zero cutoff (full reload).
+	eng.RecordBudgetUsage("bob", now.Add(-2*time.Minute), 40*time.Second)
+
+	m1 := now.Add(-10*time.Minute).UnixNano() / int64(time.Minute)
+	m2 := now.Add(-5*time.Minute).UnixNano() / int64(time.Minute)
+	eng.SeedBudgetUsage([]policy.ActiveTimeBucket{
+		{UserID: "bob", Minute: m2, DurationNs: int64(8 * time.Second)},
+		{UserID: "bob", Minute: m1, DurationNs: int64(5 * time.Second)},
+		{UserID: "bob", Minute: m2, DurationNs: int64(4 * time.Second)},
+	})
+
+	st := eng.StatusForUser("bob", "bob_cli")
+	require.InDelta(t, 17.0, st.Budgets[0].UsedSeconds, 0.1)
+}

@@ -21,7 +21,7 @@ func TestExtractRequestMetaAndSplice(t *testing.T) {
 	require.True(t, meta.Stream)
 	require.False(t, meta.HasStreamOptions)
 
-	spliced := usage.SpliceStreamOptions(raw)
+	spliced := usage.RewriteRequest(raw, &meta, "", true)
 	require.True(t, json.Valid(spliced))
 	require.Contains(t, string(spliced), `"messages":[{"role":"user","content":"hi"}]`)
 	splicedMeta, err := usage.ExtractRequestMeta(spliced)
@@ -327,25 +327,6 @@ func FuzzExtractRequestMeta(f *testing.F) {
 	})
 }
 
-func FuzzSpliceStreamOptions(f *testing.F) {
-	f.Add([]byte(`{"model":"a","stream":true}`))
-	f.Add([]byte(`{}`))
-	f.Add([]byte(`invalid`))
-	f.Fuzz(func(_ *testing.T, data []byte) {
-		_ = usage.SpliceStreamOptions(data)
-	})
-}
-
-func FuzzReplaceModel(f *testing.F) {
-	f.Add([]byte(`{"model":"mac-studio/m1","stream":true}`), "m1")
-	f.Add([]byte(`{}`), `quote"and\slash`)
-	f.Add([]byte(`invalid`), "m1")
-	f.Fuzz(func(t *testing.T, data []byte, model string) {
-		out := usage.ReplaceModel(data, model)
-		require.Equal(t, json.Valid(data), json.Valid(out))
-	})
-}
-
 func FuzzStreamObserver(f *testing.F) {
 	f.Add([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n"))
 	f.Add([]byte("data: {\"error\":{\"message\":\"queue full\",\"type\":\"server_error\"}}\n\n"))
@@ -495,4 +476,153 @@ func TestExtractMultipartModelRejectsOversizedBeforeTrim(t *testing.T) {
 
 	_, err := usage.ExtractMultipartModel(w.FormDataContentType(), buf.Bytes())
 	require.ErrorIs(t, err, usage.ErrModelTooLong)
+}
+
+func TestOtherModelsHardening(t *testing.T) {
+	t.Parallel()
+
+	t.Run("duplicate routing keys are all checked", func(t *testing.T) {
+		t.Parallel()
+		body := []byte(`{"model":"a","models":["allowed"],"models":["secret"]}`)
+		got, err := usage.OtherModels(body)
+		require.NoError(t, err)
+		require.Equal(t, []string{"allowed", "secret"}, got)
+	})
+
+	t.Run("mismatched types for tool model fields are rejected", func(t *testing.T) {
+		t.Parallel()
+		cases := []string{
+			`{"model":"a","tools":[{"type":"openrouter:advisor","parameters":{"model":["b"]}}]}`,
+			`{"model":"a","tools":[{"type":"openrouter:fusion","parameters":{"analysis_models":"b"}}]}`,
+			`{"model":"a","tools":[{"type":"openrouter:image_generation","parameters":{"model":123}}]}`,
+		}
+		for _, tc := range cases {
+			_, err := usage.OtherModels([]byte(tc))
+			require.Error(t, err, tc)
+		}
+	})
+
+	t.Run("multi-level subagent nesting is checked", func(t *testing.T) {
+		t.Parallel()
+		body := []byte(
+			`{"model":"a","tools":[{"type":"openrouter:subagent","parameters":{"tools":[` +
+				`{"type":"openrouter:subagent","parameters":{"tools":[` +
+				`{"type":"openrouter:advisor","parameters":{"model":"deep-secret"}}]}}` +
+				`]}}]}`,
+		)
+		got, err := usage.OtherModels(body)
+		require.NoError(t, err)
+		require.Equal(t, []string{"deep-secret"}, got)
+	})
+
+	t.Run("excessive subagent nesting depth is rejected", func(t *testing.T) {
+		t.Parallel()
+		inner := `{"type":"openrouter:advisor","parameters":{"model":"m"}}`
+		for range 20 {
+			inner = `{"type":"openrouter:subagent","parameters":{"tools":[` + inner + `]}}`
+		}
+		_, err := usage.OtherModels([]byte(`{"model":"a","tools":[` + inner + `]}`))
+		require.Error(t, err)
+	})
+
+	t.Run("duplicate parameters objects on required-model tools are rejected", func(t *testing.T) {
+		t.Parallel()
+		cases := []string{
+			`{"model":"a","tools":[{"type":"openrouter:advisor","parameters":{},"parameters":{"model":"b"}}]}`,
+			`{"model":"a","tools":[{"type":"openrouter:advisor","parameters":{"model":"b"},"parameters":{}}]}`,
+			`{"model":"a","tools":[{"type":"openrouter:advisor","parameters":{"model":"b"},"parameters":null}]}`,
+		}
+		for _, tc := range cases {
+			_, err := usage.OtherModels([]byte(tc))
+			require.Error(t, err, tc)
+		}
+	})
+
+	t.Run("responses function tool schema with model property stays allowed", func(t *testing.T) {
+		t.Parallel()
+		body := []byte(
+			`{"model":"a","tools":[{"type":"function","name":"lookup","parameters":` +
+				`{"type":"object","properties":{"model":{"type":"string"}}}}]}`,
+		)
+		got, err := usage.OtherModels(body)
+		require.NoError(t, err)
+		require.Empty(t, got)
+	})
+}
+
+func TestExtractRequestMetaAndRewrite(t *testing.T) {
+	t.Parallel()
+
+	t.Run("messages before model with invalid utf8 and combined rewrite", func(t *testing.T) {
+		t.Parallel()
+		body := append([]byte(`{"messages":[{"role":"user","content":"bad `), 0xff)
+		body = append(body, []byte(`"}],"stream":true,"model":"mac/qwen"}`)...)
+		meta, err := usage.ExtractRequestMeta(body)
+		require.NoError(t, err)
+		require.Equal(t, "mac/qwen", meta.Model)
+		require.True(t, meta.Stream)
+
+		rewritten := usage.RewriteRequest(body, &meta, "qwen", true)
+		require.Contains(t, string(rewritten), `"model":"qwen"`)
+		require.Contains(t, string(rewritten), `"stream_options":{"include_usage":true}`)
+	})
+
+	t.Run("trailing tokens after root object are rejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := usage.ExtractRequestMeta([]byte(`{"model":"m"} trailing`))
+		require.Error(t, err)
+	})
+
+	t.Run("truncated JSON response does not record usage", func(t *testing.T) {
+		t.Parallel()
+		sum := usage.ParseJSONUsage(
+			usage.EndpointChatCompletions,
+			[]byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5}`),
+		)
+		require.False(t, sum.HasUsage)
+	})
+}
+
+func TestStreamObserverOversizedLineDiscard(t *testing.T) {
+	t.Parallel()
+
+	obs := usage.NewStreamObserver(usage.EndpointChatCompletions, time.Now)
+	big := append([]byte("data: "), bytes.Repeat([]byte("x"), 5<<20)...)
+	// Feed oversized line across multiple chunks without a newline until the end.
+	obs.Feed(big[:2<<20])
+	obs.Feed(big[2<<20:])
+	obs.Feed(
+		[]byte(
+			"\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n",
+		),
+	)
+
+	sum := obs.Finish()
+	require.True(t, sum.HasUsage)
+	require.Equal(t, int64(12), sum.InputTokens)
+	require.Equal(t, int64(4), sum.OutputTokens)
+	require.True(t, sum.Completed)
+}
+
+func FuzzExtractRequestMetaAndRewrite(f *testing.F) {
+	f.Add([]byte(`{"model":"mac/qwen","stream":true,"messages":[{"role":"user","content":"hi"}]}`), "qwen", true)
+	f.Add(
+		[]byte(`{"model":"a","models":["b","c"],"tools":[{"type":"openrouter:advisor","parameters":{"model":"d"}}]}`),
+		"x",
+		false,
+	)
+	f.Add([]byte(`{}`), `quote"and\slash`, true)
+	f.Add([]byte(`{"model":"a"} trailing`), "b", false)
+
+	f.Fuzz(func(t *testing.T, body []byte, newModel string, addStreamOpts bool) {
+		meta, err := usage.ExtractRequestMeta(body)
+		if err != nil {
+			return
+		}
+		_, _ = usage.OtherModelsFromMeta(&meta)
+		rewritten := usage.RewriteRequest(body, &meta, newModel, addStreamOpts)
+		if json.Valid(body) {
+			require.True(t, json.Valid(rewritten))
+		}
+	})
 }

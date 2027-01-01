@@ -3,12 +3,12 @@ package usage
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
-	"slices"
 	"strings"
 	"time"
 )
@@ -31,11 +31,34 @@ const (
 	EndpointImagesEdits         Endpoint = "/v1/images/edits"
 )
 
-// RequestMeta holds the minimal fields extracted from an inference POST body.
+// RequestMeta holds the minimal fields and byte offsets extracted from an inference POST body.
 type RequestMeta struct {
 	Model            string
 	Stream           bool
 	HasStreamOptions bool
+
+	// Byte offsets into the original JSON body for single-allocation rewriting.
+	ModelStart int
+	ModelEnd   int
+	CloseBrace int
+	HasMembers bool
+
+	// Raw slices (all occurrences) of routing fields inspected by OtherModelsFromMeta.
+	otherModels    [][]byte
+	otherFallbacks [][]byte
+	otherTools     [][]byte
+	otherPlugins   [][]byte
+}
+
+func newLenientDecoder(body []byte) *jsontext.Decoder {
+	// bytes.NewBuffer lets jsontext parse directly from body without copying.
+	// AllowDuplicateNames and AllowInvalidUTF8 preserve encoding/json v1 compatibility for
+	// nested message/schema content while policy-relevant keys are checked explicitly below.
+	return jsontext.NewDecoder(
+		bytes.NewBuffer(body),
+		jsontext.AllowDuplicateNames(true),
+		jsontext.AllowInvalidUTF8(true),
+	)
 }
 
 // MaxModelBytes is the maximum allowed length of a request model name.
@@ -48,76 +71,129 @@ var ErrDuplicateModelKey = errors.New("duplicate model key")
 // ErrModelTooLong is returned when a multipart model field exceeds MaxModelBytes before trimming.
 var ErrModelTooLong = errors.New("model name exceeds maximum length")
 
-// ExtractRequestMeta decodes only the exact top-level model, stream, and stream_options fields.
+// ExtractRequestMeta decodes only the exact top-level model, stream, and stream_options fields
+// in a single pass, skipping large fields such as messages without copying them.
 func ExtractRequestMeta(body []byte) (RequestMeta, error) {
-	if !json.Valid(body) {
+	dec := newLenientDecoder(body)
+	tok, err := dec.ReadToken()
+	if err != nil {
 		return RequestMeta{}, errors.New("invalid JSON request body")
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(body))
-	tok, err := dec.Token()
-	if err != nil {
-		return RequestMeta{}, err
-	}
-
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+	if tok.Kind() != '{' {
 		return RequestMeta{}, errors.New("request body must be a JSON object")
 	}
 
 	var (
-		model         string
-		stream        bool
-		hasOpts       bool
+		meta          RequestMeta
 		modelKeyCount int
 	)
 
-	for dec.More() {
-		keyTok, err := dec.Token()
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil || keyTok.Kind() != '"' {
+			return RequestMeta{}, errors.New("invalid JSON request body")
+		}
+		meta.HasMembers = true
+		if err := readMetaField(dec, body, keyTok.String(), &meta, &modelKeyCount); err != nil {
+			return RequestMeta{}, err
+		}
+	}
+
+	if _, err := dec.ReadToken(); err != nil {
+		return RequestMeta{}, errors.New("invalid JSON request body")
+	}
+	meta.CloseBrace = int(dec.InputOffset()) - 1
+
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return RequestMeta{}, errors.New("invalid JSON request body")
+	}
+
+	meta.Model = strings.TrimSpace(meta.Model)
+
+	return meta, nil
+}
+
+func readMetaField(
+	dec *jsontext.Decoder,
+	body []byte,
+	key string,
+	meta *RequestMeta,
+	modelKeyCount *int,
+) error {
+	if strings.EqualFold(key, "model") {
+		*modelKeyCount++
+		if *modelKeyCount > 1 {
+			return ErrDuplicateModelKey
+		}
+		if key != "model" {
+			return skipMetaValue(dec)
+		}
+		raw, end, err := readMetaValue(dec)
 		if err != nil {
-			return RequestMeta{}, err
+			return err
 		}
+		meta.ModelStart = end - len(raw)
+		meta.ModelEnd = end
 
-		key, ok := keyTok.(string)
-		if !ok {
-			return RequestMeta{}, fmt.Errorf("expected object key string, got %T", keyTok)
-		}
-
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			return RequestMeta{}, err
-		}
-
-		switch {
-		case strings.EqualFold(key, "model"):
-			modelKeyCount++
-			if modelKeyCount > 1 {
-				return RequestMeta{}, ErrDuplicateModelKey
-			}
-
-			if key == "model" {
-				if err := json.Unmarshal(raw, &model); err != nil {
-					return RequestMeta{}, err
-				}
-			}
-		case key == "stream":
-			if err := json.Unmarshal(raw, &stream); err != nil {
-				return RequestMeta{}, err
-			}
-		case key == "stream_options":
-			trimmed := bytes.TrimSpace(raw)
-			hasOpts = len(trimmed) > 0 && string(trimmed) != "null"
-		}
+		return json.Unmarshal(raw, &meta.Model)
 	}
 
-	if _, err := dec.Token(); err != nil {
-		return RequestMeta{}, err
+	switch key {
+	case "stream":
+		raw, _, err := readMetaValue(dec)
+		if err != nil {
+			return err
+		}
+
+		return json.Unmarshal(raw, &meta.Stream)
+	case "stream_options":
+		raw, _, err := readMetaValue(dec)
+		if err != nil {
+			return err
+		}
+		trimmed := bytes.TrimSpace(raw)
+		meta.HasStreamOptions = len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+
+		return nil
+	case "models":
+		return appendMetaRaw(dec, body, &meta.otherModels)
+	case "fallbacks":
+		return appendMetaRaw(dec, body, &meta.otherFallbacks)
+	case "tools":
+		return appendMetaRaw(dec, body, &meta.otherTools)
+	case "plugins":
+		return appendMetaRaw(dec, body, &meta.otherPlugins)
+	default:
+		return skipMetaValue(dec)
+	}
+}
+
+func readMetaValue(dec *jsontext.Decoder) (jsontext.Value, int, error) {
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return nil, 0, errors.New("invalid JSON request body")
 	}
 
-	return RequestMeta{
-		Model:            strings.TrimSpace(model),
-		Stream:           stream,
-		HasStreamOptions: hasOpts,
-	}, nil
+	return raw, int(dec.InputOffset()), nil
+}
+
+func skipMetaValue(dec *jsontext.Decoder) error {
+	if err := dec.SkipValue(); err != nil {
+		return errors.New("invalid JSON request body")
+	}
+
+	return nil
+}
+
+func appendMetaRaw(dec *jsontext.Decoder, body []byte, dst *[][]byte) error {
+	raw, end, err := readMetaValue(dec)
+	if err != nil {
+		return err
+	}
+	*dst = append(*dst, body[end-len(raw):end])
+
+	return nil
 }
 
 // toolModelFields are the tools of OpenRouter which can run any model when this parameter is missing. For an advisor,
@@ -128,63 +204,237 @@ var toolModelFields = map[string]string{
 	"openrouter:image_generation": "model",
 }
 
+const maxToolNestingDepth = 16
+
 // OtherModels returns the models which a provider can run for a request besides the one in "model": the ones for the
 // case that the first one fails, and the ones of the tools and plugins which run at the provider. It returns an error
 // when a tool does not name its model.
 func OtherModels(body []byte) ([]string, error) {
+	meta, err := ExtractRequestMeta(body)
+	if err != nil {
+		return nil, nil //nolint:nilerr // invalid JSON is handled by the main request parser
+	}
+
+	return OtherModelsFromMeta(&meta)
+}
+
+// OtherModelsFromMeta inspects the routing fields already captured by ExtractRequestMeta without rescanning body.
+func OtherModelsFromMeta(meta *RequestMeta) ([]string, error) {
+	if meta == nil ||
+		(len(meta.otherModels) == 0 && len(meta.otherFallbacks) == 0 &&
+			len(meta.otherTools) == 0 && len(meta.otherPlugins) == 0) {
+		return nil, nil
+	}
+
 	var (
 		names []string
 		err   error
 	)
-	add := func(raws ...json.RawMessage) {
-		for _, raw := range raws {
-			var name string
-			if json.Unmarshal(raw, &name) == nil && name != "" {
-				names = append(names, name)
-			}
-		}
+	addStrings := func(raw []byte) {
+		names = append(names, extractModelStrings(raw)...)
 	}
 
-	// Maps compare the keys exactly, as the providers do.
-	req := decodeAs[map[string]json.RawMessage](body)
-	add(decodeAs[[]json.RawMessage](req["models"])...)
-
-	// addItems returns the tools which the items can use themselves.
-	addItems := func(items []json.RawMessage) []json.RawMessage {
-		inner := make([]json.RawMessage, 0, len(items))
-		for _, raw := range items {
-			item := decodeAs[map[string]json.RawMessage](raw)
-			params := decodeAs[map[string]json.RawMessage](item["parameters"])
-			for _, fields := range []map[string]json.RawMessage{item, params} {
-				add(fields["model"])
-				add(decodeAs[[]json.RawMessage](fields["analysis_models"])...)
-			}
-
-			tool := decodeAs[string](item["type"])
-			if field := toolModelFields[tool]; field != "" && !namesModel(params[field]) {
-				err = fmt.Errorf("the tool %s needs %q in its parameters", tool, field)
-			}
-			inner = append(inner, decodeAs[[]json.RawMessage](params["tools"])...)
-		}
-
-		return inner
+	for _, raw := range meta.otherModels {
+		addStrings(raw)
 	}
-	for _, key := range []string{"fallbacks", "tools", "plugins"} {
-		addItems(addItems(decodeAs[[]json.RawMessage](req[key])))
+
+	var queue [][]byte
+	for _, list := range [][][]byte{meta.otherFallbacks, meta.otherTools, meta.otherPlugins} {
+		for _, raw := range list {
+			queue = append(queue, splitJSONArray(raw)...)
+		}
+	}
+	for depth := 0; len(queue) > 0; depth++ {
+		if depth >= maxToolNestingDepth {
+			return names, errors.New("tool nesting exceeds maximum depth")
+		}
+		var next [][]byte
+		for _, raw := range queue {
+			inner, itemErr := inspectToolItem(raw, addStrings)
+			if itemErr != nil {
+				err = itemErr
+			}
+			next = append(next, inner...)
+		}
+		queue = next
 	}
 
 	return names, err
 }
 
-func namesModel(raw json.RawMessage) bool {
-	return decodeAs[string](raw) != "" || strings.Join(decodeAs[[]string](raw), "") != ""
+func inspectToolItem(raw []byte, addStrings func([]byte)) ([][]byte, error) {
+	var (
+		types     []string
+		paramObjs [][]byte
+		inner     [][]byte
+	)
+	walkObjectFields(raw, func(k string, v []byte) {
+		switch k {
+		case "type":
+			if s, ok := decodeString(v); ok {
+				types = append(types, s)
+			}
+		case "model", "analysis_models":
+			addStrings(v)
+		case "parameters":
+			paramObjs = append(paramObjs, v)
+		}
+	})
+
+	type paramCheck struct {
+		models   [][]byte
+		analysis [][]byte
+	}
+	checks := make([]paramCheck, 0, len(paramObjs))
+	for _, pRaw := range paramObjs {
+		var pc paramCheck
+		walkObjectFields(pRaw, func(k string, v []byte) {
+			switch k {
+			case "model":
+				addStrings(v)
+				pc.models = append(pc.models, v)
+			case "analysis_models":
+				addStrings(v)
+				pc.analysis = append(pc.analysis, v)
+			case "tools":
+				inner = append(inner, splitJSONArray(v)...)
+			}
+		})
+		checks = append(checks, pc)
+	}
+
+	var err error
+	for _, tool := range types {
+		field := toolModelFields[tool]
+		if field == "" {
+			continue
+		}
+		valid := len(checks) > 0
+		for _, pc := range checks {
+			if !validToolModelField(field, pc.models, pc.analysis) {
+				valid = false
+
+				break
+			}
+		}
+		if !valid {
+			err = fmt.Errorf("the tool %s needs %q in its parameters", tool, field)
+		}
+	}
+
+	return inner, err
 }
 
-// decodeAs returns the zero value when the JSON has another type.
-func decodeAs[T any](raw json.RawMessage) T {
-	var out, zero T
-	if json.Unmarshal(raw, &out) != nil {
-		return zero
+func validToolModelField(field string, paramModels, paramAnalysis [][]byte) bool {
+	if field == "model" {
+		return allValidValues(paramModels, isNonBlankString)
+	}
+
+	return allValidValues(paramAnalysis, isNonBlankStringArray)
+}
+
+func allValidValues(vals [][]byte, check func([]byte) bool) bool {
+	if len(vals) == 0 {
+		return false
+	}
+	for _, v := range vals {
+		if !check(v) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func walkObjectFields(raw []byte, fn func(key string, val []byte)) {
+	dec := newLenientDecoder(raw)
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return
+	}
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil || keyTok.Kind() != '"' {
+			return
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return
+		}
+		end := int(dec.InputOffset())
+		fn(key, raw[end-len(val):end])
+	}
+}
+
+func splitJSONArray(raw []byte) [][]byte {
+	dec := newLenientDecoder(raw)
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '[' {
+		return nil
+	}
+	var out [][]byte
+	for dec.PeekKind() != ']' {
+		val, err := dec.ReadValue()
+		if err != nil {
+			return out
+		}
+		end := int(dec.InputOffset())
+		out = append(out, raw[end-len(val):end])
+	}
+
+	return out
+}
+
+func decodeString(raw []byte) (string, bool) {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+
+	return s, true
+}
+
+func isNonBlankString(raw []byte) bool {
+	s, ok := decodeString(raw)
+
+	return ok && strings.TrimSpace(s) != ""
+}
+
+func isNonBlankStringArray(raw []byte) bool {
+	var list []string
+	if json.Unmarshal(raw, &list) != nil || len(list) == 0 {
+		return false
+	}
+	for _, s := range list {
+		if strings.TrimSpace(s) == "" {
+			return false
+		}
+	}
+
+	return true
+}
+
+// extractModelStrings collects non-empty model strings from either a JSON string or a JSON array of strings.
+func extractModelStrings(raw []byte) []string {
+	if s, ok := decodeString(raw); ok {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			return []string{trimmed}
+		}
+
+		return nil
+	}
+	elems := splitJSONArray(raw)
+	if len(elems) == 0 {
+		return nil
+	}
+	var out []string
+	for _, el := range elems {
+		if s, ok := decodeString(el); ok {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
 	}
 
 	return out
@@ -310,68 +560,55 @@ func ReplaceMultipartModel(contentType string, body []byte, newModel string) (st
 	return writer.FormDataContentType(), out.Bytes(), nil
 }
 
-// ReplaceModel rewrites the top-level "model" field of a JSON request body and keeps all other bytes.
-// If body is not a JSON object with that field, body is returned unchanged.
-func ReplaceModel(body []byte, newModel string) []byte {
-	encoded, err := json.Marshal(newModel)
-	if err != nil || !json.Valid(body) {
+const streamOptionsSnippet = `"stream_options":{"include_usage":true}`
+
+// RewriteRequest rewrites the top-level "model" field and/or splices stream_options into body in one allocation,
+// using the byte offsets already recorded by ExtractRequestMeta without rescanning the JSON body.
+func RewriteRequest(body []byte, meta *RequestMeta, newModel string, spliceStreamOptions bool) []byte {
+	replaceModel := newModel != "" && meta != nil && meta.ModelEnd > meta.ModelStart && meta.ModelEnd <= len(body)
+	splice := spliceStreamOptions && meta != nil && meta.CloseBrace > 0 && meta.CloseBrace < len(body)
+	if !replaceModel && !splice {
 		return body
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(body))
-	if tok, tokErr := dec.Token(); tokErr != nil || tok != json.Delim('{') {
-		return body
-	}
-
-	for dec.More() {
-		key, keyErr := dec.Token()
-		if keyErr != nil {
-			return body
-		}
-
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return body
-		}
-
-		if key == "model" {
-			end := int(dec.InputOffset())
-
-			return slices.Concat(body[:end-len(value)], encoded, body[end:])
+	var encodedModel []byte
+	if replaceModel {
+		var err error
+		encodedModel, err = json.Marshal(newModel)
+		if err != nil {
+			replaceModel = false
 		}
 	}
-
-	return body
-}
-
-// SpliceStreamOptions inserts "stream_options":{"include_usage":true} before the
-// top-level closing brace without re-marshaling JSON keys (preserving KV prompt cache order).
-func SpliceStreamOptions(body []byte) []byte {
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+	if !replaceModel && !splice {
 		return body
 	}
 
-	if !json.Valid(trimmed) {
-		return body
+	extra := 0
+	if replaceModel {
+		extra += len(encodedModel) - (meta.ModelEnd - meta.ModelStart)
+	}
+	if splice {
+		extra += len(streamOptionsSnippet) + 1
 	}
 
-	inner := bytes.TrimSpace(trimmed[1 : len(trimmed)-1])
-
-	const snippet = `"stream_options":{"include_usage":true}`
-
-	var out bytes.Buffer
-	out.Grow(len(trimmed) + len(snippet) + 2)
-	out.Write(trimmed[:len(trimmed)-1])
-
-	if len(inner) > 0 {
-		out.WriteByte(',')
+	out := make([]byte, 0, max(len(body)+extra, 0))
+	pos := 0
+	if replaceModel {
+		out = append(out, body[:meta.ModelStart]...)
+		out = append(out, encodedModel...)
+		pos = meta.ModelEnd
 	}
+	if splice {
+		out = append(out, body[pos:meta.CloseBrace]...)
+		if meta.HasMembers {
+			out = append(out, ',')
+		}
+		out = append(out, streamOptionsSnippet...)
+		pos = meta.CloseBrace
+	}
+	out = append(out, body[pos:]...)
 
-	out.WriteString(snippet)
-	out.WriteByte('}')
-
-	return out.Bytes()
+	return out
 }
 
 // Summary is the normalized token and timing record for one inference request.
@@ -401,6 +638,8 @@ type StreamObserver struct {
 	endpoint    Endpoint
 	now         func() time.Time
 	buf         []byte
+	scanned     int  // bytes in buf already checked for '\n'
+	discarding  bool // skipping remainder of an oversized line until '\n'
 	summary     Summary
 	tokenChunks int64
 
@@ -423,7 +662,10 @@ func NewStreamObserver(endpoint Endpoint, now func() time.Time) *StreamObserver 
 	}
 }
 
-const maxSSELineBytes = 4 << 20 // 4 MiB
+const (
+	maxSSELineBytes      = 4 << 20  // 4 MiB
+	maxRetainedSSEBufCap = 64 << 10 // 64 KiB
+)
 
 // Feed ingests raw bytes written to the downstream client and processes complete SSE lines.
 func (o *StreamObserver) Feed(chunk []byte) {
@@ -431,17 +673,58 @@ func (o *StreamObserver) Feed(chunk []byte) {
 		return
 	}
 
+	if o.discarding {
+		idx := bytes.IndexByte(chunk, '\n')
+		if idx < 0 {
+			return
+		}
+		o.discarding = false
+		chunk = chunk[idx+1:]
+		if len(chunk) == 0 {
+			return
+		}
+	}
+
+	// Fast path: when no partial line is buffered, slice complete lines directly from chunk without copying.
+	if len(o.buf) == 0 {
+		start := 0
+		for {
+			idx := bytes.IndexByte(chunk[start:], '\n')
+			if idx < 0 {
+				break
+			}
+			line := bytes.TrimRight(chunk[start:start+idx], "\r")
+			start += idx + 1
+			if len(line) <= maxSSELineBytes {
+				o.processLine(line)
+			}
+		}
+		rem := chunk[start:]
+		if len(rem) > maxSSELineBytes {
+			o.discarding = true
+			return
+		}
+		if len(rem) > 0 {
+			o.buf = append(o.buf, rem...)
+			o.scanned = len(o.buf)
+		}
+
+		return
+	}
+
 	o.buf = append(o.buf, chunk...)
 
 	start := 0
+	searchFrom := o.scanned
 	for {
-		idx := bytes.IndexByte(o.buf[start:], '\n')
+		idx := bytes.IndexByte(o.buf[searchFrom:], '\n')
 		if idx < 0 {
 			break
 		}
-
-		line := bytes.TrimRight(o.buf[start:start+idx], "\r")
-		start += idx + 1
+		nl := searchFrom + idx
+		line := bytes.TrimRight(o.buf[start:nl], "\r")
+		start = nl + 1
+		searchFrom = start
 		if len(line) <= maxSSELineBytes {
 			o.processLine(line)
 		}
@@ -450,21 +733,32 @@ func (o *StreamObserver) Feed(chunk []byte) {
 	rem := len(o.buf) - start
 	switch {
 	case rem == 0:
-		o.buf = o.buf[:0]
+		if cap(o.buf) > maxRetainedSSEBufCap {
+			o.buf = nil
+		} else {
+			o.buf = o.buf[:0]
+		}
+		o.scanned = 0
 	case rem > maxSSELineBytes:
-		// Drop oversized unterminated non-usage line to bound memory.
-		o.buf = o.buf[:0]
+		// Drop oversized unterminated line and skip until the next newline.
+		o.buf = nil
+		o.scanned = 0
+		o.discarding = true
 	case start > 0:
 		copy(o.buf, o.buf[start:])
 		o.buf = o.buf[:rem]
+		o.scanned = rem
+	default:
+		o.scanned = len(o.buf)
 	}
 }
 
 // Finish flushes any trailing line without a newline and returns the final Summary.
 func (o *StreamObserver) Finish() Summary {
-	if len(o.buf) > 0 {
+	if !o.discarding && len(o.buf) > 0 {
 		o.processLine(bytes.TrimRight(o.buf, "\r"))
 		o.buf = nil
+		o.scanned = 0
 	}
 
 	if o.endpoint == EndpointMessages && o.summary.HasUsage {
@@ -558,17 +852,92 @@ func hasJSONError(raw json.RawMessage) bool {
 // HasError reports whether a JSON answer contains an error. OpenRouter sends one with the status 200 when a model fails
 // after the start.
 func HasError(body []byte) bool {
-	type item struct {
-		Error json.RawMessage `json:"error"`
+	if !bytes.Contains(body, []byte(`"error"`)) {
+		return false
 	}
-	resp := decodeAs[struct {
-		item
 
-		Choices []item `json:"choices"`
-	}](body)
+	var found bool
+	walkTopLevelKeys(body, func(key string, val []byte) bool {
+		switch key {
+		case "error":
+			if hasJSONError(val) {
+				found = true
 
-	return hasJSONError(resp.Error) ||
-		slices.ContainsFunc(resp.Choices, func(c item) bool { return hasJSONError(c.Error) })
+				return false
+			}
+		case "choices":
+			for _, choice := range splitJSONArray(val) {
+				walkObjectFields(choice, func(k string, v []byte) {
+					if k == "error" && hasJSONError(v) {
+						found = true
+					}
+				})
+				if found {
+					return false
+				}
+			}
+		}
+
+		return true
+	})
+
+	return found
+}
+
+// walkTopLevelKeys scans a top-level JSON object using SkipValue for fields the caller ignores, avoiding
+// full-document unmarshaling on multi-megabyte JSON responses. It reports whether the full document was
+// structurally valid through the closing brace and EOF.
+func walkTopLevelKeys(body []byte, fn func(key string, val []byte) bool) bool {
+	dec := newLenientDecoder(body)
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return false
+	}
+	for dec.PeekKind() != '}' {
+		var keyTok jsontext.Token
+		keyTok, err = dec.ReadToken()
+		if err != nil || keyTok.Kind() != '"' {
+			return false
+		}
+		key := keyTok.String()
+		switch key {
+		case "error", "choices", "usage":
+			var val jsontext.Value
+			val, err = dec.ReadValue()
+			if err != nil {
+				return false
+			}
+			end := int(dec.InputOffset())
+			if !fn(key, body[end-len(val):end]) {
+				return false
+			}
+		default:
+			if err = dec.SkipValue(); err != nil {
+				return false
+			}
+		}
+	}
+	if _, err = dec.ReadToken(); err != nil {
+		return false
+	}
+	_, err = dec.ReadToken()
+
+	return errors.Is(err, io.EOF)
+}
+
+func extractTopLevelUsage(body []byte) []byte {
+	var raw []byte
+	if !walkTopLevelKeys(body, func(key string, val []byte) bool {
+		if key == "usage" {
+			raw = val
+		}
+
+		return true
+	}) {
+		return nil
+	}
+
+	return raw
 }
 
 func (o *StreamObserver) parseOpenAIStreamEvent(payload []byte) {
@@ -771,117 +1140,121 @@ func (o *StreamObserver) parseAnthropicStreamEvent(payload []byte) {
 
 // ParseJSONUsage extracts normalized usage from a non-streaming JSON response body.
 func ParseJSONUsage(endpoint Endpoint, body []byte) Summary {
+	if endpoint == EndpointCountTokens || endpoint == EndpointAudioSpeech || !bytes.Contains(body, []byte(`"usage"`)) {
+		return Summary{}
+	}
+
+	rawUsage := extractTopLevelUsage(body)
+	if len(rawUsage) == 0 {
+		return Summary{}
+	}
+
 	switch endpoint {
 	case EndpointChatCompletions, EndpointCompletions, EndpointEmbeddings:
-		var resp struct {
-			Usage *openAIUsage `json:"usage"`
-		}
-
-		if err := json.Unmarshal(body, &resp); err != nil || resp.Usage == nil {
-			return Summary{}
-		}
-
-		s := Summary{
-			HasUsage:     true,
-			InputTokens:  resp.Usage.PromptTokens,
-			OutputTokens: resp.Usage.outputTokens(),
-		}
-		if endpoint == EndpointEmbeddings { // there is no output, and some servers send only the total
-			s.InputTokens, s.OutputTokens = max(resp.Usage.PromptTokens, resp.Usage.TotalTokens), 0
-		}
-		if resp.Usage.PromptTokensDetails != nil {
-			s.CacheReadTokens = resp.Usage.PromptTokensDetails.CachedTokens
-		}
-
-		return s
-
+		return parseOpenAIUsage(endpoint, rawUsage)
 	case EndpointResponses:
-		var resp struct {
-			Usage *responsesUsage `json:"usage"`
-		}
-
-		if err := json.Unmarshal(body, &resp); err != nil || resp.Usage == nil {
-			return Summary{}
-		}
-
-		s := Summary{
-			HasUsage:     true,
-			InputTokens:  resp.Usage.InputTokens,
-			OutputTokens: resp.Usage.OutputTokens,
-		}
-		if resp.Usage.InputTokensDetails != nil {
-			s.CacheReadTokens = resp.Usage.InputTokensDetails.CachedTokens
-		}
-
-		return s
-
+		return parseResponsesUsage(rawUsage)
 	case EndpointMessages:
-		var resp struct {
-			Usage *anthropicUsage `json:"usage"`
-		}
-
-		if err := json.Unmarshal(body, &resp); err != nil || resp.Usage == nil {
+		var u *anthropicUsage
+		if err := json.Unmarshal(rawUsage, &u); err != nil || u == nil {
 			return Summary{}
 		}
-
 		obs := NewStreamObserver(EndpointMessages, nil)
-		obs.mergeAnthropicUsage(resp.Usage)
+		obs.mergeAnthropicUsage(u)
 
 		return obs.Finish()
-
 	case EndpointSystemOne, EndpointAudioTranscriptions, EndpointImagesGenerations, EndpointImagesEdits:
-		var resp struct {
-			Usage *struct {
-				InputTokens  int64 `json:"input_tokens"`
-				PromptTokens int64 `json:"prompt_tokens"`
-				OutputTokens int64 `json:"output_tokens"`
-			} `json:"usage"`
-		}
-
-		if err := json.Unmarshal(body, &resp); err != nil || resp.Usage == nil {
-			return Summary{}
-		}
-
-		inTok := resp.Usage.InputTokens
-		if inTok == 0 {
-			inTok = resp.Usage.PromptTokens
-		}
-
-		return Summary{
-			HasUsage:     inTok+resp.Usage.OutputTokens > 0, // whisper-1 sends only the seconds of the audio
-			InputTokens:  inTok,
-			OutputTokens: resp.Usage.OutputTokens,
-		}
-
+		return parseGenericUsage(rawUsage)
 	case EndpointRerank:
-		var resp struct {
-			Usage *struct {
-				TotalTokens  int64 `json:"total_tokens"`
-				PromptTokens int64 `json:"prompt_tokens"`
-				InputTokens  int64 `json:"input_tokens"`
-			} `json:"usage"`
-		}
-
-		if err := json.Unmarshal(body, &resp); err != nil || resp.Usage == nil {
-			return Summary{}
-		}
-
-		inTok := resp.Usage.InputTokens
-		if inTok == 0 {
-			inTok = resp.Usage.PromptTokens
-		}
-		if inTok == 0 {
-			inTok = resp.Usage.TotalTokens
-		}
-
-		return Summary{
-			HasUsage:    true,
-			InputTokens: inTok,
-		}
-
+		return parseRerankUsage(rawUsage)
 	case EndpointCountTokens, EndpointAudioSpeech:
 		return Summary{}
 	}
 
 	return Summary{}
+}
+
+func parseOpenAIUsage(endpoint Endpoint, rawUsage []byte) Summary {
+	var u *openAIUsage
+	if err := json.Unmarshal(rawUsage, &u); err != nil || u == nil {
+		return Summary{}
+	}
+
+	s := Summary{
+		HasUsage:     true,
+		InputTokens:  u.PromptTokens,
+		OutputTokens: u.outputTokens(),
+	}
+	if endpoint == EndpointEmbeddings { // there is no output, and some servers send only the total
+		s.InputTokens, s.OutputTokens = max(u.PromptTokens, u.TotalTokens), 0
+	}
+	if u.PromptTokensDetails != nil {
+		s.CacheReadTokens = u.PromptTokensDetails.CachedTokens
+	}
+
+	return s
+}
+
+func parseResponsesUsage(rawUsage []byte) Summary {
+	var u *responsesUsage
+	if err := json.Unmarshal(rawUsage, &u); err != nil || u == nil {
+		return Summary{}
+	}
+
+	s := Summary{
+		HasUsage:     true,
+		InputTokens:  u.InputTokens,
+		OutputTokens: u.OutputTokens,
+	}
+	if u.InputTokensDetails != nil {
+		s.CacheReadTokens = u.InputTokensDetails.CachedTokens
+	}
+
+	return s
+}
+
+func parseGenericUsage(rawUsage []byte) Summary {
+	var u *struct {
+		InputTokens  int64 `json:"input_tokens"`
+		PromptTokens int64 `json:"prompt_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
+	}
+	if err := json.Unmarshal(rawUsage, &u); err != nil || u == nil {
+		return Summary{}
+	}
+
+	inTok := u.InputTokens
+	if inTok == 0 {
+		inTok = u.PromptTokens
+	}
+
+	return Summary{
+		HasUsage:     inTok+u.OutputTokens > 0, // whisper-1 sends only the seconds of the audio
+		InputTokens:  inTok,
+		OutputTokens: u.OutputTokens,
+	}
+}
+
+func parseRerankUsage(rawUsage []byte) Summary {
+	var u *struct {
+		TotalTokens  int64 `json:"total_tokens"`
+		PromptTokens int64 `json:"prompt_tokens"`
+		InputTokens  int64 `json:"input_tokens"`
+	}
+	if err := json.Unmarshal(rawUsage, &u); err != nil || u == nil {
+		return Summary{}
+	}
+
+	inTok := u.InputTokens
+	if inTok == 0 {
+		inTok = u.PromptTokens
+	}
+	if inTok == 0 {
+		inTok = u.TotalTokens
+	}
+
+	return Summary{
+		HasUsage:    true,
+		InputTokens: inTok,
+	}
 }

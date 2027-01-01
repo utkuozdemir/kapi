@@ -227,11 +227,10 @@ func run() error {
 		}
 		oldWindow, newWindow := before.Policy.MaxBudgetWindow(), after.Policy.MaxBudgetWindow()
 		if newWindow > oldWindow {
-			var newerIsCounted time.Time // zero for the first budget, because nothing is counted before it
-			if oldWindow > 0 {
-				newerIsCounted = time.Now().Add(-oldWindow)
-			}
-			seedBudgets(newWindow, newerIsCounted, actStore, engine, demoMode, logger)
+			// When adding the first budget (oldWindow == 0), time.Now() keeps requests that complete
+			// while SQLite is being read instead of clearing live usage. Any pre-budget completions
+			// from the current partial UTC minute are omitted until the next restart.
+			seedBudgets(newWindow, time.Now().Add(-oldWindow), actStore, engine, demoMode, logger)
 		}
 	})
 

@@ -2,6 +2,7 @@ package activity_test
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -211,7 +212,7 @@ func TestStoreDiskPersistenceWALAndSchemaVersion(t *testing.T) {
 
 	var version int
 	require.NoError(t, rawDB.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
-	require.Equal(t, 6, version)
+	require.Equal(t, 7, version)
 }
 
 func TestStoreRetentionPruning(t *testing.T) {
@@ -675,4 +676,149 @@ func TestStoreRoundTripsLeaseDuration(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 5*time.Second, rec.Duration)
 	require.Equal(t, 3*time.Second, rec.LeaseDuration)
+}
+
+func TestLoadActiveTimeBucketsClipsResetCrossingLease(t *testing.T) {
+	base := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s, err := activity.Open(activity.Options{
+		Path:     ":memory:",
+		Capacity: 100,
+		Now:      func() time.Time { return base },
+	})
+	require.NoError(t, err)
+	defer func() { _ = s.Close() }()
+
+	// Request started at +0s, reset happened at +20s, request finished at +30s (30s lease).
+	// Only the 10s elapsed after the reset should count toward the post-reset budget.
+	s.Record(activity.Record{
+		At:            base.Add(30 * time.Second),
+		UserID:        "bob",
+		ClientID:      "bob_cli",
+		Model:         "m1",
+		Endpoint:      "/v1/chat/completions",
+		Kind:          activity.KindChat,
+		Status:        200,
+		Duration:      30 * time.Second,
+		LeaseDuration: 30 * time.Second,
+	})
+	s.Flush()
+
+	buckets, err := s.LoadActiveTimeBuckets(t.Context(), base, map[string]time.Time{
+		"bob": base.Add(20 * time.Second),
+	})
+	require.NoError(t, err)
+	require.Len(t, buckets, 1)
+	require.True(t, buckets[0].ResetFiltered)
+	require.Equal(t, int64(10*time.Second), buckets[0].DurationNs)
+}
+
+func TestStoreDiskWALConcurrentReadsAndCancellation(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "wal-concurrent.db")
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	s, err := activity.Open(activity.Options{
+		Path:     dbPath,
+		Capacity: 1000,
+		Now:      func() time.Time { return now },
+	})
+	require.NoError(t, err)
+
+	for i := range 50 {
+		s.Record(activity.Record{
+			At:           now.Add(-time.Duration(i) * time.Minute),
+			UserID:       "alice",
+			UserName:     "Alice",
+			ClientID:     "alice_cli",
+			Model:        "mac/m1",
+			Endpoint:     "/v1/chat/completions",
+			Kind:         activity.KindChat,
+			Status:       200,
+			InputTokens:  100,
+			OutputTokens: 50,
+			HasUsage:     true,
+		})
+	}
+	s.Flush()
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 10 {
+				p := s.QueryContext(t.Context(), activity.Query{User: "alice", Limit: 20})
+				require.Len(t, p.Events, 20)
+				rep := s.UsageContext(t.Context(), activity.UsageQuery{
+					Since: now.Add(-2 * time.Hour),
+					Until: now.Add(time.Minute),
+				})
+				require.GreaterOrEqual(t, rep.Summary.Requests, int64(50))
+			}
+		})
+	}
+	wg.Go(func() {
+		for i := range 20 {
+			s.Record(activity.Record{
+				At:       now.Add(time.Duration(i) * time.Second),
+				UserID:   "bob",
+				ClientID: "bob_cli",
+				Model:    "mac/m1",
+				Endpoint: "/v1/chat/completions",
+				Kind:     activity.KindChat,
+				Status:   200,
+			})
+		}
+	})
+	wg.Wait()
+
+	// Already-canceled context returns promptly without blocking.
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_ = s.QueryContext(canceledCtx, activity.Query{Limit: 10})
+	_ = s.UsageContext(canceledCtx, activity.UsageQuery{Since: now.Add(-time.Hour), Until: now})
+
+	require.NoError(t, s.Close())
+}
+
+func TestStoreDiskRelativePathPersistence(t *testing.T) {
+	t.Chdir(t.TempDir())
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	for _, relPath := range []string{
+		"events.db",
+		filepath.Join("data", "events.db"),
+		"./sub/events.db",
+		filepath.Join("dir with space", "events#1.db"),
+	} {
+		t.Run(relPath, func(t *testing.T) {
+			s1, err := activity.Open(activity.Options{
+				Path: relPath,
+				Now:  func() time.Time { return now },
+			})
+			require.NoError(t, err)
+			require.True(t, s1.IsDisk())
+
+			rec := s1.Record(activity.Record{
+				At:       now,
+				UserID:   "alice",
+				ClientID: "alice_cli",
+				Model:    "mac/m1",
+				Endpoint: "/v1/chat/completions",
+				Kind:     activity.KindChat,
+				Status:   200,
+			})
+			got, ok := s1.Get(rec.ID)
+			require.True(t, ok)
+			require.Equal(t, "alice", got.UserID)
+			require.Equal(t, 1, s1.Query(activity.Query{User: "alice"}).Matched)
+			require.NoError(t, s1.Close())
+
+			// Reopening via the same relative path preserves persisted rows.
+			s2, err := activity.Open(activity.Options{
+				Path: relPath,
+				Now:  func() time.Time { return now },
+			})
+			require.NoError(t, err)
+			require.Equal(t, 1, s2.Count())
+			require.NoError(t, s2.Close())
+		})
+	}
 }

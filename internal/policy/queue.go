@@ -326,7 +326,8 @@ func (e *Engine) removeWaiterLocked(poolID string, target *queueWaiter) bool {
 	return true
 }
 
-func requestCanceledDecision(canceledBy string) Decision {
+// RequestCanceled is the denial of a request canceled by an administrator or the member portal.
+func RequestCanceled(canceledBy string) Decision {
 	msg := "Request canceled by administrator"
 	if canceledBy != "" {
 		msg = "Request canceled in the member portal"

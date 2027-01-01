@@ -53,6 +53,7 @@ func newUpstreamTarget(nu config.NamedUpstream) (*upstreamTarget, error) {
 		transport = &http.Transport{}
 	}
 	transport.ResponseHeaderTimeout = nu.Config.HeaderTimeout
+	transport.MaxIdleConnsPerHost = 64
 
 	return &upstreamTarget{
 		id:      nu.ID,

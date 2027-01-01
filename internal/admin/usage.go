@@ -29,10 +29,10 @@ func parseUsageRange(raw *api.UsageRange) (api.UsageRange, time.Duration) {
 }
 
 func (c controlAPI) GetUsage(
-	_ context.Context, req api.GetUsageRequestObject,
+	ctx context.Context, req api.GetUsageRequestObject,
 ) (api.GetUsageResponseObject, error) {
 	rangeLabel, span := parseUsageRange(req.Params.Range)
-	now := c.s.engine.Snapshot().Now
+	now := c.s.engine.Now()
 
 	q := activity.UsageQuery{
 		Since: now.Add(-span),
@@ -65,14 +65,14 @@ func (c controlAPI) GetUsage(
 
 	var rep activity.UsageReport
 	if c.s.activity != nil {
-		rep = c.s.activity.Usage(q)
+		rep = c.s.activity.UsageContext(ctx, q)
 	}
 
 	return api.GetUsage200JSONResponse(toAPIUsageReport(rangeLabel, rep)), nil
 }
 
 func (c controlAPI) GetSharedUsage(
-	_ context.Context, req api.GetSharedUsageRequestObject,
+	ctx context.Context, req api.GetSharedUsageRequestObject,
 ) (api.GetSharedUsageResponseObject, error) {
 	rangeLabel, span := parseUsageRange(req.Params.Range)
 	target := ""
@@ -90,22 +90,23 @@ func (c controlAPI) GetSharedUsage(
 	}
 
 	return api.GetSharedUsage200JSONResponse(
-		c.s.buildSharedUsageData(rangeLabel, span, target, tzOffset, modelFilter),
+		c.s.buildSharedUsageData(ctx, rangeLabel, span, target, tzOffset, modelFilter),
 	), nil
 }
 
 func (s *Server) buildSharedUsageData(
+	ctx context.Context,
 	rangeLabel api.UsageRange,
 	span time.Duration,
 	targetUser string,
 	tzOffsetMinutes int,
 	modelFilter func(string) bool,
 ) api.SharedUsageReport {
-	now := s.engine.Snapshot().Now
+	now := s.engine.Now()
 
 	var rep activity.UsageReport
 	if s.activity != nil {
-		rep = s.activity.Usage(activity.UsageQuery{
+		rep = s.activity.UsageContext(ctx, activity.UsageQuery{
 			Since:           now.Add(-span),
 			Until:           now,
 			GroupBy:         activity.GroupByUser,
@@ -195,8 +196,8 @@ func (s *Server) buildSharedUsageData(
 	}
 
 	if targetUser != "" && s.activity != nil {
-		if userSnap, ok := s.findUserSnapshot(targetUser); ok {
-			selfRep := s.activity.Usage(activity.UsageQuery{
+		if userInfo, ok := s.engine.UserInfo(targetUser); ok {
+			selfRep := s.activity.UsageContext(ctx, activity.UsageQuery{
 				Since:           rep.Since,
 				Until:           rep.Until,
 				Bucket:          rep.Bucket,
@@ -205,7 +206,9 @@ func (s *Server) buildSharedUsageData(
 				TZOffsetMinutes: tzOffsetMinutes,
 				ModelFilter:     modelFilter,
 			})
-			out.Self = buildSharedSelfUsage(targetUser, userSnap, selfRep, selfRank, len(out.Leaderboard), selfShare)
+			out.Self = buildSharedSelfUsage(
+				targetUser, userInfo.Name, selfRep, selfRank, len(out.Leaderboard), selfShare,
+			)
 		}
 	}
 
@@ -271,16 +274,6 @@ func buildSharedSelfUsage(
 	}
 
 	return self
-}
-
-func (s *Server) findUserSnapshot(id string) (string, bool) {
-	for _, u := range s.engine.Snapshot().Users {
-		if u.ID == id {
-			return u.Name, true
-		}
-	}
-
-	return "", false
 }
 
 func toAPIUsageReport(rangeLabel api.UsageRange, rep activity.UsageReport) api.UsageReport {

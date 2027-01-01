@@ -340,7 +340,7 @@ func (c controlAPI) GetStatus(_ context.Context, _ api.GetStatusRequestObject) (
 }
 
 func (c controlAPI) ListActivity(
-	_ context.Context, req api.ListActivityRequestObject,
+	ctx context.Context, req api.ListActivityRequestObject,
 ) (api.ListActivityResponseObject, error) {
 	q := activity.Query{}
 	if req.Params.User != nil {
@@ -397,7 +397,7 @@ func (c controlAPI) ListActivity(
 
 	var page activity.Page
 	if c.s.activity != nil {
-		page = c.s.activity.Query(q)
+		page = c.s.activity.QueryContext(ctx, q)
 	} else {
 		page.Events = []activity.Record{}
 	}
@@ -423,13 +423,13 @@ func (c controlAPI) ListActivity(
 }
 
 func (c controlAPI) GetActivity(
-	_ context.Context, req api.GetActivityRequestObject,
+	ctx context.Context, req api.GetActivityRequestObject,
 ) (api.GetActivityResponseObject, error) {
 	if c.s.activity == nil {
 		return nil, &apiError{status: http.StatusNotFound, code: "not_found", msg: "activity event not found"}
 	}
 
-	rec, ok := c.s.activity.Get(uint64(req.Id)) //nolint:gosec // schema requires >= 1
+	rec, ok := c.s.activity.GetContext(ctx, uint64(req.Id)) //nolint:gosec // schema requires >= 1
 	if !ok {
 		return nil, &apiError{status: http.StatusNotFound, code: "not_found", msg: "activity event not found"}
 	}

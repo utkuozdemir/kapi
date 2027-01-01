@@ -160,7 +160,9 @@ func (e *Engine) SeedBudgetUsageBefore(buckets []ActiveTimeBucket, before time.T
 	maxWindow := e.maxBudgetWindowLocked()
 	cutoffMinute := minuteOf(now.Add(-maxWindow))
 	endMinute := int64(math.MaxInt64)
-	if !before.IsZero() {
+	if before.IsZero() {
+		clear(e.budgetBuckets)
+	} else {
 		endMinute = minuteOf(before)
 		for userID := range e.budgetBuckets {
 			e.pruneBucketsBeforeLocked(userID, endMinute)
@@ -184,7 +186,10 @@ func (e *Engine) SeedBudgetUsageBefore(buckets []ActiveTimeBucket, before time.T
 				continue
 			}
 		}
-		e.addBudgetBucketLocked(b.UserID, b.Minute, b.DurationNs)
+		e.budgetBuckets[b.UserID] = append(e.budgetBuckets[b.UserID], budgetBucket{
+			minute:     b.Minute,
+			durationNs: b.DurationNs,
+		})
 	}
 
 	for userID := range e.budgetBuckets {
@@ -500,7 +505,7 @@ func evalBudgetStatus(
 	if usedNs >= limitNs {
 		status.Exhausted = true
 		status.AvailableAt = budgetAvailableAt(buckets, cutoffMin, windowMin, usedNs, limitNs, now)
-	} else if usedNs > 0 {
+	} else if usedNs > 0 && includeReleases {
 		status.EstimatedExhaustionAt = estimateBudgetExhaustionAt(
 			d,
 			buckets,
@@ -667,15 +672,24 @@ func budgetAvailableAt(
 }
 
 func (e *Engine) checkBudgetsLocked(userID string, now time.Time) (bool, BudgetStatus, int64) {
-	statuses := e.userBudgetStatusesLocked(userID, now, false)
-	if len(statuses) == 0 {
+	if len(e.budgetDefs) == 0 {
+		return false, BudgetStatus{}, 0
+	}
+	if _, ok := e.cfg.Users[userID]; !ok {
 		return false, BudgetStatus{}, 0
 	}
 
-	var blocking BudgetStatus
-	var latestAvail int64
-	blocked := false
-	for _, bs := range statuses {
+	list := e.budgetBuckets[userID]
+	var (
+		blocking    BudgetStatus
+		latestAvail int64
+		blocked     bool
+	)
+	for _, d := range e.budgetDefs {
+		if !e.budgetEnforcedLocked(userID, d.id) {
+			continue
+		}
+		bs := evalBudgetStatus(d, list, now, true, false)
 		if !bs.Exhausted {
 			continue
 		}

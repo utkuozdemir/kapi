@@ -562,6 +562,7 @@ func TestStateFileVersion(t *testing.T) {
 	write("")
 	eng, err = policy.New(testConfig(), stateFile, time.Now)
 	require.NoError(t, err, "an empty file is a new start")
+	require.NotEmpty(t, eng.StartupWarnings(), "empty state.yaml should emit a startup warning")
 	require.NoError(t, eng.SetMaintenance(true, ""))
 	raw, err := os.ReadFile(stateFile)
 	require.NoError(t, err)

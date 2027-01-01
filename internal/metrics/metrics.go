@@ -235,7 +235,7 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 
 // Collect emits fresh policy and active-request metrics on every Prometheus scrape.
 func (c *Collector) Collect(ch chan<- prometheus.Metric) {
-	snap := c.engine.Snapshot()
+	snap := c.engine.MetricsSnapshot()
 
 	for _, u := range snap.Users {
 		ch <- prometheus.MustNewConstMetric(

@@ -1206,11 +1206,12 @@ func (c Config) validateUsers() error {
 			return fmt.Errorf("user %q must have a non-empty name", id)
 		}
 
-		if prev, exists := seenNames[name]; exists {
+		nameKey := strings.ToLower(name)
+		if prev, exists := seenNames[nameKey]; exists {
 			return fmt.Errorf("user name %q is duplicated by %q and %q", name, prev, id)
 		}
 
-		seenNames[name] = id
+		seenNames[nameKey] = id
 
 		if u.Role != RoleAdmin && u.Role != RoleMember {
 			return fmt.Errorf("user %q has invalid role %q (must be %q or %q)", id, u.Role, RoleAdmin, RoleMember)

@@ -30,11 +30,47 @@ import (
 )
 
 const (
-	retryBackoff           = 3 * time.Second
-	streamBufSize          = 32 << 10 // 32 KiB
-	modelsMaxBodyBytes     = 4 << 20  // 4 MiB
-	defaultBodyReadTimeout = 30 * time.Second
+	retryBackoff            = 3 * time.Second
+	streamBufSize           = 32 << 10 // 32 KiB
+	modelsMaxBodyBytes      = 4 << 20  // 4 MiB
+	maxBodyPrealloc         = 4 << 20  // 4 MiB
+	defaultBodyReadTimeout  = 30 * time.Second
+	maxTotalBodyReadTimeout = 5 * time.Minute
 )
+
+type idleDeadlineReader struct {
+	r        io.Reader
+	rc       *http.ResponseController
+	idle     time.Duration
+	hardStop time.Time
+}
+
+func (ir *idleDeadlineReader) Read(p []byte) (int, error) {
+	n, err := ir.r.Read(p)
+	if n > 0 && ir.idle > 0 {
+		next := time.Now().Add(ir.idle)
+		if !ir.hardStop.IsZero() && next.After(ir.hardStop) {
+			next = ir.hardStop
+		}
+		_ = ir.rc.SetReadDeadline(next)
+	}
+
+	return n, err
+}
+
+func readLimitedBody(r io.Reader, contentLength, maxBytes int64) ([]byte, error) {
+	if contentLength > 0 {
+		prealloc := min(contentLength, maxBytes, maxBodyPrealloc)
+		var buf bytes.Buffer
+		// ReadFrom requires bytes.MinRead free bytes before each Read, including the final EOF check.
+		buf.Grow(int(prealloc) + bytes.MinRead)
+		_, err := buf.ReadFrom(r)
+
+		return buf.Bytes(), err
+	}
+
+	return io.ReadAll(r)
+}
 
 type clientEntry struct {
 	id              string
@@ -78,6 +114,7 @@ type Server struct {
 	failing           map[string]bool           // by upstream
 	askAgainMu        sync.Mutex
 	askedAgainAt      time.Time
+	askAgainDone      chan struct{}
 	engine            *policy.Engine
 	metrics           *metrics.Collector
 	activity          *activity.Store
@@ -840,12 +877,19 @@ func (s *Server) handleInference(
 	startedAt := time.Now()
 
 	rc := http.NewResponseController(w)
+	var bodyReader io.Reader = http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes)
 	if s.bodyReadTimeout > 0 {
-		_ = rc.SetReadDeadline(time.Now().Add(s.bodyReadTimeout))
+		now := time.Now()
+		_ = rc.SetReadDeadline(now.Add(s.bodyReadTimeout))
+		bodyReader = &idleDeadlineReader{
+			r:        bodyReader,
+			rc:       rc,
+			idle:     s.bodyReadTimeout,
+			hardStop: now.Add(max(maxTotalBodyReadTimeout, s.bodyReadTimeout)),
+		}
 	}
 
-	limited := http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes)
-	body, err := io.ReadAll(limited)
+	body, err := readLimitedBody(bodyReader, r.ContentLength, s.cfg.MaxBodyBytes)
 	if s.bodyReadTimeout > 0 && err == nil { // net/http reads the rest of the body before it sends an error
 		_ = rc.SetReadDeadline(time.Time{})
 	}
@@ -908,22 +952,28 @@ func (s *Server) handleInference(
 
 		return
 	}
+	var otherModels []policy.SecondaryModel
 	if target.hasAccount() && spec.BodyFormat == bodyFormatJSON {
-		others, otherErr := usage.OtherModels(body)
+		others, otherErr := usage.OtherModelsFromMeta(&meta)
 		if otherErr != nil {
 			writeError(w, r, http.StatusBadRequest, "invalid_request", otherErr.Error(), false)
 
 			return
 		}
-		other, lookupErr := s.lookupOtherModels(r.Context(), cl.userID, upstreamID, others)
+		var (
+			deniedName string
+			lookupErr  error
+		)
+		otherModels, deniedName, lookupErr = s.lookupOtherModels(r.Context(), cl.userID, upstreamID, others)
 		if lookupErr != nil {
 			s.recordUnknownModel(cl, listener, spec, meta, lookupErr)
-			writeLookupError(w, r, other, lookupErr)
+			writeLookupError(w, r, deniedName, lookupErr)
 
 			return
 		}
 	}
 	forwardContentType := ""
+	replaceModelName := ""
 	if name != meta.Model {
 		if spec.BodyFormat == bodyFormatMultipart {
 			forwardContentType, body, err = usage.ReplaceMultipartModel(r.Header.Get("Content-Type"), body, name)
@@ -933,7 +983,7 @@ func (s *Server) handleInference(
 				return
 			}
 		} else {
-			body = usage.ReplaceModel(body, name)
+			replaceModelName = name
 		}
 	}
 
@@ -948,21 +998,31 @@ func (s *Server) handleInference(
 		meta.Stream,
 		body,
 		&meta,
+		replaceModelName,
+		otherModels,
 		forwardContentType,
 		startedAt,
 	)
 }
 
-// lookupOtherModels checks the models which a request names besides the main one, and returns the name of the first one
-// which the user may not use. A provider would run them without asking kapi.
-func (s *Server) lookupOtherModels(ctx context.Context, userID, upstreamID string, names []string) (string, error) {
+// lookupOtherModels checks the models which a request names besides the main one, and returns the resolved secondary
+// models or the name of the first one which the user may not use. A provider would run them without asking kapi.
+func (s *Server) lookupOtherModels(
+	ctx context.Context, userID, upstreamID string, names []string,
+) ([]policy.SecondaryModel, string, error) {
+	if len(names) == 0 {
+		return nil, "", nil
+	}
+	resolved := make([]policy.SecondaryModel, 0, len(names))
 	for _, name := range names {
-		if _, err := s.lookupModel(ctx, userID, config.ModelID(upstreamID, name)); err != nil {
-			return name, err
+		id, err := s.lookupModel(ctx, userID, config.ModelID(upstreamID, name))
+		if err != nil {
+			return nil, name, err
 		}
+		resolved = append(resolved, policy.SecondaryModel{ID: id, Sent: name})
 	}
 
-	return "", nil
+	return resolved, "", nil
 }
 
 func isJSON(contentType string) bool {
@@ -1046,15 +1106,93 @@ func rewriteInferenceBody(
 	spec routeSpec,
 	body []byte,
 	meta *usage.RequestMeta,
+	replaceModelName string,
 ) []byte {
-	if *target.cfg.InjectStreamUsage &&
+	splice := *target.cfg.InjectStreamUsage &&
 		meta.Stream &&
 		!meta.HasStreamOptions &&
-		spec.AllowStreamSplice {
-		return usage.SpliceStreamOptions(body)
+		spec.AllowStreamSplice
+
+	return usage.RewriteRequest(body, meta, replaceModelName, splice)
+}
+
+// refreshTargetForAttempt re-resolves target after queuing or requeuing, re-validating provider
+// secondary models if the upstream gained account credentials in the meantime.
+func (s *Server) refreshTargetForAttempt(
+	w http.ResponseWriter,
+	r *http.Request,
+	target *upstreamTarget,
+	cl clientEntry,
+	listener activity.Listener,
+	spec routeSpec,
+	meta *usage.RequestMeta,
+	lease *policy.Lease,
+) (*upstreamTarget, bool) {
+	current := s.upstream(target.id)
+	if current == nil { // removed while waiting or retrying
+		lease.ReleaseUnserved()
+		s.recordUnknownModel(cl, listener, spec, *meta, policy.ErrUnknownModel)
+		writeLookupError(w, r, meta.Model, policy.ErrUnknownModel)
+
+		return nil, false
+	}
+	if current == target || !current.hasAccount() || target.hasAccount() || spec.BodyFormat != bodyFormatJSON {
+		return current, true
 	}
 
-	return body
+	others, otherErr := usage.OtherModelsFromMeta(meta)
+	if otherErr != nil {
+		lease.ReleaseUnserved()
+		writeError(w, r, http.StatusBadRequest, "invalid_request", otherErr.Error(), false)
+
+		return nil, false
+	}
+	if _, deniedName, lookupErr := s.lookupOtherModels(r.Context(), cl.userID, current.id, others); lookupErr != nil {
+		lease.ReleaseUnserved()
+		s.recordUnknownModel(cl, listener, spec, *meta, lookupErr)
+		writeLookupError(w, r, deniedName, lookupErr)
+
+		return nil, false
+	}
+
+	return current, true
+}
+
+func requeueForMemoryFull(reqCtx, clientCtx context.Context, lease *policy.Lease) (policy.Decision, *policy.Lease) {
+	if reqCtx.Err() != nil {
+		lease.ReleaseUnserved()
+		if clientCtx.Err() != nil {
+			return policy.ClientCanceled(), nil
+		}
+
+		return policy.RequestCanceled(""), nil
+	}
+
+	dec, nextLease := lease.Requeue(reqCtx)
+	if !dec.Allowed {
+		if reqCtx.Err() != nil && clientCtx.Err() == nil && dec.Reason == "client_canceled" {
+			return policy.RequestCanceled(""), nil
+		}
+
+		return dec, nextLease
+	}
+
+	// oMLX unloads the other model only when it has saved the cache of the last request, or has noticed
+	// that its client is gone, which it checks every 2 seconds. There is no second retry.
+	timer := time.NewTimer(retryBackoff)
+	defer timer.Stop()
+
+	select {
+	case <-reqCtx.Done():
+		nextLease.ReleaseUnserved()
+		if clientCtx.Err() != nil {
+			return policy.ClientCanceled(), nil
+		}
+
+		return policy.RequestCanceled(""), nil
+	case <-timer.C:
+		return dec, nextLease
+	}
 }
 
 func (s *Server) runInference(
@@ -1068,6 +1206,8 @@ func (s *Server) runInference(
 	stream bool,
 	rawBody []byte,
 	meta *usage.RequestMeta,
+	replaceModelName string,
+	otherModels []policy.SecondaryModel,
 	forwardContentType string,
 	startedAt time.Time,
 ) {
@@ -1078,6 +1218,7 @@ func (s *Server) runInference(
 	opts := policy.AdmitOptions{
 		ExemptConcurrency: spec.ExemptConcurrency,
 		BodyBytes:         len(rawBody),
+		OtherModels:       otherModels,
 	}
 	var (
 		dec   policy.Decision
@@ -1090,14 +1231,13 @@ func (s *Server) runInference(
 		defer func() { lease.Release() }() // the lease changes when the request goes back into the queue
 	}
 
-	var forwardBody []byte
-	if dec.Allowed {
-		if current := s.upstream(target.id); current != nil { // an admin can change it while the request waits
-			target = current
-		}
-		forwardBody = rewriteInferenceBody(target, spec, rawBody, meta)
-	}
 	for dec.Allowed {
+		var ok bool
+		target, ok = s.refreshTargetForAttempt(w, r, target, cl, listener, spec, meta, lease)
+		if !ok {
+			return
+		}
+		forwardBody := rewriteInferenceBody(target, spec, rawBody, meta, replaceModelName)
 		runtimeState := string(s.engine.ModelRuntimeState(model))
 		admittedAt := lease.StartedAt()
 
@@ -1129,17 +1269,7 @@ func (s *Server) runInference(
 				"model", model,
 				"upstream_status", resp.StatusCode,
 			)
-			dec, lease = lease.Requeue(r.Context())
-			if dec.Allowed {
-				// oMLX unloads the other model only when it has saved the cache of the last request, or has noticed
-				// that its client is gone, which it checks every 2 seconds. There is no second retry.
-				select {
-				case <-r.Context().Done():
-					lease.ReleaseUnserved()
-					dec = policy.ClientCanceled()
-				case <-time.After(retryBackoff):
-				}
-			}
+			dec, lease = requeueForMemoryFull(reqCtx, r.Context(), lease)
 
 			continue
 		}
@@ -1179,7 +1309,7 @@ func (s *Server) runInference(
 	if dec.Reason == policy.ReasonModelNotFound { // an admin has changed the access while the request waited
 		denied := errors.New(reasonDetail)
 		s.recordUnknownModel(cl, listener, spec, *meta, denied)
-		writeLookupError(w, r, meta.Model, denied)
+		writeLookupError(w, r, cmp.Or(dec.DeniedModel, meta.Model), denied)
 
 		return
 	}
@@ -1414,7 +1544,11 @@ func (s *Server) relayResponse(
 		return
 	}
 
-	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, s.cfg.MaxBodyBytes+1))
+	respBody, readErr := readLimitedBody(
+		io.LimitReader(resp.Body, s.cfg.MaxBodyBytes+1),
+		resp.ContentLength,
+		s.cfg.MaxBodyBytes+1,
+	)
 	if readErr != nil {
 		now := time.Now()
 		dur := now.Sub(startedAt)
@@ -1504,7 +1638,7 @@ func (s *Server) relayResponse(
 	writeRateLimitHeaders(w, concLimit, concAvail)
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(respBody)
+	_, writeErr := w.Write(respBody)
 
 	status := resp.StatusCode
 	sum := usage.ParseJSONUsage(endpoint, respBody)
@@ -1513,11 +1647,16 @@ func (s *Server) relayResponse(
 	durSec := dur.Seconds()
 	leaseDur := leaseDurationSince(lease, now)
 	recReason := ""
-	if failedLate {
-		status = http.StatusBadGateway
-	}
-	if status >= http.StatusBadRequest {
-		recReason = activity.ClassifyHTTPStatusReason(status)
+	if writeErr != nil {
+		status = 499
+		recReason = "client_canceled"
+	} else {
+		if failedLate {
+			status = http.StatusBadGateway
+		}
+		if status >= http.StatusBadRequest {
+			recReason = activity.ClassifyHTTPStatusReason(status)
+		}
 	}
 	s.recordRequest(cl, activity.Record{
 		Upstream:        target.id,
@@ -1701,7 +1840,11 @@ func (s *Server) relayPassthrough(
 		upstreamErr error
 		writeErr    error
 	)
-	for {
+	_ = rc.SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
+	if fErr := rc.Flush(); fErr != nil && !errors.Is(fErr, http.ErrNotSupported) {
+		writeErr = fErr
+	}
+	for writeErr == nil {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			_ = rc.SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
@@ -1773,7 +1916,11 @@ func (s *Server) relaySSE(
 		upstreamErr error
 		writeErr    error
 	)
-	for {
+	_ = rc.SetWriteDeadline(time.Now().Add(target.cfg.StreamWriteTimeout))
+	if fErr := rc.Flush(); fErr != nil && !errors.Is(fErr, http.ErrNotSupported) {
+		writeErr = fErr
+	}
+	for writeErr == nil {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			chunk := buf[:n]
