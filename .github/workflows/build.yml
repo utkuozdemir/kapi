@@ -45,7 +45,7 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix web
       - name: Install the programs of mise.toml
-        uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+        uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
       # `task check` lints it again in seconds, because this action keeps the cache between runs
       - name: Lint the Go code
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
@@ -105,7 +105,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the programs of mise.toml
-        uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+        uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         with:
           install_args: task helm helm-docs kubeconform
       - name: Check the chart
