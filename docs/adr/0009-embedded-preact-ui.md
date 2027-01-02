@@ -15,6 +15,7 @@ This decision supersedes the server-rendered htmx read path from ADR 0008. The s
 - `web/dist/.keep` is committed while generated build artifacts under `web/dist/*` are gitignored, so plain `go build`, `go test`, and `golangci-lint` work without Node.
 - `Dockerfile`, `.goreleaser.yml`, `Taskfile.yml`, and CI workflows build `web/dist` before compiling the Go binary.
 - When the UI assets are not built into the binary, the admin listener serves a clear message instructing the builder to run `task web`.
+- The UI includes a web app manifest and 192px and 512px icons so browsers can offer installation. It does not use a service worker or cache API responses, because the UI shows live data.
 - Changing `api/openapi.yaml` requires running `task generate` to keep both `api/api.gen.go` and `web/src/api.gen.ts` in sync.
 
 ## Addendum (2026-12-23, ADR 0017)

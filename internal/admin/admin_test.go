@@ -1,11 +1,14 @@
 package admin_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image/png"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -204,7 +207,7 @@ func TestAdminStatusModelURLsAndMaintenance(t *testing.T) {
 	require.False(t, eng.Snapshot().Maintenance)
 }
 
-func TestAdminFaviconAssets(t *testing.T) {
+func TestAdminStaticAssets(t *testing.T) {
 	cfg := config.Default()
 	cfg.Upstreams = map[string]config.UpstreamConfig{"mac": {URL: "http://127.0.0.1:8000"}}
 	cfg.DefaultUpstreams = []string{"mac"}
@@ -224,6 +227,8 @@ func TestAdminFaviconAssets(t *testing.T) {
 		"/static/favicon.svg",
 		"/static/favicon-32.png",
 		"/static/apple-touch-icon.png",
+		"/static/icon-192.png",
+		"/static/icon-512.png",
 		"/apple-touch-icon.png",
 		"/favicon.ico",
 	} {
@@ -231,6 +236,47 @@ func TestAdminFaviconAssets(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		require.Equal(t, http.StatusOK, rec.Code, "path %s", path)
 		require.NotEmpty(t, rec.Body.Bytes(), "path %s", path)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/manifest.webmanifest", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "application/manifest+json", rec.Header().Get("Content-Type"))
+	require.Equal(t, "no-cache", rec.Header().Get("Cache-Control"))
+
+	var manifest struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		StartURL string `json:"start_url"`
+		Scope    string `json:"scope"`
+		Display  string `json:"display"`
+		Icons    []struct {
+			Src   string `json:"src"`
+			Sizes string `json:"sizes"`
+			Type  string `json:"type"`
+		} `json:"icons"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
+	require.Equal(t, "./", manifest.ID)
+	require.Equal(t, "kapi", manifest.Name)
+	require.Equal(t, "./", manifest.StartURL)
+	require.Equal(t, "./", manifest.Scope)
+	require.Equal(t, "standalone", manifest.Display)
+	require.Len(t, manifest.Icons, 2)
+
+	for i, size := range []int{192, 512} {
+		require.Equal(t, "static/icon-"+strconv.Itoa(size)+".png", manifest.Icons[i].Src)
+		require.Equal(t, strconv.Itoa(size)+"x"+strconv.Itoa(size), manifest.Icons[i].Sizes)
+		require.Equal(t, "image/png", manifest.Icons[i].Type)
+
+		iconRec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/"+manifest.Icons[i].Src, nil)
+		h.ServeHTTP(iconRec, req)
+		require.Equal(t, http.StatusOK, iconRec.Code)
+		iconConfig, err := png.DecodeConfig(bytes.NewReader(iconRec.Body.Bytes()))
+		require.NoError(t, err)
+		require.Equal(t, size, iconConfig.Width)
+		require.Equal(t, size, iconConfig.Height)
 	}
 }
 
@@ -241,6 +287,9 @@ func FuzzAdminEndpoints(f *testing.F) {
 	f.Add(http.MethodGet, "/activity", "")
 	f.Add(http.MethodGet, "/settings", "")
 	f.Add(http.MethodGet, "/assets/missing.js", "")
+	f.Add(http.MethodGet, "/manifest.webmanifest", "")
+	f.Add(http.MethodGet, "/static/icon-192.png", "")
+	f.Add(http.MethodGet, "/static/icon-512.png", "")
 	f.Add(http.MethodGet, "/api/v1/status", "")
 	f.Add(http.MethodGet, "/api/v1/config", "")
 	f.Add(http.MethodGet, "/api/v1/activity?result=denied&limit=5", "")

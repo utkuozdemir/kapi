@@ -19,6 +19,12 @@ To look around without a config, run `kapi --demo`.
 
 Replace `X.Y.Z` below with a version from the [releases page](https://github.com/utkuozdemir/kapi/releases).
 
+## Install the web UI as an app
+
+Open the admin UI in Chrome, Edge, or another browser which supports web app installation. Use the install icon in the address bar to open kapi in its own window with its app icon. The member portal can be installed the same way.
+
+Browsers require HTTPS except on `localhost` or `127.0.0.1`. The installed UI still needs the kapi listener for its live data.
+
 ## macOS
 
 If your AI server runs on a Mac, run `kapi` on the same Mac. It uses little memory and CPU.

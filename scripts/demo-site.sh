@@ -8,6 +8,7 @@ base="${DEMO_BASE:-/kapi/}" # path on the web server
 
 npm run build:demo --prefix web -- --base "$base" --outDir "$PWD/$out"
 cp -R internal/admin/static "$out/static"
+cp internal/admin/static/manifest.webmanifest "$out/manifest.webmanifest"
 cp "$out/index.html" "$out/404.html" # GitHub Pages serves it for paths such as /kapi/usage
 goroot="$(go env GOROOT)"
 cp "$goroot/lib/wasm/wasm_exec.js" "$out/"

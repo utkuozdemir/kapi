@@ -24,7 +24,7 @@ import (
 	"github.com/utkuozdemir/kapi/web"
 )
 
-//go:embed static/logo.png static/logo-small.svg static/favicon.svg static/favicon-32.png static/apple-touch-icon.png
+//go:embed static/logo.png static/logo-small.svg static/favicon.svg static/favicon-32.png static/apple-touch-icon.png static/manifest.webmanifest static/icon-192.png static/icon-512.png
 var assets embed.FS
 
 // Meta holds optional display metadata returned by the Control API.
@@ -146,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("/mcp", s.mcp)
 	}
 	mux.Handle("GET /static/", http.FileServerFS(assets))
+	mux.HandleFunc("GET /manifest.webmanifest", serveManifest)
 	mux.HandleFunc("GET /apple-touch-icon.png", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "static/apple-touch-icon.png")
 	})
@@ -201,6 +202,12 @@ func (s *Server) Handler() http.Handler {
 
 		protected.ServeHTTP(tw, r)
 	})
+}
+
+func serveManifest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/manifest+json")
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFileFS(w, r, assets, "static/manifest.webmanifest")
 }
 
 func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {
